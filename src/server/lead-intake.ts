@@ -125,22 +125,8 @@ export function isLeadIdCollision(err: unknown): boolean {
   return typeof columns === "string" && (unquote(columns) === "id" || columns === "Lead_pkey");
 }
 
-export type CreateWebsiteLeadResult = { status: "created"; id: string } | { status: "duplicate"; id: string } | { status: "failed" };
-
-/**
- * Creates the Lead (and its Contact, status history, submission information and every multi-city leg) for one website flight request.
- *
- * `idempotency` is optional extra bookkeeping for the authenticated API: when given, a fingerprint row is written in the SAME insert as
- * the Lead, so a later retry can tell "same request again" from "same key, different request".
- */
-export async function createWebsiteFlightLead(params: {
-  data: FlightInquiry;
-  companyId: string;
-  submissionInfo: Prisma.LeadSubmissionInfoCreateWithoutLeadInput | undefined;
-  idempotency?: { requestHash: string; source: string };
-}): Promise<CreateWebsiteLeadResult> {
-  const { data, companyId, submissionInfo, idempotency } = params;
-
+/** The travel details a request means: the lead's own columns and its legs. Creation and a later change by the customer use this one mapping. */
+export async function websiteLeadTravelFields(data: FlightInquiry) {
   // Resolve IATA codes to real Airport rows — never fabricated, and simply omitted (not an error) when the code doesn't match a known
   // airport, so a typo'd/unsupported code never blocks the whole submission. Goes through the same centralized, self-healing
   // reference-data lookup every other part of the app uses. resolveAirportCodes returns its map keyed by the exact original string
@@ -164,6 +150,56 @@ export async function createWebsiteFlightLead(params: {
   const departureAirport = first ? airportCodes[first.departureIata] : departureIata ? airportCodes[departureIata] : null;
   const arrivalAirport = first ? airportCodes[first.arrivalIata] : arrivalIata ? airportCodes[arrivalIata] : null;
   const firstDepartureDate = first ? first.departureDate : data.departureDate;
+
+  return {
+    lead: {
+      departureAirportId: departureAirport?.id ?? null,
+      arrivalAirportId: arrivalAirport?.id ?? null,
+      departureDate: firstDepartureDate ? new Date(firstDepartureDate) : null,
+      returnDate: isMultiCity || !data.returnDate ? null : new Date(data.returnDate),
+      tripType,
+      cabinClass: data.cabinClass,
+      adults: data.adults,
+      children: data.children,
+      infants: data.infants,
+      ...resolveFlexibility(data),
+      preferredAirline: data.preferredAirline ?? null,
+      budget: data.approximateBudget ?? null,
+      notes: data.additionalNotes ?? null,
+    },
+    segments: isMultiCity
+      ? legs.map((l, i) => ({
+          sequence: i + 1,
+          departureAirportId: airportCodes[l.departureIata]?.id ?? null,
+          arrivalAirportId: airportCodes[l.arrivalIata]?.id ?? null,
+          departureDate: l.departureDate ? new Date(l.departureDate) : null,
+        }))
+      : [],
+  };
+}
+
+/** Drops the empty values of a mapping, except the flexibility choice, whose "not stated" is itself stored. */
+const leaveUnset = <T extends object>(values: T) => Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== null || key === "dateFlexibilityDays")) as T;
+
+export type CreateWebsiteLeadResult = { status: "created"; id: string } | { status: "duplicate"; id: string } | { status: "failed" };
+
+/**
+ * Creates the Lead (and its Contact, status history, submission information and every multi-city leg) for one website flight request.
+ *
+ * `idempotency` is optional extra bookkeeping for the authenticated API: when given, a fingerprint row is written in the SAME insert as
+ * the Lead, so a later retry can tell "same request again" from "same key, different request".
+ */
+export async function createWebsiteFlightLead(params: {
+  data: FlightInquiry;
+  companyId: string;
+  submissionInfo: Prisma.LeadSubmissionInfoCreateWithoutLeadInput | undefined;
+  idempotency?: { requestHash: string; source: string };
+  /** The first version of the request, kept so the customer can change it later (src/server/website-lead-update.ts). */
+  firstVersion?: { bodySha256: string; data: Prisma.InputJsonValue };
+}): Promise<CreateWebsiteLeadResult> {
+  const { data, companyId, submissionInfo, idempotency, firstVersion } = params;
+
+  const travel = await websiteLeadTravelFields(data);
 
   // Idempotency: a submission key fixes the Lead's primary key. An already-saved submission returns that lead before anything else is
   // written (no second contact, lead, segments, submission row, activity or queue entry).
@@ -191,31 +227,9 @@ export async function createWebsiteFlightLead(params: {
       data: {
         ...(derivedLeadId ? { id: derivedLeadId } : {}),
         contactId,
-        departureAirportId: departureAirport?.id,
-        arrivalAirportId: arrivalAirport?.id,
-        departureDate: firstDepartureDate ? new Date(firstDepartureDate) : undefined,
-        returnDate: isMultiCity ? undefined : data.returnDate ? new Date(data.returnDate) : undefined,
-        tripType,
-        ...(isMultiCity
-          ? {
-              segments: {
-                create: legs.map((l, i) => ({
-                  sequence: i + 1,
-                  departureAirportId: airportCodes[l.departureIata]?.id,
-                  arrivalAirportId: airportCodes[l.arrivalIata]?.id,
-                  departureDate: l.departureDate ? new Date(l.departureDate) : undefined,
-                })),
-              },
-            }
-          : {}),
-        cabinClass: data.cabinClass,
-        adults: data.adults,
-        children: data.children,
-        infants: data.infants,
-        ...resolveFlexibility(data),
-        preferredAirline: data.preferredAirline,
-        budget: data.approximateBudget,
-        notes: data.additionalNotes,
+        // A new row leaves what was not given unset (a change by the customer writes it as empty instead: it has to clear what was there before).
+        ...leaveUnset(travel.lead),
+        ...(travel.segments.length ? { segments: { create: travel.segments.map(leaveUnset) } } : {}),
         source: "WEBSITE",
         priority: "MEDIUM",
         assignedAgentId,
@@ -226,6 +240,7 @@ export async function createWebsiteFlightLead(params: {
         activities: { create: [{ contactId, type: "LEAD_CREATED", description: "Lead created from website" }] },
         ...(submissionInfo ? { submissionInfo: { create: submissionInfo } } : {}),
         ...(idempotency ? { ingestFingerprint: { create: { requestHash: idempotency.requestHash, source: idempotency.source } } } : {}),
+        ...(firstVersion ? { submissionRevisions: { create: [{ revision: 1, bodySha256: firstVersion.bodySha256, data: firstVersion.data, outcome: "created", createdContact: isNewContact }] } } : {}),
       },
       select: { id: true },
     });

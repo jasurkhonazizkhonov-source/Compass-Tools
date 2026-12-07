@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Mail, Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,10 @@ import {
 } from "@/components/ui/dialog";
 import { sendInquiryEmail } from "@/server/actions/contact-inquiries";
 import type { InquirySource } from "@/generated/prisma/client";
+import { COMPOSER_DIALOG, COMPOSER_FIELDS, COMPOSER_FOOTER, COMPOSER_FIXED_FIELD, COMPOSER_MESSAGE, COMPOSER_MESSAGE_FIELD, COMPOSER_TITLE } from "@/components/crm/composer-layout";
+import { isStaleDeploymentError, markAppStale } from "@/lib/stale-app";
+import { composerProblem, EMAIL_SUBJECT_LIMIT } from "@/lib/email-composer";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 /**
  * Item 9 — the Get in Touch detail page's Email button, replacing the old
@@ -44,6 +48,8 @@ export function InquiryEmailComposerButton({
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [isPending, startTransition] = useTransition();
+  /** Prefix for the ids that connect each visible label to its field. */
+  const fieldId = useId();
 
   function reset() {
     setSubject("");
@@ -51,18 +57,29 @@ export function InquiryEmailComposerButton({
   }
 
   function send() {
-    if (!subject.trim() || !body.trim()) {
-      toast.error("Subject and message are both required");
+    const problem = composerProblem(subject, body);
+    if (problem) {
+      toast.error(problem);
       return;
     }
     startTransition(async () => {
       try {
-        await sendInquiryEmail(inquiryId, { subject: subject.trim(), body: body.trim() }, source);
+        const answer = await sendInquiryEmail(inquiryId, { subject: subject.trim(), body: body.trim() }, source);
+        if (!answer.ok) {
+          toast.error(answer.error); // the dialog and the text stay
+          return;
+        }
         toast.success("Email sent");
         setOpen(false);
         reset();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to send email");
+        // A tab left open across a deployment cannot send: say so and keep the dialog, with the text, open so it can be copied.
+        if (isStaleDeploymentError(err)) {
+          markAppStale();
+          toast.error("The email was not sent because Compass Tools has been updated. Copy your message, then reload this tab.");
+          return;
+        }
+        toast.error(safeActionMessage(err, "Failed to send email"));
       }
     });
   }
@@ -74,26 +91,26 @@ export function InquiryEmailComposerButton({
       </Button>
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) reset(); }}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className={COMPOSER_DIALOG}>
           <DialogHeader>
-            <DialogTitle>Email {contactName}</DialogTitle>
+            <DialogTitle className={COMPOSER_TITLE}>Email {contactName}</DialogTitle>
             <DialogDescription>Sent from your connected Gmail account.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label>To</Label>
-              <Input value={email} disabled />
+          <div className={COMPOSER_FIELDS} data-slot="composer-fields">
+            <div className={COMPOSER_FIXED_FIELD}>
+              <Label htmlFor={`${fieldId}-to`}>To</Label>
+              <Input id={`${fieldId}-to`} value={email} disabled />
             </div>
-            <div className="space-y-1.5">
-              <Label>Subject *</Label>
-              <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" disabled={isPending} autoFocus />
+            <div className={COMPOSER_FIXED_FIELD}>
+              <Label htmlFor={`${fieldId}-subject`}>Subject *</Label>
+              <Input id={`${fieldId}-subject`} aria-required value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" maxLength={EMAIL_SUBJECT_LIMIT} disabled={isPending} autoFocus />
             </div>
-            <div className="space-y-1.5">
-              <Label>Message *</Label>
-              <Textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message..." rows={8} disabled={isPending} />
+            <div className={COMPOSER_MESSAGE_FIELD}>
+              <Label htmlFor={`${fieldId}-message`}>Message *</Label>
+              <Textarea id={`${fieldId}-message`} aria-required className={COMPOSER_MESSAGE} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message..." rows={8} disabled={isPending} />
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className={COMPOSER_FOOTER}>
             <Button variant="outline" onClick={() => setOpen(false)} disabled={isPending}>
               Cancel
             </Button>

@@ -7,6 +7,10 @@
 import { z } from "zod";
 import { normalizePhoneNumberWithRecovery } from "@/lib/phone";
 
+/** One import's row limit, the same ceiling the subscriber import uses: a larger paste must be split. */
+export const MAX_BULK_CONTACT_ROWS = 2000;
+export const TOO_MANY_BULK_CONTACT_ROWS = `One import can hold at most ${MAX_BULK_CONTACT_ROWS.toLocaleString("en-US")} contacts. Split the list and import it in parts.`;
+
 export type BulkContactFieldIssue = { field: "firstName" | "lastName" | "email" | "phone"; index?: number; message: string };
 
 export type BulkContactRowLike = {

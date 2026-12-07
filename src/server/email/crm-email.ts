@@ -23,10 +23,11 @@ import { buildSequenceEmail } from "@/server/email/templates";
 import { getCompanyForAccountId } from "@/server/queries/company";
 import { getGmailConnectionState } from "@/server/queries/gmail-connection";
 import { logActivity } from "@/server/activity-log";
+import { ExpectedActionError } from "@/lib/expected-action-error";
 
 export type CrmEmailActor = { id: string; fullName: string; email: string; phone: string | null };
 
-export class RecipientNotAllowedError extends Error {
+export class RecipientNotAllowedError extends ExpectedActionError {
   constructor(public readonly rejected: string[]) {
     super(
       rejected.length === 1
@@ -68,10 +69,10 @@ export async function sendCrmEmail(params: {
 
   const gmailStatus = await getGmailConnectionState(actor.id);
   if (gmailStatus === "REVOKED") {
-    throw new Error("Your Gmail connection needs to be reconnected before you can send email. Go to your account menu to reconnect.");
+    throw new ExpectedActionError("Your Gmail connection needs to be reconnected before you can send email. Go to your account menu to reconnect.");
   }
   if (gmailStatus !== "CONNECTED") {
-    throw new Error("Connect your Gmail account before sending email. Go to your account menu to connect Gmail.");
+    throw new ExpectedActionError("Connect your Gmail account before sending email. Go to your account menu to connect Gmail.");
   }
 
   const company = await getCompanyForAccountId(actor.id);
@@ -106,7 +107,7 @@ export async function sendCrmEmail(params: {
   });
 
   if (!result.ok) {
-    throw new Error(result.error || "Failed to send email");
+    throw new ExpectedActionError(result.error || "Failed to send email");
   }
 
   // A reply to a marketing subscriber is not tied to any lead or contact, so there is

@@ -19,6 +19,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { sendCancellationForApproval } from "@/server/actions/cancellation";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 type SegmentOption = {
   id: string;
@@ -77,7 +78,7 @@ export function CancellationDialog({ quoteId, segments, currency = "USD" }: { qu
         setInternalNotes("");
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not submit the cancellation request");
+        toast.error(safeActionMessage(err, "Could not submit the cancellation request — refresh the page to see the quote's current status"));
       }
     });
   }

@@ -17,11 +17,12 @@ import { deriveNotificationDestination } from "@/server/booking-destination";
 import { bookingVisibilityWhere } from "@/server/visibility";
 import { getEmailViewer, revealedContactIdsToday } from "@/server/privacy/customer-email";
 import { maskCustomerEmail } from "@/lib/customer-email-mask";
-import { SUPPORTED_CURRENCIES, buildPricingSnapshot, computeTotalSellingPriceUsd, computeBookingProfitUsd } from "@/lib/currency";
+import { SUPPORTED_CURRENCIES, buildPricingSnapshot, computeTotalSellingPriceUsd, computeBookingProfitUsd, isExchangeRateMissing } from "@/lib/currency";
 import { sendBookingProfitNotification } from "@/server/booking-notification";
 import { airlineConfirmationEntrySchema, resolveAirlineConfirmations, toLegacyBookingFields } from "@/lib/airline-confirmations";
 import { resolveAirlineCodes } from "@/server/queries/reference-data";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
+import { requireIdArgs } from "@/server/action-args";
 
 const DELETE_BOOKING_DENIAL = "You are not authorized to delete this booking";
 
@@ -33,6 +34,7 @@ const DELETE_BOOKING_DENIAL = "You are not authorized to delete this booking";
  * leaf end of that chain.
  */
 export async function deleteBooking(bookingId: string) {
+  requireIdArgs(bookingId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canDeleteBooking(actor.role)) {
     await prisma.auditLog.create({
@@ -257,6 +259,13 @@ export async function updateBookingTicketing(input: z.infer<typeof ticketingSche
   // just theoretical).
   let fireQuoteStatusSideEffects = async () => {};
   const booking = await prisma.$transaction(async (tx) => {
+    // A booking cancelled because its quote was cancelled is not reopened: that would leave a live booking under a cancelled quote. The quote row is locked
+    // first (the same order "Cancel Quote" locks in), so the two actions cannot cross.
+    if (statusChanged && patch.status !== "CANCELED") {
+      const quoteRow = await tx.$queryRaw<{ status: string }[]>`SELECT "status" FROM "Quote" WHERE "id" = ${existing.quoteId} FOR UPDATE`;
+      if (quoteRow?.[0]?.status === "CANCELED") throw new Error("This booking's quote was canceled, so the booking cannot be reopened. Create a new quote for the customer instead.");
+    }
+
     // Pass 32 — real (if narrow) financial-correctness race found and
     // fixed: `profitAmount` used to be computed from `existing.fareAmount`/
     // `taxAmount`/`serviceFeeAmount` — a snapshot read at the TOP of this
@@ -298,7 +307,8 @@ export async function updateBookingTicketing(input: z.infer<typeof ticketingSche
         airlineConfirmationNumber: legacyMirror ? legacyMirror.airlineConfirmationNumber : patch.airlineConfirmationNumber,
         ticketNumbers: legacyMirror ? legacyMirror.ticketNumbers : patch.ticketNumbers,
         airlineConfirmations: patch.airlineConfirmations,
-        status: patch.status,
+        // Only when this save changes it: the form repeats the status it showed, and writing that back could undo a cancellation made in the meantime.
+        status: statusChanged ? patch.status : undefined,
         fareAmount: patch.fareAmount,
         taxAmount: patch.taxAmount,
         serviceFeeAmount: patch.serviceFeeAmount,
@@ -418,6 +428,7 @@ async function authorizeAirlineConfirmation(bookingId: string) {
  * supplies nothing but the booking id — and never includes a CRM user's address.
  */
 export async function getAirlineConfirmationRecipients(bookingId: string) {
+  requireIdArgs(bookingId);
   await authorizeAirlineConfirmation(bookingId);
   const booking = await prisma.booking.findUniqueOrThrow({
     where: { id: bookingId },
@@ -477,6 +488,7 @@ export async function sendAirlineConfirmationEmail(
   bookingId: string,
   options?: { resend?: boolean; recipients?: string[]; recipientIds?: string[] }
 ): Promise<SendAirlineConfirmationResult> {
+  requireIdArgs(bookingId);
   const actor = await authorizeAirlineConfirmation(bookingId);
   const limit = await checkAccountRateLimit(actor.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
   if (!limit.allowed) return { ok: false, error: `Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.` };
@@ -557,6 +569,9 @@ export async function sendAirlineConfirmationEmail(
   const company = quote.agent ? await getCompanyForAccountId(quote.agent.id) : await getCompanyForContactId(existing.contactId);
 
   const confirmationCurrency = quote.currency as (typeof SUPPORTED_CURRENCIES)[number];
+  if (isExchangeRateMissing(confirmationCurrency, quote.exchangeRate ? Number(quote.exchangeRate) : null)) {
+    return { ok: false, error: "This booking's quote has no exchange rate, so its price breakdown cannot be worked out. Ask an administrator to correct the quote before sending this email." };
+  }
   const confirmationPricing = buildPricingSnapshot(
     {
       adultPrice: Number(quote.adultPrice),
@@ -609,6 +624,7 @@ export async function sendAirlineConfirmationEmail(
       firstName: p.firstName,
       middleName: p.middleName,
       lastName: p.lastName,
+      gender: p.gender,
       dateOfBirth: p.dateOfBirth,
       type: p.type,
     })),
@@ -770,6 +786,7 @@ const SEND_CANCELLATION_CONFIRMATION_DENIAL = "You are not authorized to send th
  * completion signal for a genuinely different kind of confirmation.
  */
 export async function sendCancellationConfirmationEmail(bookingId: string) {
+  requireIdArgs(bookingId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canEnterTicketingInfo(actor.role)) {
     throw new Error(SEND_CANCELLATION_CONFIRMATION_DENIAL);
@@ -920,6 +937,7 @@ const SEND_NEW_SALE_DENIAL = "You are not authorized to send this notification";
  * reimplemented.
  */
 export async function sendNewSaleNotification(bookingId: string) {
+  requireIdArgs(bookingId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canEnterTicketingInfo(actor.role)) {
     await auditBookingEmailAction({ actorId: actor?.id, action: "NEW_SALE_NOTIFICATION_DENIED", bookingId, metadata: { kind: "NEW_SALE", reason: "ROLE_OR_SESSION" } });
@@ -1059,6 +1077,7 @@ export async function sendNewSaleNotification(bookingId: string) {
  * a code gap).
  */
 export async function sendCancellationNotification(bookingId: string) {
+  requireIdArgs(bookingId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canEnterTicketingInfo(actor.role)) {
     await auditBookingEmailAction({ actorId: actor?.id, action: "CANCELLATION_NOTIFICATION_DENIED", bookingId, metadata: { kind: "CANCELLATION", reason: "ROLE_OR_SESSION" } });

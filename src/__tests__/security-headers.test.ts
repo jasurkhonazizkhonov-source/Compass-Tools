@@ -21,6 +21,11 @@ async function headersFor(path: string) {
 }
 
 describe("security headers", () => {
+  it("customer quote pages ask not to be listed by search engines; the rest of the app is not affected", async () => {
+    for (const path of ["/quote/abc", "/quote/abc/book", "/quote/abc/confirmation"]) expect((await headersFor(path)).get("x-robots-tag"), path).toBe("noindex, nofollow");
+    for (const path of ["/", "/login", "/quotes"]) expect((await headersFor(path)).get("x-robots-tag"), path).toBeUndefined();
+  });
+
   it("every route gets CSP with frame-ancestors none, nosniff, referrer policy, X-Frame-Options and HSTS", async () => {
     const h = await headersFor("/anything");
     expect(h.get("content-security-policy")).toMatch(/frame-ancestors 'none'/);

@@ -16,7 +16,10 @@ export async function getInquirySubmissionInfo(inquiryId: string, companyId: str
   if (!canViewGetInTouch(role)) return null;
   const row = await prisma.inquirySubmissionInfo.findFirst({
     where: { inquiryId, inquiry: { companyId, source } },
-    select: { ipAddress: true, ipVersion: true, city: true, region: true, country: true, countryCode: true, timeZone: true, geoSource: true, capturedAt: true },
+    select: {
+      ipAddress: true, ipVersion: true, city: true, region: true, country: true, countryCode: true, timeZone: true, geoSource: true, capturedAt: true,
+      postalCode: true, latitude: true, longitude: true, accuracyRadiusKm: true, geoStatus: true,
+    },
   });
   if (!row) return null;
   const { ipAddress, ipVersion, ...rest } = row;

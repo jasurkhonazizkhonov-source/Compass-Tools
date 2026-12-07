@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { format, formatDistanceToNow } from "date-fns";
+import { format } from "date-fns";
 import { Users } from "lucide-react";
 import { getLeads } from "@/server/queries/leads";
 import { PaginationControls } from "@/components/crm/pagination-controls";
@@ -19,17 +19,18 @@ import { PRIORITY_META } from "@/lib/status-meta";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatPhoneInternational } from "@/lib/phone";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
-import { formatRelativeUpdated } from "@/lib/relative-time";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { leadRouteLabel } from "@/lib/lead-itinerary";
-import type { LeadStatus, CabinClass, TripType, LeadSource } from "@/generated/prisma/client";
+import { cleanSearchParams, pickOne, resolvePage } from "@/lib/query-params";
+import { LeadStatus, CabinClass, TripType, LeadSource } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function LeadsPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
 
   const currentAccount = await getCurrentAccount();
@@ -46,16 +47,16 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
   const [{ leads, total, pageCount, pageSize: effectivePageSize }, agents, bulkSequences] = await Promise.all([
     getLeads({
       q: typeof sp.q === "string" ? sp.q : undefined,
-      status: typeof sp.status === "string" ? [sp.status as LeadStatus] : undefined,
+      status: pickOne(sp.status, LeadStatus) ? [pickOne(sp.status, LeadStatus)!] : undefined,
       // The `?agent=` filter only ever narrows within a viewer's own
       // visibility scope — a restricted viewer can't use it to widen past
       // their own leads (leadVisibilityWhere already enforces that
       // server-side regardless), but there's no point sending a
       // now-meaningless param through for them either.
       agentId: canFilterByOtherAgents && typeof sp.agent === "string" ? sp.agent : undefined,
-      cabinClass: typeof sp.cabin === "string" ? (sp.cabin as CabinClass) : undefined,
-      tripType: typeof sp.trip === "string" ? (sp.trip as TripType) : undefined,
-      source: typeof sp.source === "string" ? (sp.source as LeadSource) : undefined,
+      cabinClass: pickOne(sp.cabin, CabinClass),
+      tripType: pickOne(sp.trip, TripType),
+      source: pickOne(sp.source, LeadSource),
       page,
       pageSize,
       viewer,
@@ -144,10 +145,10 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                         <LeadStatusSelect leadId={lead.id} status={lead.status} badgeClassName="text-sm" viewerRole={currentAccount?.role} />
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground whitespace-nowrap" title={`Updated ${format(lead.updatedAt, "MMM d, yyyy h:mm a")} · Created ${format(lead.createdAt, "MMM d, yyyy h:mm a")}`}>
-                        {formatRelativeUpdated(lead.updatedAt)}
+                        {formatCrmDateTime(lead.updatedAt)}
                       </TableCell>
                       <TableCell className="hidden text-sm text-muted-foreground whitespace-nowrap 2xl:table-cell">
-                        {formatDistanceToNow(lead.createdAt, { addSuffix: true })}
+                        {formatCrmDateTime(lead.createdAt)}
                       </TableCell>
                       <TableCell className="sticky right-0 z-10 w-px bg-card group-hover:bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]">
                         <LeadRowActions
@@ -208,11 +209,11 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                     </div>
                     <div>
                       <dt className="text-xs text-muted-foreground">Updated</dt>
-                      <dd>{formatRelativeUpdated(lead.updatedAt)}</dd>
+                      <dd>{formatCrmDateTime(lead.updatedAt)}</dd>
                     </div>
                     <div>
                       <dt className="text-xs text-muted-foreground">Created</dt>
-                      <dd>{formatDistanceToNow(lead.createdAt, { addSuffix: true })}</dd>
+                      <dd>{formatCrmDateTime(lead.createdAt)}</dd>
                     </div>
                   </dl>
                   <div className="flex flex-wrap items-end justify-between gap-3 border-t pt-3">

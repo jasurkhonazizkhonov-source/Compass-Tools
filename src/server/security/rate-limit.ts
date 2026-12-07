@@ -200,6 +200,8 @@ export async function checkPublicRateLimitFromRequest(endpoint: string, config: 
  * one place so the actual numbers are easy to find/adjust, rather than
  * scattered as magic numbers at each call site. */
 export const RATE_LIMITS = {
+  /** Quote-link lookups that find nothing (unknown or expired token), per client address; see src/server/security/quote-link-lookups.ts. Working links never count. */
+  QUOTE_LINK_MISSES: { windowMs: 15 * 60 * 1000, maxAttempts: 60 } satisfies RateLimitConfig,
   /** A customer only ever needs to submit a booking once per quote
    * (Booking.quoteId @unique enforces that already) — generous enough
    * for retries/a shared office IP submitting several different

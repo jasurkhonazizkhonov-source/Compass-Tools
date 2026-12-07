@@ -8,6 +8,7 @@ import { leadVisibilityWhere } from "@/server/visibility";
 import { requireRecentLogin, RECENT_LOGIN_WINDOW_MS } from "@/server/security/privileged-access";
 import { checkAccountRateLimit, RATE_LIMITS } from "@/server/security/rate-limit";
 import { getClientIp } from "@/lib/request-ip";
+import { requireIdArgs } from "@/server/action-args";
 
 const GENERIC_DENIAL = "You are not authorized to reveal this lead's submission IP";
 
@@ -47,6 +48,7 @@ async function audit(params: { actorId: string | undefined; leadId: string; succ
  * The caller shows it briefly (useTimedReveal) and nothing here persists or logs it.
  */
 export async function revealLeadSubmissionIp(leadId: string): Promise<LeadIpRevealResult> {
+  requireIdArgs(leadId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE") {
     await audit({ actorId: actor?.id, leadId, success: false, reason: "NO_ACTIVE_SESSION" });

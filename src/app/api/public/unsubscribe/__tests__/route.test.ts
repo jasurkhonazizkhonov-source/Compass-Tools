@@ -184,6 +184,12 @@ describe("POST — unsubscribe, with an optional reason", () => {
     expect(updateManyCalls.every((c) => c.where.status === "SUBSCRIBED")).toBe(true);
   });
 
+  it("a null byte in the token is an unknown link: 404, nothing changes", async () => {
+    const { POST } = await import("../route");
+    expect((await POST(post({ token: "tok-active\u0000" }))).status).toBe(404);
+    expect(updateManyCalls).toHaveLength(0);
+  });
+
   it("invalid token → 404; missing token field → 400; nothing changes", async () => {
     const { POST } = await import("../route");
     expect((await POST(post({ token: "nope" }))).status).toBe(404);
@@ -194,6 +200,13 @@ describe("POST — unsubscribe, with an optional reason", () => {
   it("a real browser form post — Origin: null (because the page sends no Referer) with Sec-Fetch-Site: same-origin — works", async () => {
     const { POST } = await import("../route");
     const res = await POST(post({ token: "tok-active" }, { origin: "null", "sec-fetch-site": "same-origin" }));
+    expect(res.status).toBe(200);
+    expect(subs.get("tok-active")!.status).toBe("UNSUBSCRIBED");
+  });
+
+  it("an older browser without Fetch-Metadata posts our own page with Origin: null - the opt-out works", async () => {
+    const { POST } = await import("../route");
+    const res = await POST(post({ token: "tok-active" }, { origin: "null" }));
     expect(res.status).toBe(200);
     expect(subs.get("tok-active")!.status).toBe("UNSUBSCRIBED");
   });

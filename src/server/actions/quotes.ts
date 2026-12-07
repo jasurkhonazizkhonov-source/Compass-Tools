@@ -1,5 +1,6 @@
 "use server";
 
+import { safeErrorTag } from "@/lib/safe-error-log";
 import { ExpectedActionError } from "@/lib/expected-action-error";
 import { z } from "zod";
 import { nanoid, customAlphabet } from "nanoid";
@@ -12,22 +13,24 @@ import { calculatePricing } from "@/lib/pricing";
 import { sendEmail } from "@/server/email/service";
 import { buildQuoteEmail } from "@/server/email/templates";
 import { toEmailSegments } from "@/server/email/segment-mapper";
-import { transitionQuoteStatus } from "@/server/quote-status";
+import { cancelQuoteWithBooking, transitionQuoteStatus } from "@/server/quote-status";
 import { getCompanyForAccountId } from "@/server/queries/company";
-import { resolveBaseUrl } from "@/lib/company-config";
+import { buildPublicQuoteUrl, resolveBaseUrl } from "@/lib/company-config";
 import { applyLeadStatusChange } from "@/server/lead-status-change";
 import { SEGMENT_SELECT } from "@/server/queries/segment-select";
 import { parseAirportDateTimeString } from "@/lib/airport-datetime";
-import { canDeleteQuote } from "@/lib/permissions";
+import { canCancelSignedQuote, canDeleteQuote, canViewQuotesPage } from "@/lib/permissions";
 import { getPassengerCount } from "@/lib/passengers";
 import { quoteVisibilityWhere, leadAccessForQuoting } from "@/server/visibility";
-import { SUPPORTED_CURRENCIES, buildPricingSnapshot } from "@/lib/currency";
+import { SUPPORTED_CURRENCIES, buildPricingSnapshot, isExchangeRateMissing } from "@/lib/currency";
 import { isQuoteCancelable } from "@/lib/quote-cancelability";
 import { segmentSchema } from "@/server/actions/quote-segment-schema";
 import { Prisma } from "@/generated/prisma/client";
 import { touchLead, touchContact } from "@/server/record-touch";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import { PRICING_EDITABLE_STATUSES, SENDABLE_QUOTE_STATUSES, QUOTE_SEND_DEDUPE_WINDOW_MS, isQuotePricingEditable, isQuoteSendable } from "@/lib/quote-send-rules";
+import { optionalIdArgs, optionalTextArgs, requireIdArgs } from "@/server/action-args";
+import { quoteLinkExpiry } from "@/lib/quote-link";
 
 const quoteNumberAlphabet = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 8);
 
@@ -61,6 +64,12 @@ const createQuoteSchema = z.object({
 });
 
 export type CreateQuoteInput = z.infer<typeof createQuoteSchema>;
+
+// The two agent-only fields, with the same bounds createQuote applies; null clears one.
+const internalNotesPatchSchema = z.object({
+  internalNotes: z.string().nullable().optional(),
+  netTicketCost: z.number().min(0).nullable().optional(),
+});
 
 export async function createQuote(input: CreateQuoteInput) {
   const parsed = createQuoteSchema.parse(input);
@@ -181,6 +190,7 @@ export type UpdateQuotePricingInput = z.input<typeof updatePricingSchema>;
  * expectedUpdatedAt adds optimistic concurrency against a second editor.
  */
 export async function updateQuotePricing(quoteId: string, patch: UpdateQuotePricingInput) {
+  requireIdArgs(quoteId);
   const { expectedUpdatedAt, ...fields } = updatePricingSchema.parse(patch);
   const actor = await getCurrentAccount();
   const existing = await prisma.quote.findFirst({ where: { id: quoteId, ...quoteVisibilityWhere(actor) }, select: { id: true, status: true } });
@@ -229,13 +239,16 @@ export async function updateQuotePricing(quoteId: string, patch: UpdateQuotePric
  * editable regardless of the quote/booking's status.
  */
 export async function updateQuoteInternalNotes(quoteId: string, patch: { internalNotes?: string | null; netTicketCost?: number | null }) {
+  requireIdArgs(quoteId);
+  // Plain values only: handed to Prisma as they are, an object such as { increment: 100 } would be an operation on the column, not a value.
+  const data = internalNotesPatchSchema.parse(patch);
   const actor = await getCurrentAccount();
   const existing = await prisma.quote.findFirst({ where: { id: quoteId, ...quoteVisibilityWhere(actor) }, select: { id: true } });
   if (!existing) throw new ExpectedActionError("Quote not found");
 
   await prisma.quote.update({
     where: { id: quoteId },
-    data: { internalNotes: patch.internalNotes, netTicketCost: patch.netTicketCost },
+    data: { internalNotes: data.internalNotes, netTicketCost: data.netTicketCost },
   });
   revalidatePath(`/quotes/${quoteId}`);
 }
@@ -250,6 +263,9 @@ export async function updateQuoteInternalNotes(quoteId: string, patch: { interna
  * exactly one email, which is used automatically.
  */
 export async function sendQuote(quoteId: string, recipientEmail?: string, recipientId?: string) {
+  requireIdArgs(quoteId);
+  optionalTextArgs(recipientEmail);
+  optionalIdArgs(recipientId);
   const actor = await getCurrentAccount();
   if (actor) {
     const limit = await checkAccountRateLimit(actor.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
@@ -336,6 +352,9 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
   // so the price a customer sees can't drift even if the agent later edits
   // the underlying USD pricing or exchange rate.
   const currency = quote.currency as (typeof SUPPORTED_CURRENCIES)[number];
+  if (isExchangeRateMissing(currency, quote.exchangeRate ? Number(quote.exchangeRate) : null)) {
+    return { ok: false as const, error: "This quote has no exchange rate. Enter one in its pricing before sending it." };
+  }
   const pricingSnapshot = buildPricingSnapshot(
     {
       adultPrice: Number(quote.adultPrice),
@@ -365,8 +384,10 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
   // a later (post-send) failure cannot email the customer a second time.
   let emailSent = false;
   const deliverQuote = async () => {
+    // Valid from the moment it is sent; stamped first so the link works as soon as the message arrives.
+    await prisma.quote.update({ where: { id: quote.id }, data: { linkExpiresAt: quoteLinkExpiry() } });
     const baseUrl = resolveBaseUrl();
-    const viewDealUrl = `${baseUrl}/quote/${quote.secureToken}`;
+    const viewDealUrl = buildPublicQuoteUrl(quote.secureToken);
     const trackingPixelUrl = `${baseUrl}/api/track/quote-open/${quote.secureToken}`;
     // Extra Leg segments are a "bonus" the customer only sees once they click
     // through to View Deal — the initial quote email never includes them.
@@ -437,6 +458,11 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
 
     await transitionQuoteStatus(quoteId, "SENT");
 
+    // A deliberate resend (the quote had already gone out, so the status above did not move) is its own entry in the history: the status history cannot show it.
+    if (quote.status !== "DRAFT" && quote.status !== "EXCHANGE_APPROVED") {
+      await logActivity({ quoteId, leadId: quote.leadId, contactId: quote.contactId, actorId: actor?.id, type: "QUOTE_RESENT", description: `Quote ${quote.quoteNumber} resent to the customer` });
+    }
+
     // A quote reaching the customer is meaningful activity on the lead and the
     // customer: bump both "Updated" times (and so their place in the Leads and
     // Contacts lists). Only here — after a send that genuinely succeeded; a
@@ -461,7 +487,7 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
         await applyLeadStatusChange(quote.leadId, "QUOTED", actor?.id, "Automatically updated after quote was sent");
       }
     } catch (err) {
-      console.error(`Failed to auto-update lead status to QUOTED (lead ${quote.leadId}):`, err);
+      console.error(`Failed to auto-update lead status to QUOTED (lead ${quote.leadId}) (${safeErrorTag(err)})`);
     }
 
     revalidatePath(`/quotes/${quoteId}`);
@@ -555,6 +581,7 @@ async function releaseQuoteSend(quoteId: string, recipientEmail: string): Promis
  * enforce now, so they can't drift apart again.
  */
 export async function cancelQuote(quoteId: string) {
+  requireIdArgs(quoteId);
   const actor = await getCurrentAccount();
   const existing = await prisma.quote.findFirst({ where: { id: quoteId, ...quoteVisibilityWhere(actor) }, select: { id: true, status: true } });
   if (!existing) throw new ExpectedActionError("Quote not found");
@@ -562,18 +589,48 @@ export async function cancelQuote(quoteId: string) {
     throw new ExpectedActionError("This quote can no longer be canceled directly — use the Exchange/Cancellation workflow once it has been booked or charged.");
   }
 
-  await transitionQuoteStatus(quoteId, "CANCELED");
+  // Checked again under a lock: the quote may have been signed, ticketed or charged since the line above read it.
+  const outcome = await cancelQuoteWithBooking(quoteId, canCancelSignedQuote(actor?.role));
+  if (!outcome.ok && outcome.reason === "needs-approver") {
+    throw new ExpectedActionError("This quote has been signed and has a booking. Ask an Administrator, Manager or Ticketing Agent to cancel it.");
+  }
+  if (!outcome.ok) {
+    throw new ExpectedActionError("This quote can no longer be canceled directly — use the Exchange/Cancellation workflow once it has been booked or charged.");
+  }
   revalidatePath(`/quotes/${quoteId}`);
   revalidatePath("/quotes");
+  if (outcome.bookingCanceled) revalidatePath("/bookings");
+}
+
+/**
+ * Gives a quote a new customer link. The old address stops working at once, so this is how a link that was forwarded or published by mistake is revoked, and how an expired
+ * one is renewed. Whoever may open the quote may do it; the customer receives the new link only when the quote is sent again or the agent passes it on.
+ */
+export async function replaceQuoteLink(quoteId: string) {
+  requireIdArgs(quoteId);
+  const actor = await getCurrentAccount();
+  if (!actor || actor.status !== "ACTIVE" || !canViewQuotesPage(actor.role)) throw new ExpectedActionError("You are not authorized to change this quote's link.");
+  const quote = await prisma.quote.findFirst({ where: { id: quoteId, ...quoteVisibilityWhere(actor) }, select: { id: true, quoteNumber: true } });
+  if (!quote) throw new ExpectedActionError("Quote not found");
+  await prisma.$transaction([
+    prisma.quote.update({ where: { id: quote.id }, data: { secureToken: nanoid(32), linkExpiresAt: quoteLinkExpiry() } }),
+    // A remembered "just sent" claim must not stop the new link from being sent straight away.
+    prisma.quoteSendClaim.deleteMany({ where: { quoteId: quote.id } }),
+    prisma.auditLog.create({ data: { actorId: actor.id, action: "QUOTE_LINK_REPLACED", entityType: "Quote", entityId: quote.id, metadata: { quoteNumber: quote.quoteNumber } } }),
+  ]);
+  revalidatePath(`/quotes/${quote.id}`);
 }
 
 export async function deleteDraftQuote(quoteId: string) {
+  requireIdArgs(quoteId);
   const actor = await getCurrentAccount();
   const quote = await prisma.quote.findFirst({ where: { id: quoteId, ...quoteVisibilityWhere(actor) } });
   if (!quote) throw new ExpectedActionError("Quote not found");
   if (quote.status !== "DRAFT") throw new ExpectedActionError("Only draft quotes can be deleted");
   const leadId = quote.leadId;
-  await prisma.quote.delete({ where: { id: quoteId } });
+  // Conditional: if it was sent a moment ago it is no longer a draft and stays.
+  const removed = await prisma.quote.deleteMany({ where: { id: quoteId, status: "DRAFT" } });
+  if (removed.count === 0) throw new ExpectedActionError("Only draft quotes can be deleted");
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/quotes");
 }
@@ -588,6 +645,7 @@ const DELETE_QUOTE_DENIAL = "You are not authorized to delete this quote";
  * onDelete: Cascade), but never touches the Lead or Contact above it.
  */
 export async function deleteQuote(quoteId: string) {
+  requireIdArgs(quoteId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canDeleteQuote(actor.role)) {
     await prisma.auditLog.create({

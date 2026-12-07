@@ -102,16 +102,18 @@ In Google Cloud Console, for the correct **Web application** OAuth client
 > redirect-URI list first; it is not an encryption-key, `APP_BASE_URL`, or
 > application problem.
 >
-> **Match the canonical host exactly, including `www`.** Register the host
-> users are actually served on. This deployment canonicalises to
-> `https://www.compass-tools.com` (the apex 308-redirects to it), so the
-> redirect URI must be
-> `https://www.compass-tools.com/api/auth/gmail/callback` and `APP_BASE_URL`
-> must be `https://www.compass-tools.com`. Registering the apex instead is
-> not merely cosmetic: Google would send the browser to the apex, the apex
-> would redirect to `www`, and the `gmail_oauth_state` cookie — set on
-> `www`, host-scoped — would not be sent to the apex, so CSRF state
-> validation would fail even though the URI "looks" registered.
+> **Match the canonical host exactly.** Register the host users are actually
+> served on. The owner's decision (see docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md,
+> section 8, and docs/SEO.md) is the apex: `https://compass-tools.com`, with
+> `www` sent to it by a permanent redirect. So the redirect URI must be
+> `https://compass-tools.com/api/auth/gmail/callback` and `APP_BASE_URL` must be
+> `https://compass-tools.com`. (An earlier version of this note said `www` was
+> canonical; that was the previous Vercel deployment and is superseded.) The
+> principle is unchanged: registering a host other than the one users are
+> served on is not merely cosmetic. Google would send the browser to the other
+> host, that host would redirect, and the `gmail_oauth_state` cookie, which is
+> host-scoped, would not be sent, so CSRF state validation would fail even
+> though the URI "looks" registered.
 
 > **This checkout (`compass-tools-updated`) runs its dev server on port 3001, not 3000** (`npm run dev` is `next dev -p 3001`;
 > port 3000 belongs to the separate original CRM checkout). Register `http://localhost:3001` and

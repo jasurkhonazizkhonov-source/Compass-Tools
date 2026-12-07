@@ -149,7 +149,7 @@ describe("Leads list — Delete (Admin and Manager only)", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete Lead" }));
     const dialog = screen.getByRole("alertdialog", { name: "Delete this lead?" });
-    expect(dialog).toHaveTextContent("also delete any quotes and bookings created under it");
+    expect(dialog).toHaveTextContent("also delete its unsigned quotes");
     expect(deleteLead).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();

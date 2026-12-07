@@ -129,7 +129,7 @@ function bodyFor(state: UnsubscribePageState): { title: string; status: number; 
       }</p>
       <p class="note">${
         sequence
-          ? "This stops automated follow-up messages only. You can still reply to your travel agent directly."
+          ? "This also stops marketing emails to your address. Messages about your quotes or bookings aren't affected, and you can still reply to your travel agent directly."
           : "This only affects marketing emails. Personal replies from your travel agent and messages about your quotes or bookings are separate and aren't affected."
       }</p>
       ${state.error ? `<p class="error" role="alert">${escapeHtml(state.error)}</p>` : ""}
@@ -148,7 +148,7 @@ function bodyFor(state: UnsubscribePageState): { title: string; status: number; 
         html: `<div class="icon ok">${CHECK}</div>
       <h1>You're unsubscribed</h1>
       <hr class="rule">
-      <p class="lead" role="status">${state.variant === "sequence" ? "You will no longer receive these automated emails. If you'd still like to hear from your travel agent directly, feel free to reply to any of their previous emails." : who(state.maskedEmail)}</p>
+      <p class="lead" role="status">${state.variant === "sequence" ? "You will no longer receive these automated emails or marketing emails. If you'd still like to hear from your travel agent directly, feel free to reply to any of their previous emails." : who(state.maskedEmail)}</p>
       ${state.variant === "sequence" ? "" : `<p class="note">${state.thanked ? "Thank you for your feedback — it helps us improve. " : ""}This only affects marketing emails. Personal replies from your travel agent and messages about your quotes or bookings are separate and aren't affected.</p>`}`,
       };
     case "already":

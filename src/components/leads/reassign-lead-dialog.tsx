@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { reassignLead } from "@/server/actions/leads";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 type Agent = { id: string; fullName: string };
 
@@ -77,7 +78,7 @@ export function ReassignLeadDialog({
         reset();
         setOpen(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to assign lead");
+        toast.error(safeActionMessage(err, "Failed to assign lead"));
       }
     });
   }

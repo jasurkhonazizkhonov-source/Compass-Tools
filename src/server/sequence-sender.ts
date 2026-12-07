@@ -30,6 +30,24 @@ export function activitySubject(enrollment: { leadId: string | null; contactId: 
   return enrollment.leadId ? { leadId: enrollment.leadId } : { contactId: enrollment.contactId };
 }
 
+/** Why a due step is waiting (SequenceEnrollment.waitReason) when its sender's account is deactivated. */
+export const SENDER_DEACTIVATED = "SENDER_DEACTIVATED";
+
+/**
+ * Enrollments whose sender (the same rule as above) is a deactivated account. Nothing is sent from such an account: its enrollments stay exactly as they are
+ * (ACTIVE, same step, same time) and go out again once the account is reactivated or the lead / contact is given to an active user.
+ */
+export function senderIsDeactivated(): Prisma.SequenceEnrollmentWhereInput {
+  const off = { status: "INACTIVE" as const };
+  return {
+    OR: [
+      { lead: { assignedAgent: off } },
+      { leadId: null, contact: { owner: off } },
+      { leadId: null, contact: { ownerId: null }, enrolledBy: off },
+    ],
+  };
+}
+
 /** Enrollments whose sender is one of these accounts (for the sending allowance: a mailbox that has run out of capacity holds back ALL of its rows, whichever kind). */
 export function senderIsOneOf(accountIds: string[]): Prisma.SequenceEnrollmentWhereInput {
   return {

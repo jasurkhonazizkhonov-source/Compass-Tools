@@ -173,7 +173,7 @@ openssl rand -base64 32     # GMAIL_TOKEN_ENCRYPTION_KEY, CARD_ENCRYPTION_KEY, I
 
 | Variable | Required | Notes |
 |---|---|---|
-| `APP_BASE_URL` | yes | `https://www.compass-tools.com`. **Baked into the static pages at build time** and used for the Gmail OAuth redirect URI at run time → changing the domain needs a rebuild. Must be `https://`. |
+| `APP_BASE_URL` | yes | `https://compass-tools.com`. **Baked into the static pages at build time** and used for the Gmail OAuth redirect URI at run time → changing the domain needs a rebuild. Must be `https://`. |
 | `POSTGRES_PASSWORD` | yes | Hex only (no characters needing URL escaping). Also builds the app's `DATABASE_URL` (`compose.yaml` does this; you never write `DATABASE_URL` for Docker). |
 | `POSTGRES_USER`, `POSTGRES_DB` | no | Default `compass`. Only applied when the volume is first created. |
 | `TUNNEL_TOKEN` | yes | Cloudflare dashboard → Networking → Tunnels → `compass-tools-vps`. A **secret**. |
@@ -311,8 +311,8 @@ in a file here. (Menu names follow Cloudflare's current documentation; the dashb
    | `compass-tools.com` | HTTP | `app:3000` |
 
    `app` resolves because `cloudflared` and `app` share the Compose network `web`. Leave the origin "Additional application settings" at
-   their defaults (no custom Host header, no TLS options — the origin is plain HTTP, and the app does not redirect HTTP to HTTPS, so there is
-   no redirect loop). Keep the final catch-all rule the dashboard adds (`http_status:404`).
+   their defaults (no custom Host header, no TLS options — the origin is plain HTTP; the app redirects only a request that Cloudflare marks
+   as an HTTP *visitor* (§9.2), so the tunnel itself can never loop). Keep the final catch-all rule the dashboard adds (`http_status:404`).
 3. Adding a route creates a **proxied CNAME** `→ <TUNNEL_ID>.cfargotunnel.com` for that hostname in the zone (§7).
 4. Copy the connector **token** (shown once in the install snippet, or via "Refresh token") **directly into `.env`** on the server.
 5. Start the connector (it is part of the stack): `bash deploy/compose.sh up -d cloudflared`, then check the tunnel shows **Healthy** in the dashboard
@@ -325,16 +325,20 @@ a `ports:` entry to the `app` service, and never put another container on `web` 
 
 ## 7. DNS and the canonical domain
 
-The canonical hostname is **`https://www.compass-tools.com`** (confirmed against `docs/DEPLOYMENT.md` and `src/app/layout.tsx`). Everything
-that depends on it — `APP_BASE_URL`, the Gmail redirect URI, customer-facing links, canonical URLs and the sitemap — must use exactly that
-origin, including the `www`.
+The canonical hostname is **`https://compass-tools.com`** (no `www`): it is the owner's decision, and the live public home page declares it in
+`<link rel="canonical">` (checked 2026-11-28). Everything that depends on it - `APP_BASE_URL`, the Google origins, the Gmail redirect URI,
+customer-facing links, canonical URLs and the sitemap - must use exactly that origin. Earlier versions of this guide said `www`; following that
+redirect today would break Google sign-in and Connect Gmail.
+
+> **Check before adding or changing a redirect.** The canonical host is whatever `APP_BASE_URL` was when the image was built (it is baked into the
+> static pages): `docker compose exec app printenv APP_BASE_URL` on the server must print the bare domain.
 
 **Before touching DNS, export the zone**: Cloudflare → DNS → Records → **Export** (BIND file); keep it somewhere safe.
 
 | Record | Needed for the website? | Action |
 |---|---|---|
-| `www` CNAME → `<TUNNEL_ID>.cfargotunnel.com` (proxied) | **yes** | Created by step 2 of §6. If a `www` record already exists (for example pointing at Vercel), the dashboard will refuse to overwrite it: identify what it is, then *edit* that record deliberately. |
-| `@` (apex) CNAME → the same target (proxied) | yes (so the redirect rule can run) | Created by step 2 of §6, subject to the same caveat. |
+| `www` CNAME → `<TUNNEL_ID>.cfargotunnel.com` (proxied) | yes (so the redirect rule can run) | Created by step 2 of §6. If a `www` record already exists (for example pointing at Vercel), the dashboard will refuse to overwrite it: identify what it is, then *edit* that record deliberately. |
+| `@` (apex) CNAME → the same target (proxied) | **yes** (the canonical host) | Created by step 2 of §6, subject to the same caveat. |
 | `MX`, `TXT` (SPF `v=spf1…`, DKIM, DMARC `_dmarc`), `google-site-verification`, any `CNAME` for an email/marketing provider | **no — unrelated to hosting** | **Do not touch.** These keep email and domain verification working. |
 | Any old `A`/`AAAA`/`CNAME` on `@` or `www` pointing at Vercel (e.g. `76.76.21.21`, `cname.vercel-dns.com`) | replaced by the tunnel records | Remove **only after** you have confirmed what each one is and that the site works through the tunnel. |
 | Any record that exposes the VPS IP (e.g. an `A` record to the VPS, a grey-cloud "DNS only" record) | **no** | Do not create one: it would bypass the tunnel and Cloudflare's protections. |
@@ -342,17 +346,18 @@ origin, including the `www`.
 Observation to be aware of (2026-10-09, from public resolvers): `www.compass-tools.com` had **no record** (NXDOMAIN) while the apex resolved
 to Cloudflare. So the `www` record likely needs to be *created* rather than edited — check the zone before assuming.
 
-### Apex → www redirect
+### www → bare domain redirect
 
-Previously Vercel redirected the apex to `www`. With a tunnel, that redirect belongs **at the Cloudflare edge** (nothing reaches the VPS):
+The redirect belongs **at the Cloudflare edge**:
 
 Dashboard → the zone → **Rules → Redirect Rules → Create rule** (Single Redirect):
 
-* *If* hostname **equals** `compass-tools.com`
-* *Then* **Dynamic** redirect to `concat("https://www.compass-tools.com", http.request.uri.path)` — status **308** — **preserve query string**: on.
+* *If* hostname **equals** `www.compass-tools.com`
+* *Then* **Dynamic** redirect to `concat("https://compass-tools.com", http.request.uri.path)` — status **308** — **preserve query string**: on.
 
-Single Redirects only work for hostnames that are **proxied** by Cloudflare — which is why the apex gets a (proxied) tunnel record. Do not
-also redirect inside the app: two redirect layers cause loops.
+Single Redirects only work for hostnames that are **proxied** by Cloudflare, which is why `www` keeps a (proxied) tunnel record. Do not also redirect
+between the two hosts inside the app: two redirect layers cause loops. Before switching it on, confirm that nothing posts to the `www` host (a 308
+keeps the method, but a client that does not follow redirects on POST would stop working).
 
 ## 8. Google OAuth and Gmail callbacks
 
@@ -365,14 +370,14 @@ Two separate things use the same OAuth client (`GOOGLE_CLIENT_ID`):
 
 Check in **Google Cloud Console → APIs & Services → Credentials → the OAuth 2.0 Client ID** (cannot be done from this repository):
 
-* **Authorized JavaScript origins** contains exactly `https://www.compass-tools.com`
-* **Authorized redirect URIs** contains exactly `https://www.compass-tools.com/api/auth/gmail/callback`
-* The apex (`https://compass-tools.com/...`) is **not** registered as the callback (Google would send the browser to the apex, the apex would
-  redirect to `www`, and the host-scoped `gmail_oauth_state` cookie would not follow — the CSRF check fails; see DEPLOYMENT.md §2a).
+* **Authorized JavaScript origins** contains exactly `https://compass-tools.com`
+* **Authorized redirect URIs** contains exactly `https://compass-tools.com/api/auth/gmail/callback`
+* A `www` callback is **not** used: the `gmail_oauth_state` cookie belongs to the host the flow started on, so a flow that crosses hosts fails the CSRF check
+  (see DEPLOYMENT.md §2a).
 * **OAuth consent screen → Authorized domains** lists `compass-tools.com`.
 * While you still run the old host in parallel, keep its entries; remove them after cut-over.
 
-The callback **path is unchanged** by this deployment. `APP_BASE_URL` must be the same `https://www.compass-tools.com` in `.env`.
+The callback **path is unchanged** by this deployment. `APP_BASE_URL` must be the same `https://compass-tools.com` in `.env`.
 
 After cut-over, test both: sign in with Google, then **Connect Gmail** from your profile — a `redirect_uri_mismatch` or *"compass-tools.com
 is blocked"* page means the redirect-URI list is wrong (DEPLOYMENT.md §2a has the case study).
@@ -384,16 +389,19 @@ is blocked"* page means the redirect-URI list is wrong (DEPLOYMENT.md §2a has t
 | Setting | Where | Recommended | Why |
 |---|---|---|---|
 | Encryption mode | SSL/TLS → Overview | **Full (strict)** (or Automatic) | For a tunnel route to an HTTP origin the zone mode does not change the local connection (Cloudflare docs, "Troubleshoot HTTPS origins"), but a strict mode protects any *other* proxied hostname in the zone. **Do not** choose *Flexible* to "fix" anything. |
-| Always Use HTTPS | SSL/TLS → Edge Certificates | **On** | HTTP → HTTPS at the edge. Cloudflare recommends redirecting at the edge, not the origin — the app does not, so there is no loop. |
+| Always Use HTTPS | SSL/TLS → Edge Certificates | **On** | HTTP → HTTPS at the edge, for every path and hostname of the zone. The application has a backstop (§9.2) for the hostnames it serves; it does not replace this setting. |
 | Minimum TLS version | SSL/TLS → Edge Certificates | **1.2** | |
 | Automatic HTTPS Rewrites | SSL/TLS → Edge Certificates | On | Fixes accidental `http://` links in HTML. |
 | HSTS | SSL/TLS → Edge Certificates | leave **off** at Cloudflare | The app already sends `Strict-Transport-Security: max-age=63072000` (no `includeSubDomains`/`preload`, deliberately). Two sources would conflict. |
-| Redirect rule | Rules → Redirect Rules | apex → `www` (§7) | |
+| Redirect rule | Rules → Redirect Rules | `www` → bare domain (§7) | |
 | WAF | Security → WAF | optional rule: **block** requests whose path starts with `/api/cron/` | These are authenticated, but nothing legitimate calls them from the internet — the scheduler uses the internal address. Cheap defence in depth. |
 
 ### 9.2 What the app assumes about the proxy (verified by running the production build)
 
-* The app does **no** HTTP→HTTPS redirect, so Cloudflare terminating TLS cannot create a loop.
+* The app redirects to HTTPS **only** a request whose `CF-Visitor` header says the visitor used `http` (`src/lib/https-redirect.ts`, 308, same
+  host and path). Cloudflare writes that header about the visitor's connection, so an HTTPS visitor is never redirected and no loop is possible;
+  the health check and the website's private-network calls carry no such header and are unaffected. The hashed build files under
+  `/_next/static/` are still answered over HTTP (checked on a running server); only the Cloudflare setting covers those.
 * Redirects the app issues are **relative** (`Location: /login`), identical with or without `X-Forwarded-Proto` — there is no scheme or host
   to get wrong behind the tunnel.
 * Session and OAuth-state cookies are `Secure` in production; the browser always sees HTTPS.
@@ -411,7 +419,7 @@ It reports (and exits non-zero on failures): container health; **no host port pu
 loopback; `/api/health` → database OK, `schema=current`, `databaseTls=disabled`; the card vault state (a closed vault is a **warning**, not
 a failure — it is the owner's opt-in); the **upload storage** (`uploadStorage=ready`, a write/read/delete probe as the app user, a host
 bind mount, not visible to the database container, host disk below 80 % used); the last CVV cleanup; and, publicly, `/api/health` → 200, HSTS present, `http://` → `https://`,
-an **unauthenticated `POST /api/cron/cvv-cleanup` is refused**, and `compass-tools.com` → `www`.
+an **unauthenticated `POST /api/cron/cvv-cleanup` is refused**, and `www.compass-tools.com` → `compass-tools.com`.
 
 Also by hand, once: sign in with Google; open **System Health**; save any record (proves Server Actions work through the tunnel);
 connect Gmail.
@@ -488,6 +496,7 @@ df -h / && docker system df                                  # disk
 |---|---|
 | `Set X in .env` when starting | A required variable is empty (§2). |
 | App container `unhealthy` | `docker compose logs app`; `/api/health` → `database.error` is a safe category (`ECONNREFUSED`, `53300`…). |
+| *"Failed to find Server Action"* in the app log right after a deploy | A browser tab opened before the deploy still runs the old build (§11.1). Nothing is broken on the server; the tab must be reloaded. |
 | *"The server does not support SSL connections"* | `DATABASE_SSL_MODE=disable` missing/ignored — compose sets it; check you did not override `DATABASE_URL` for the app. |
 | *"DATABASE_SSL_MODE=disable is only allowed when DATABASE_URL is a valid URL whose host is exactly one of: db, localhost, 127.0.0.1, ::1 (and it sets no host= / hostaddr= parameter)…"* | The host in `DATABASE_URL` is not on that list (or the URL is empty/malformed, or carries `host=`/`hostaddr=`). For the Docker stack the host must be `db`: do not override `DATABASE_URL` for the app. If you are pointing the app at a remote database, remove `DATABASE_SSL_MODE` and use `DATABASE_SSL_CA` (§0.1) — plaintext is never accepted for it. |
 | *"DATABASE_SSL_MODE=disable conflicts with DATABASE_SSL_CA / DATABASE_SSL_VERIFY…"* | Both a plaintext and a verified setting are present. Keep one: `disable` for the Docker `db`, the CA/verify settings for a remote database. |
@@ -498,6 +507,28 @@ df -h / && docker system df                                  # disk
 | Build killed / `JavaScript heap out of memory` | Add swap (§3.2); build when idle: `docker compose build app`. |
 | Signer IP missing on bookings | `TRUSTED_PROXY`/`CF-Connecting-IP`: System Health → *Signer IP capture*. |
 | Out of disk | `docker image prune -f`, old backups in `/var/backups/compass-tools`, `docker system df`. |
+
+### 11.1 "Failed to find Server Action" after a deployment
+
+Every build salts the Server Action ids with a new random key, so **every** id changes at **every** deployment (measured 2026-11-28: two builds with the
+same key shared all ids; a different key shared none). A tab opened before the deploy therefore gets "action not found" for everything it calls. The CRM's
+background pollers (lead offers every 3 s, notifications every 30 s, presence every 45 s) call actions continuously, so one forgotten tab produces these
+lines for as long as it stays open, and its owner receives no lead offers or notifications until they reload.
+
+* From the release that contains `src/lib/stale-app.ts` onwards, such a tab stops polling at the first answer, shows "Compass Tools has been updated"
+  with a Reload button, and produces at most a few log lines. Tabs still running an **older** release keep retrying until reloaded: after deploying it for
+  the first time, ask staff to reload.
+* To check which actions a logged id belongs to, read the manifest of the **previous** image (read only; the id is in the log line):
+
+```bash
+docker run --rm --entrypoint node compass-tools:<previous version> -e 'const m=require("/app/.next/server/server-reference-manifest.json");const id=process.argv[1];const a=m.node[id];console.log(a?a.filename+" "+a.exportedName:"not in this build")' <action id>
+```
+
+  Ids found in the previous image and not in the current one confirm an old tab. An id found in neither is not explained by a deployment and should be
+  investigated (a scanner sending made-up ids looks like this).
+* Optional, not enabled: a fixed `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` given to the **build** keeps the ids of unchanged actions stable across deployments, so
+  old tabs keep working. It is a new long-lived secret to protect and rotate, and an old tab may then call a changed action with old arguments; decide
+  deliberately before adding it.
 
 ## 12. PostgreSQL backup and restore
 
@@ -528,9 +559,26 @@ systemctl list-timers compass-tools-backup.timer
 sudo systemctl start compass-tools-backup.service && journalctl -u compass-tools-backup.service -n 20 --no-pager   # try it now
 ```
 
-Runs at 02:15 UTC (`Persistent=true` catches up after downtime), keeps 14 days (`KEEP_DAYS`), files are `600` in a `700` directory.
-A failed run shows in `systemctl status compass-tools-backup.service`. **RPO is up to 24 hours** (a logical dump once a day, no WAL
-archiving / point-in-time recovery).
+Runs at 02:15 UTC (`Persistent=true` catches up after downtime), keeps 14 days (`KEEP_DAYS`), files are `600` in a `700` directory. **RPO is up to 24
+hours** (a logical dump once a day, no WAL archiving / point-in-time recovery).
+
+**Retention** (`deploy/backup-retention.sh`; applies on every run of `backup-db.sh` - the timer and `deploy.sh --migrate` - and `backup-uploads.sh`). A file
+named `compass-*.dump[.age]` (or `uploads-*.tar.gz[.age]`) is removed only when it is older than `KEEP_DAYS`, **and** is not among the newest
+`BACKUP_KEEP_MIN` of its kind (default 7), **and** has no marker file `<name>.keep` beside it. To protect one backup: `sudo touch
+/var/backups/compass-tools/<name>.keep`. **The two extra rules exist only after this version of the scripts is on the server**; until then every matching file
+older than the limit is removed. A restore's own safety backup does not prune.
+
+**Failure alerts.** Install the units again (`compass-tools-backup.*` includes `compass-tools-backup-failure.service`) and create
+`/etc/compass-tools/backup-alert.env` (root, mode 600):
+
+```bash
+BACKUP_ALERT_URL=https://…       # receives one line of text when a run fails
+BACKUP_HEARTBEAT_URL=https://…   # called after each successful run; have the monitor alert if it is silent for 26 hours
+```
+
+Without these a failure is only in the journal (`journalctl -u compass-tools-backup.service`). The heartbeat is what reports a timer that stopped running.
+Check by hand, read-only, at any time: `sudo bash deploy/backup-check.sh` (newest files under 26 hours old, last run not failed; it does not prove a restore).
+After installing, test both paths: `sudo systemctl start compass-tools-backup-failure.service` (an alert should arrive), then run the backup service.
 
 ### 12.3 Off-server copy (decision 4) — encrypted only
 
@@ -551,13 +599,37 @@ With `BACKUP_AGE_RECIPIENT` set the script writes `*.dump.age` and deletes the p
 # 1. TEST restore into a throw-away database; the live site is untouched. Do this monthly.
 bash deploy/restore-db.sh /var/backups/compass-tools/compass-<timestamp>.dump
 
-# 2. REPLACE the live database (destructive: offline during the restore; asks you to type the database name;
-#    takes a fresh safety backup first):
+# 2. REPLACE the live database (asks you to type the database name):
 bash deploy/restore-db.sh /var/backups/compass-tools/compass-<timestamp>.dump --replace
 ```
 
-Encrypted backups: `age -d -i ~/compass-backup-key.txt file.dump.age > file.dump` first. After a restore, run `deploy/verify.sh`. Restoring an
+`--replace` never drops or overwrites the live database:
+
+1. The whole file is read (an incomplete one is refused) and the database disk is checked for room for a second copy
+   (`RESTORE_SKIP_SPACE_CHECK=1` overrides the estimate).
+2. The backup is loaded into a new database while the website keeps running. If this fails, or the dump has no CRM tables, the new database is
+   removed and nothing else has happened.
+3. The website is stopped and a safety backup of the current data is written (not on a brand-new empty database).
+4. The two databases swap names in one transaction. If anything before this fails or the session drops, the website is started again on the
+   unchanged database.
+5. The previous database is kept as `<name>_before_restore_<time>`, with retained security codes removed. The script prints the commands that
+   switch back to it, and the command that removes it. **Remove it once you have checked the site**: it holds customer data, uses disk space, and
+   is not in the daily backup.
+
+The site is offline from step 3 to the health check; the time to load the backup (step 2) is no longer downtime. Data written between the backup
+and the switch is not in the restored database (it is in the kept one and in the safety backup).
+
+Encrypted backups: `age -d -i ~/compass-backup-key.txt file.dump.age > file.dump` first (a wrong key makes `age` fail; do not restore a partial output). After a restore, run `deploy/verify.sh`. Restoring an
 **old** backup needs the key ring that was current when it was taken (CARD_VAULT_SECURITY.md §6, §10).
+
+Check a file without restoring anything (the whole archive is read; success means exit status 0 and no output):
+
+```bash
+bash deploy/compose.sh exec -T db pg_restore --file=/dev/null < /var/backups/compass-tools/compass-<timestamp>.dump
+```
+
+That proves the file is complete, not that it restores: only the test restore (step 1 above) proves that. Uploaded files are restored separately
+(`deploy/restore-uploads.sh`; it moves the current files aside, it does not delete them).
 
 ### 12.5 Downloading a backup from the CRM (Admin → Database Backup)
 
@@ -570,9 +642,14 @@ a copy to your own computer; it does **not** replace the scheduled timer in §12
 * **What it runs:** `pg_dump --format=custom --compress=6 --no-owner --no-privileges --exclude-table-data=PaymentMethodCvv`, started without a
   shell, against the `DATABASE_URL` the app already uses (the password goes to the tool in an environment variable, never on a command line).
   It is the same format and the same CVV exclusion as `deploy/backup-db.sh`, so `deploy/restore-db.sh` reads both.
-* **Checked before it is offered:** the dump is written to a `.partial` file, read back with `pg_restore --list` (it must contain the `Account`
-  table and `_prisma_migrations` and must **not** contain `PaymentMethodCvv` data), then renamed and given a SHA-256. A failed or timed-out dump is
-  deleted and nothing is offered. The page shows time, size, format, status and the SHA-256 so you can check the copy you downloaded.
+* **Checked before it is offered:** the dump is written to a `.partial` file, its table of contents is read with `pg_restore --list` (it must contain the
+  `Account` table and `_prisma_migrations` and must **not** contain `PaymentMethodCvv` data), and then the **whole archive is read** (`pg_restore
+  --file=/dev/null`, no database involved), because the table of contents alone still lists correctly in a cut-off file. Only then is it renamed and given a
+  SHA-256. A failed or timed-out dump is deleted and nothing is offered. The page shows time, size, format, status and the SHA-256 so you can check the copy
+  you downloaded. This proves the file is complete, not that it restores: only the test restore in §12.4 proves that.
+* **Version rule:** only the **major** version matters. A 17.12 client backs up a 17.11 server. Until 2026-11-28 the application misread the version that
+  Debian's packages print ("17.12 (Debian …)") and refused every such pair with a "cannot back up a newer server" message, so the page could not create a
+  backup in this Docker deployment; releases before that fix still behave that way (use `deploy/backup-db.sh`, which was not affected).
 * **Safe by construction:** one backup at a time (lock file), a 30-minute limit, a free-disk check before starting, the file is streamed (never held in
   memory), the staged copy is removed after a complete download (or after 60 minutes), and the file name is a generated id that is matched against an
   exact pattern, so no path can be supplied.
@@ -607,7 +684,7 @@ Steps (the database part is tested; see "What has and has not been tested" below
 7. Restore into a throw-away database to prove it, then into the real one:
    ```bash
    bash deploy/restore-db.sh /path/compass-….dump               # test restore, prints row counts, drops the copy
-   bash deploy/restore-db.sh /path/compass-….dump --replace     # type the database name; stops the app, takes a safety backup, restores
+   bash deploy/restore-db.sh /path/compass-….dump --replace     # type the database name; loads, then stops the app, safety backup, switches (§12.4)
    ```
    `--replace` works on a brand-new empty database **since 2026-11-24**. Before that it did **not**: it takes a safety backup of the current database first, and `backup-db.sh` deliberately refuses a dump without the `Account` table, so on a fresh server the restore stopped after stopping the app. It now skips the safety backup, and says so, only when the database has no CRM tables. It restores with `--no-owner`, so objects belong to the `POSTGRES_USER` the app uses.
    There are **no custom roles, extensions or grants** in this schema (`prisma/migrations` contains none), so nothing has to be recreated.
@@ -643,6 +720,11 @@ script and by running its shell quoting against a stand-in. Do a full rehearsal 
 | **Replacement-VPS** recovery (§12.6 end to end) | **Not run.** Needs a spare server. |
 
 **CI gap, stated plainly:** the CI test job (`.github/workflows/ci.yml`, "Unit + real-database integration tests") does **not** set `PG_DUMP_BIN` / `PG_RESTORE_BIN`, so the backup round-trip integration test is *skipped* there (it needs PostgreSQL **17** client tools; the runner's default client is older). The only automated rehearsal of dump and restore in CI is the Docker smoke job (`deploy/ci-smoke.sh`), which uses the app image's own `pg_dump` 17 - and that job has never run. Until it has, the backup tests run only where someone sets those two variables (as was done for the table above).
+
+**Failure rehearsal of the load-then-switch restore (2026-11-28).** The extended `deploy/rehearsal/restore-rehearsal.sh` passes 81 of 81 against PostgreSQL 17.11:
+an empty file, a file one byte short, a dump of another database, a complete dump that fails while restoring, low disk space, a failed safety backup, an
+unanswered database check, a refused switch, a dropped session, a successful replace, the printed switch-back commands and an unhealthy start. Each failure
+leaves the live database as it was. It is still **not** a Docker run.
 
 **Script-logic rehearsal without Docker (2026-11-25).** `deploy/rehearsal/restore-rehearsal.sh` runs the **real** `restore-db.sh` and `backup-db.sh` (copied unchanged) against a **real PostgreSQL 17** with a small stand-in for the `docker` command
 (`deploy/rehearsal/docker`, which turns `docker compose exec -T db <cmd>` into `<cmd>` run locally and only logs `stop`/`up`). It was run with the dump the browser received from the Admin page: **24 of 24 restore/backup checks passed**, and since 2026-11-25 five more cover `rollback.sh` (29 of 29 on a dump of the current schema): it now **refuses** while a contact-only sequence enrollment is active or failed (the previous release would stop all sequence sending), leaves the rows untouched, and proceeds once they are ended - `--verify` restores into a

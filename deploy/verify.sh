@@ -114,11 +114,14 @@ if [ "$INTERNAL_ONLY" = "0" ]; then
   # The unauthenticated cron gate must hold on the public side too. A POST without the secret only ever returns 401/403/404/503: it runs nothing.
   c="$(code -X POST "$base/api/cron/cvv-cleanup")"
   case "$c" in 401|403|404|503) pass "POST $base/api/cron/cvv-cleanup without the secret -> $c (not runnable from the internet)" ;; *) fail "POST /api/cron/cvv-cleanup without the secret returned $c (expected 401)" ;; esac
-  apex="${host#www.}"
-  if [ "$apex" != "$host" ]; then
-    loc="$(curl -sSI -m 20 -o /dev/null -w '%{http_code} %{redirect_url}' "https://$apex/" 2>/dev/null || echo '000 ')"
-    case "$loc" in 301\ https://"$host"*|308\ https://"$host"*) pass "https://$apex/ redirects to $host ($loc)" ;; *) warn "https://$apex/ -> '$loc' (expected a 301/308 to https://$host/; see the guide, 'Apex redirect')" ;; esac
-  fi
+  # The other spelling of the domain (www <-> bare) must lead to the canonical host that APP_BASE_URL names, whichever of the two that is.
+  case "$host" in www.*) other="${host#www.}" ;; *) other="www.$host" ;; esac
+  loc="$(curl -sSI -m 20 -o /dev/null -w '%{http_code} %{redirect_url}' "https://$other/" 2>/dev/null || echo '000 ')"
+  case "$loc" in
+    301\ https://"$host"/*|308\ https://"$host"/*|301\ https://"$host"|308\ https://"$host") pass "https://$other/ redirects to $host ($loc)" ;;
+    000*) warn "https://$other/ did not answer; fine only if that name is deliberately not used" ;;
+    *) warn "https://$other/ -> '$loc' (expected a 301/308 to https://$host/; see the guide, 'DNS and the canonical domain')" ;;
+  esac
 fi
 
 echo

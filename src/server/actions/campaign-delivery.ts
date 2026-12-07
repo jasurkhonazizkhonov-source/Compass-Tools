@@ -13,6 +13,8 @@ import { resolveBaseUrl } from "@/lib/company-config";
 import { firstUnfilledPlaceholder } from "@/lib/campaign-starters";
 import { SAMPLE_RECIPIENT, hasErrors, parseStoredDesign, personalizeHtml, personalizeText, renderDesignToHtml, validateDesign, type CampaignDesign, type DesignIssue } from "@/lib/campaign-blocks";
 import { dailyLimit, getCampaignStats, processCampaignNow, sendsPerMinute, type CampaignStats } from "@/server/marketing/campaign-worker";
+import { optionalIdArgs, optionalTextArgs, requireIdArgs, requireTextArgs } from "@/server/action-args";
+import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 
 // Durable campaign delivery controls and the block builder's server side. Admin / Marketing Agent only, company-scoped; every action re-checks that itself.
 // Returned failures are ordinary `{ ok: false, error }` values (a thrown message reaches the browser as an opaque production digest); only an authorization failure throws.
@@ -33,6 +35,7 @@ export type SaveDesignInput = { campaignId?: string; name: string; subject: stri
 
 /** Validates the design on the SERVER (the browser's check is a convenience), renders it to email-safe HTML, cleans it, and stores both the design and the HTML. */
 export async function saveCampaignDesign(input: SaveDesignInput): Promise<{ ok: true; campaignId: string; issues: DesignIssue[] } | (Fail & { issues?: DesignIssue[] })> {
+  optionalIdArgs(input?.campaignId);
   const admin = await assertMarketingAccess();
   const name = (input.name ?? "").trim();
   const subject = (input.subject ?? "").trim();
@@ -68,6 +71,7 @@ export async function saveCampaignDesign(input: SaveDesignInput): Promise<{ ok: 
 
 /** The preview the builder shows: the SAME shell, sanitizer and personalization the real send uses, with sample recipient data, as a desktop or mobile frame. */
 export async function previewCampaignDesign(design: CampaignDesign, subject: string): Promise<{ ok: true; html: string; subject: string; issues: DesignIssue[] }> {
+  requireTextArgs(subject);
   const admin = await assertMarketingAccess();
   const issues = validateDesign(design, subject);
   let body = "";
@@ -89,10 +93,13 @@ export async function previewCampaignDesign(design: CampaignDesign, subject: str
 /** A test send to the signed-in user's OWN address, with sample personalization. It is independent of the subscriber list: it creates no send record, changes no status
  * and works with an empty list. */
 export async function sendCampaignTest(campaignId: string): Promise<{ ok: true } | Fail> {
+  requireIdArgs(campaignId);
   const admin = await assertMarketingAccess();
   const campaign = await prisma.marketingCampaign.findFirst({ where: { id: campaignId, companyId: admin.companyId } });
   if (!campaign) return fail("Campaign not found.");
   if ((await getGmailConnectionState(admin.id)) !== "CONNECTED") return fail("Connect your Gmail account before sending a test.");
+  const limit = await checkAccountRateLimit(admin.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
+  if (!limit.allowed) return fail(`Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.`);
   const company = await getCompanyForAccountId(admin.id);
   const { subject, html } = buildMarketingCampaignEmail({
     subject: `[TEST] ${personalizeText(campaign.subject, SAMPLE_RECIPIENT)}`,
@@ -124,8 +131,10 @@ export type ImmediateSendOutcome = "sent" | "unknown" | "skipped" | "paused" | "
  * A larger audience is never sent from this request.
  */
 export async function queueCampaign(campaignId: string, scheduledAt?: string | null): Promise<{ ok: true; status: "QUEUED" | "SCHEDULED"; audience: number; immediate?: ImmediateSendOutcome } | Fail> {
+  requireIdArgs(campaignId);
+  optionalTextArgs(scheduledAt);
   const admin = await assertMarketingAccess();
-  const campaign = await prisma.marketingCampaign.findFirst({ where: { id: campaignId, companyId: admin.companyId } });
+  const campaign = await prisma.marketingCampaign.findFirst({ where: { id: campaignId, companyId: admin.companyId }, include: SENDER_STATUS });
   if (!campaign) return fail("Campaign not found.");
   if (campaign.status !== "DRAFT") return fail("Only a draft can be queued.");
 
@@ -145,6 +154,7 @@ export async function queueCampaign(campaignId: string, scheduledAt?: string | n
     if (when.getTime() > Date.now() + MAX_SCHEDULE_AHEAD_MS) return fail("A campaign can be scheduled at most 90 days ahead.");
   }
   const sender = campaign.createdById ?? admin.id;
+  if (campaign.createdBy?.status === "INACTIVE") return fail(DEACTIVATED_SENDER);
   if ((await getGmailConnectionState(sender)) !== "CONNECTED") return fail("The sending account has no connected Gmail. Connect Gmail (or have the campaign's author do so) before queueing.");
   const audience = await prisma.subscriber.count({ where: { companyId: admin.companyId, status: "SUBSCRIBED" } });
   if (audience === 0) return fail("There are no active subscribers to send this campaign to right now.");
@@ -172,6 +182,10 @@ export async function queueCampaign(campaignId: string, scheduledAt?: string | n
   return { ok: true, status, audience, ...(immediate ? { immediate } : {}) };
 }
 
+const DEACTIVATED_SENDER = "The account this campaign sends from has been deactivated, so nothing is sent from it. Reactivate that account, or create the campaign again under an active one.";
+// A campaign sends from its author's mailbox (a draft without one: the signed-in user, who is active), so the author's status is read with the campaign.
+const SENDER_STATUS = { createdBy: { select: { status: true } } } as const;
+
 async function transition(campaignId: string, from: Array<"QUEUED" | "SCHEDULED" | "SENDING" | "PAUSED">, data: Record<string, unknown>, action: string): Promise<{ ok: boolean }> {
   const admin = await assertMarketingAccess();
   const res = await prisma.marketingCampaign.updateMany({ where: { id: campaignId, companyId: admin.companyId, status: { in: from } }, data });
@@ -182,14 +196,17 @@ async function transition(campaignId: string, from: Array<"QUEUED" | "SCHEDULED"
 }
 
 export async function pauseCampaignDelivery(campaignId: string) {
+  requireIdArgs(campaignId);
   return transition(campaignId, ["QUEUED", "SCHEDULED", "SENDING"], { status: "PAUSED", pausedAt: new Date() }, "CAMPAIGN_PAUSED");
 }
 
 /** Resume: back to the queue (or back to SCHEDULED if its time has not come). Rows already sent are never sent again (unique rows + status). */
 export async function resumeCampaignDelivery(campaignId: string) {
+  requireIdArgs(campaignId);
   const admin = await assertMarketingAccess();
-  const c = await prisma.marketingCampaign.findFirst({ where: { id: campaignId, companyId: admin.companyId }, select: { scheduledAt: true, createdById: true } });
+  const c = await prisma.marketingCampaign.findFirst({ where: { id: campaignId, companyId: admin.companyId }, select: { scheduledAt: true, createdById: true, ...SENDER_STATUS } });
   if (!c) return { ok: false };
+  if (c.createdBy?.status === "INACTIVE") return { ok: false, error: DEACTIVATED_SENDER };
   if (c.createdById && (await getGmailConnectionState(c.createdById)) !== "CONNECTED") return { ok: false, error: "The sending account's Gmail is not connected." };
   const future = c.scheduledAt && c.scheduledAt.getTime() > Date.now();
   return transition(campaignId, ["PAUSED"], { status: future ? "SCHEDULED" : "QUEUED", pausedAt: null }, "CAMPAIGN_RESUMED");
@@ -197,6 +214,7 @@ export async function resumeCampaignDelivery(campaignId: string) {
 
 /** Cancel is final. Recipients not yet sent stay unsent (and are reported as such); anything already sent stays sent. */
 export async function cancelCampaignDelivery(campaignId: string) {
+  requireIdArgs(campaignId);
   return transition(campaignId, ["QUEUED", "SCHEDULED", "SENDING", "PAUSED"], { status: "CANCELLED", cancelledAt: new Date() }, "CAMPAIGN_CANCELLED");
 }
 
@@ -259,6 +277,7 @@ export type CampaignAnalytics = CampaignStats & {
 };
 
 export async function getCampaignAnalytics(campaignId: string): Promise<CampaignAnalytics | null> {
+  requireIdArgs(campaignId);
   const admin = await assertMarketingAccess();
   const campaign = await prisma.marketingCampaign.findFirst({ where: { id: campaignId, companyId: admin.companyId }, select: { status: true, scheduledAt: true, startedAt: true, completedAt: true, createdById: true } });
   if (!campaign) return null;

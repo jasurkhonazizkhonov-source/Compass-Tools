@@ -5,6 +5,8 @@ import { getCurrentAccount } from "@/lib/dev-session";
 import { leadVisibilityWhere, contactVisibilityWhere } from "@/server/visibility";
 import { getEmailViewer, revealedContactIdsToday } from "@/server/privacy/customer-email";
 import { maskEmailsInText } from "@/lib/customer-email-mask";
+import { optionalIdArgs, requireIdArgs } from "@/server/action-args";
+import { assertAreaAccess } from "@/server/area-access";
 
 // Pass 6 (§32.C) — getLeadDetail/getContactDetail's own `activities` include
 // stays bounded at 30 (unchanged, still the fast path every page load takes
@@ -20,7 +22,10 @@ const ACTIVITY_PAGE_SIZE = 30;
 const ACCOUNT_NAME_SELECT = { id: true, fullName: true } as const;
 
 export async function loadMoreActivities(params: { leadId?: string; contactId?: string; cursor: string }) {
+  optionalIdArgs(params?.leadId, params?.contactId);
+  requireIdArgs(params?.cursor);
   const actor = await getCurrentAccount();
+  assertAreaAccess(actor, params.leadId ? "leads" : "contacts");
   const viewer = actor ? { id: actor.id, role: actor.role, companyId: actor.companyId } : null;
 
   let ownerContactId: string | undefined = params.contactId;

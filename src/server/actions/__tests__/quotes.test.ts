@@ -43,10 +43,13 @@ vi.mock("@/lib/dev-session", () => ({ getCurrentAccount: vi.fn(async () => curre
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/activity-log", () => ({ logActivity: vi.fn(async () => {}) }));
 vi.mock("@/server/quote-status", () => ({
-  transitionQuoteStatus: vi.fn(async (quoteId: string, toStatus: string) => {
-    transitionCalls.push({ quoteId, toStatus });
+  transitionQuoteStatus: vi.fn(async () => {}),
+  // The locked cancellation itself is proven against a real database (__integration__/record-protection.integration.test.ts).
+  cancelQuoteWithBooking: vi.fn(async (quoteId: string) => {
+    transitionCalls.push({ quoteId, toStatus: "CANCELED" });
     const q = quotes.get(quoteId);
-    if (q) q.status = toStatus;
+    if (q) q.status = "CANCELED";
+    return { ok: true, bookingCanceled: false };
   }),
 }));
 
@@ -66,6 +69,13 @@ vi.mock("@/lib/prisma", () => ({
         if (!q) throw new Error("not found");
         Object.assign(q, data);
         return q;
+      }),
+      // Conditional delete, as the database does it: nothing matches a quote that is no longer in the named status.
+      deleteMany: vi.fn(async ({ where }: { where: { id: string; status: string } }) => {
+        if (quotes.get(where.id)?.status !== where.status) return { count: 0 };
+        deletedIds.push(where.id);
+        quotes.delete(where.id);
+        return { count: 1 };
       }),
       delete: vi.fn(async ({ where }: { where: { id: string } }) => {
         deletedIds.push(where.id);

@@ -7,6 +7,7 @@ import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/crm/confirm-dialog";
 import { deleteSequence } from "@/server/actions/sequences";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export function SequenceDeleteButton({ sequenceId, name, redirectTo }: { sequenceId: string; name: string; redirectTo?: string }) {
   const router = useRouter();
@@ -35,7 +36,7 @@ export function SequenceDeleteButton({ sequenceId, name, redirectTo }: { sequenc
             if (redirectTo) router.push(redirectTo);
             else router.refresh();
           } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to delete sequence");
+            toast.error(safeActionMessage(err, "Failed to delete sequence"));
           }
         }}
       />

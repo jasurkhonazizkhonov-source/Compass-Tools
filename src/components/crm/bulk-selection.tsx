@@ -177,8 +177,8 @@ export function BulkActionBar({ canEnroll, canDelete, sequences }: { canEnroll: 
           confirmLabel={`Delete ${count} ${noun}`}
           description={
             kind === "leads"
-              ? `You are about to delete ${count} ${noun}. This will also delete any quotes and bookings created under them. The customers' contact records and their other leads are not affected. This action cannot be undone.`
-              : `You are about to delete ${count} ${noun}. This will also delete all of their leads, quotes, bookings, payment methods and activity history. This action cannot be undone.`
+              ? `You are about to delete ${count} ${noun}. This will also delete their unsigned quotes. The customers' contact records and their other leads are not affected. This action cannot be undone. Leads with bookings, payment records or signed forms are skipped and kept.`
+              : `You are about to delete ${count} ${noun}. This will also delete their leads, unsigned quotes and activity history. This action cannot be undone. Contacts with bookings, payment records or signed forms are skipped and kept.`
           }
           onConfirm={runDelete}
         />

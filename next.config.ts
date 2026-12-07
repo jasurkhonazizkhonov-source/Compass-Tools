@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 import { buildBaseCsp } from "./src/lib/csp";
+import { HTTPS_UPGRADE_REDIRECT } from "./src/lib/https-redirect";
+import { canonicalHostRedirects } from "./src/lib/canonical-host";
 
 // Content-Security-Policy, two tiers (src/lib/csp.ts). Every signed-in CRM page, the customer card-entry pages and the sign-in page get the STRICT per-request-nonce
 // policy from src/proxy.ts: no 'unsafe-inline' and no 'unsafe-eval' for scripts. This BASE policy is what remains for the routes proxy.ts does not run on: the public
@@ -47,6 +49,8 @@ const NO_STORE_SOURCES = [
   "/api/:path*",
 ];
 const NO_STORE = [{ key: "Cache-Control", value: "private, no-cache, no-store, max-age=0, must-revalidate" }];
+// A customer's quote link is private: if it is ever shared somewhere public, it must still not be listed in a search index.
+const NO_INDEX = [{ key: "X-Robots-Tag", value: "noindex, nofollow" }];
 
 // Cloudflare Workers build only (scripts/cloudflare-build.mjs sets CLOUDFLARE_BUILD=1): `sharp` is a native Node addon that a Worker
 // cannot load and that OpenNext's bundler cannot inline, so it is replaced by a stub that throws when called. Its only callers are
@@ -79,6 +83,11 @@ const nextConfig: NextConfig = {
         turbopack: { resolveAlias: { sharp: "./src/lib/cloudflare/sharp-unavailable.ts" } },
       }
     : {}),
+  // The public pages answer on ONE host: the other www spelling is sent to the canonical origin (src/lib/canonical-host.ts; APP_BASE_URL is already required
+  // at build time). Listed first so `http://www.…` needs a single hop. A visitor who reached Cloudflare over plain HTTP is then sent to HTTPS (src/lib/https-redirect.ts).
+  async redirects() {
+    return [...canonicalHostRedirects(process.env.APP_BASE_URL), HTTPS_UPGRADE_REDIRECT];
+  },
   async headers() {
     return [
       {
@@ -86,6 +95,9 @@ const nextConfig: NextConfig = {
         headers: SECURITY_HEADERS,
       },
       ...NO_STORE_SOURCES.map((source) => ({ source, headers: NO_STORE })),
+      { source: "/quote/:path*", headers: NO_INDEX },
+      // A quote page's address is the customer's key to it: no other site is told it (the later rule wins over the site-wide one).
+      { source: "/quote/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
     ];
   },
   experimental: {

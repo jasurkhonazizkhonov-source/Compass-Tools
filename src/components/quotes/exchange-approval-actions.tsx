@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Check, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { approveExchange, disapproveExchange } from "@/server/actions/exchange";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 /** Admin/Manager-only Approve/Disapprove for a PENDING_EXCHANGE_APPROVAL
  * exchange quote — visibility here is a UX nicety; both server actions
@@ -22,7 +23,7 @@ export function ExchangeApprovalActions({ exchangeQuoteId }: { exchangeQuoteId: 
         toast.success("Exchange approved");
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not approve the exchange");
+        toast.error(safeActionMessage(err, "Could not approve the exchange"));
       }
     });
   }
@@ -34,7 +35,7 @@ export function ExchangeApprovalActions({ exchangeQuoteId }: { exchangeQuoteId: 
         toast.success("Exchange disapproved — original quote returned to Charged");
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not disapprove the exchange");
+        toast.error(safeActionMessage(err, "Could not disapprove the exchange"));
       }
     });
   }

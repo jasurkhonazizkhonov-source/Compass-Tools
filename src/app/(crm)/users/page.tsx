@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
-import { format, formatDistanceToNow } from "date-fns";
+import { format } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { UserCog } from "lucide-react";
 import { getAccountSignInDetails, getAllAccounts } from "@/server/queries/accounts";
 import { getCurrentAccount } from "@/lib/dev-session";
@@ -169,14 +170,14 @@ export default async function UsersPage() {
                           {si?.ip ?? <span className="text-muted-foreground font-sans">{si?.lastSignInAt ? "Not recorded" : "—"}</span>}
                         </TableCell>
                         <TableCell className="text-xs max-w-[16rem] whitespace-normal break-words" data-testid="last-sign-in-location">
-                          <SignInLocationCell details={si ? { city: si.city, region: si.region, country: si.country, countryCode: si.countryCode, timeZone: si.timeZone, source: si.locationSource, note: si.locationNote } : undefined} signedIn={!!si?.lastSignInAt} />
+                          <SignInLocationCell details={si ? { city: si.city, region: si.region, country: si.country, countryCode: si.countryCode, timeZone: si.timeZone, source: si.locationSource, note: si.locationNote, postalCode: si.postalCode, latitude: si.latitude, longitude: si.longitude, accuracyRadiusKm: si.accuracyRadiusKm, geoStatus: si.geoStatus } : undefined} signedIn={!!si?.lastSignInAt} />
                         </TableCell>
                       </>
                     );
                   })()}
                   <TableCell><OnlineIndicator lastSeenAt={a.lastSeenAt} /></TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {a.lastSeenAt ? formatDistanceToNow(a.lastSeenAt, { addSuffix: true }) : "Never"}
+                    {a.lastSeenAt ? formatCrmDateTime(a.lastSeenAt) : "Never"}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{format(a.createdAt, "MMM d, yyyy")}</TableCell>
                 </TableRow>

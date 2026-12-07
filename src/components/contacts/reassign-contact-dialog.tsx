@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { reassignContact } from "@/server/actions/contacts";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 type Agent = { id: string; fullName: string };
 type AttachedLead = { id: string; route: string; ownerName: string | null };
@@ -80,7 +81,7 @@ export function ReassignContactDialog({
         reset();
         setOpen(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to assign contact");
+        toast.error(safeActionMessage(err, "Failed to assign contact"));
       }
     });
   }

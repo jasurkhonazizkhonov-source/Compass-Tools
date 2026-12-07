@@ -9,6 +9,7 @@ import { CardBrandLogo } from "@/components/ui/card-brand-logo";
 import { formatCardNumber, detectCardBrand, digitsOnly } from "@/lib/card-validation";
 import { formatMoney, type SupportedCurrency } from "@/lib/currency";
 import { X } from "lucide-react";
+import { BOOKING_LIMITS } from "@/lib/booking-limits";
 
 export type CardFormState = {
   cardholderName: string;
@@ -65,7 +66,6 @@ export function CardPaymentSection({
   currency: SupportedCurrency;
 }) {
   const cvvId = useId();
-  const cvvNoteId = `${cvvId}-note`;
   const brand = detectCardBrand(value.cardNumber);
   const displayNumber = value.cardNumber || "•••• •••• •••• ••••";
   const displayName = value.cardholderName.trim().toUpperCase() || "CARDHOLDER NAME";
@@ -115,6 +115,7 @@ export function CardPaymentSection({
       <div className="space-y-1.5">
         <Label>Cardholder Name *</Label>
         <Input
+          maxLength={BOOKING_LIMITS.signedName}
           value={value.cardholderName}
           onChange={(e) => onChange({ ...value, cardholderName: e.target.value })}
           placeholder="Full name as shown on card"
@@ -177,9 +178,7 @@ export function CardPaymentSection({
             type="password"
             maxLength={4}
             className="w-24"
-            aria-describedby={cvvNoteId}
           />
-          <p id={cvvNoteId} className="text-xs text-muted-foreground">Used to verify the card only. It is not stored.</p>
         </div>
       </div>
       {fixedAmount !== undefined ? (

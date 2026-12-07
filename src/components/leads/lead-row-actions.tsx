@@ -100,7 +100,7 @@ export function LeadRowActions({
             label="Delete Lead"
             confirmTitle="Delete this lead?"
             confirmLabel="Delete lead"
-            confirmMessage="Deleting this lead will also delete any quotes and bookings created under it. The customer's contact record and their other leads are not affected. This action cannot be undone."
+            confirmMessage="Deleting this lead will also delete its unsigned quotes. The customer's contact record and their other leads are not affected. This action cannot be undone. A lead with bookings, payment records or signed forms cannot be deleted."
             deleteAction={deleteLead.bind(null, leadId)}
           />
           {caption("Delete")}

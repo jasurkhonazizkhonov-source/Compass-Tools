@@ -47,7 +47,7 @@ export function ContactSearchField({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" role="combobox" aria-expanded={open} className="w-full justify-between font-normal">
+        <Button variant="outline" role="combobox" aria-expanded={open} aria-label={placeholder} className="w-full justify-between font-normal">
           <span className="flex items-center gap-2 truncate">
             <User className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             {value ? (

@@ -26,6 +26,7 @@ import {
 import { ROLE_LABELS } from "@/lib/permissions";
 import { createAccount } from "@/server/actions/accounts";
 import type { AccountRole } from "@/generated/prisma/client";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export function NewAccountDialog() {
   const [open, setOpen] = useState(false);
@@ -54,7 +55,7 @@ export function NewAccountDialog() {
         setEnabled(true);
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to create user");
+        toast.error(safeActionMessage(err, "Failed to create user"));
       }
     });
   }

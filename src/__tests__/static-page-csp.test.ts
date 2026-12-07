@@ -5,9 +5,31 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildBaseCsp } from "@/lib/csp";
-import { inlineScriptHashes, pagePolicy, patchRoutesManifest, routeEntry } from "../../scripts/static-page-csp.mjs";
+import { beforeInteractiveSource, inlineScriptHashes, pagePolicy, patchRoutesManifest, routeEntry } from "../../scripts/static-page-csp.mjs";
 
 const sha = (text: string) => `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
+
+describe("the second script Next.js creates for a beforeInteractive next/script (the theme bootstrap)", () => {
+  const children = '(function j(){let a=localStorage.getItem("theme");document.documentElement.classList.toggle("dark",a==="dark")})();';
+  // exactly the form Next.js writes into a pre-rendered page
+  const wrapper = `(self.__next_s=self.__next_s||[]).push(${JSON.stringify([0, { children, id: "theme-init" }])})`;
+
+  it("is recognised, and its exact text is hashed in addition to the wrapper that is in the page", () => {
+    expect(beforeInteractiveSource(wrapper)).toBe(children);
+    expect(inlineScriptHashes(`<script>${wrapper}</script>`)).toEqual([sha(wrapper), sha(children)].sort());
+  });
+
+  it.each([
+    ["an external beforeInteractive script", '(self.__next_s=self.__next_s||[]).push(["https://example.test/a.js",{}])'],
+    ["another push", 'self.__next_f.push([1,"x"])'],
+    ["unparseable data", "(self.__next_s=self.__next_s||[]).push([0,{children:alert(1)}])"],
+    ["extra code after the push", `${wrapper};alert(1)`],
+    ["no children", '(self.__next_s=self.__next_s||[]).push([0,{"id":"x"}])'],
+  ])("%s adds no extra hash", (_label, script) => {
+    expect(beforeInteractiveSource(script)).toBeUndefined();
+    expect(inlineScriptHashes(`<script>${script}</script>`)).toEqual([sha(script)]);
+  });
+});
 
 describe("hash-based script policy for pre-rendered pages", () => {
   const html = `<html><head>

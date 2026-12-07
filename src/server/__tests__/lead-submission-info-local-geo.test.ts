@@ -16,23 +16,27 @@ const resolved = {
 const NOW = new Date(Date.UTC(2026, 10, 13));
 const ipOnly: Prisma.LeadSubmissionInfoCreateWithoutLeadInput = { ipAddress: "203.0.113.42", ipVersion: "v4", city: null, region: null, country: null, countryCode: null, timeZone: null, geoSource: null, capturedAt: NOW };
 
-beforeEach(() => lookup.mockReset());
+beforeEach(() => {
+  lookup.mockReset();
+});
+const noDetail = (geoStatus: string) => ({ postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null, geoStatus });
 
 describe("withLocalLocation", () => {
-  it("fills the location for an IP the platform did not locate, recording the database as the source, with no coordinates", async () => {
+  it("fills the location for an IP the platform did not locate, recording the database as the source, and keeps no precise position for a website request", async () => {
     lookup.mockResolvedValue(resolved);
     const { withLocalLocation } = await import("../lead-submission-info");
     const out = await withLocalLocation(ipOnly);
     expect(lookup).toHaveBeenCalledWith("203.0.113.42");
     expect(out).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Sydney", region: "New South Wales", country: "Australia", countryCode: "AU", timeZone: "Australia/Sydney", geoSource: "DBIP-City-Lite (2026-11-01)", capturedAt: NOW });
-    expect(Object.keys(out!).join()).not.toMatch(/lat|lon/i);
+    // The database knows a point (-33.8, 151.2); the website's privacy page says no map coordinates are stored, so none is (X-01).
+    expect(out).toMatchObject({ latitude: null, longitude: null, accuracyRadiusKm: null, postalCode: null, geoStatus: "resolved" });
   });
 
-  it("keeps a location the platform already supplied and does not ask the database", async () => {
+  it("keeps a location the platform already supplied; a database that places the address elsewhere adds only that it disagrees", async () => {
+    lookup.mockResolvedValue(resolved);
     const withGeo = { ...ipOnly, city: "Los Angeles", countryCode: "US", geoSource: "Vercel edge geolocation (approximate)" };
     const { withLocalLocation } = await import("../lead-submission-info");
-    expect(await withLocalLocation(withGeo)).toBe(withGeo);
-    expect(lookup).not.toHaveBeenCalled();
+    expect(await withLocalLocation(withGeo)).toEqual({ ...withGeo, ...noDetail("disagrees") });
   });
 
   it("a platform location that names only the COUNTRY is completed (city, region, time zone), only when the database agrees, and the source names both", async () => {
@@ -41,7 +45,7 @@ describe("withLocalLocation", () => {
     const countryOnly = { ...ipOnly, country: "Australia", countryCode: "AU", geoSource: "Cloudflare edge country (CF-IPCountry)" };
     expect(await withLocalLocation(countryOnly)).toMatchObject({ city: "Sydney", region: "New South Wales", country: "Australia", countryCode: "AU", timeZone: "Australia/Sydney", geoSource: "Cloudflare edge country (CF-IPCountry) + DBIP-City-Lite (2026-11-01)" });
     const conflicting = { ...ipOnly, country: "New Zealand", countryCode: "NZ", geoSource: "Cloudflare edge country (CF-IPCountry)" };
-    expect(await withLocalLocation(conflicting)).toBe(conflicting); // two sources that disagree are not blended
+    expect(await withLocalLocation(conflicting)).toEqual({ ...conflicting, ...noDetail("disagrees") }); // two sources that disagree are not blended
   });
 
   it("does nothing without an IP (a budget-currency-only or missing record) - there is nobody to geolocate", async () => {
@@ -52,11 +56,11 @@ describe("withLocalLocation", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
-  it("an unresolved or throwing lookup leaves the record exactly as it was", async () => {
+  it("an unresolved or throwing lookup leaves the location as it was and records why", async () => {
     const { withLocalLocation } = await import("../lead-submission-info");
     lookup.mockResolvedValueOnce({ status: "unresolved", reason: "not-found" });
-    expect(await withLocalLocation(ipOnly)).toBe(ipOnly);
+    expect(await withLocalLocation(ipOnly)).toEqual({ ...ipOnly, ...noDetail("not-found") });
     lookup.mockRejectedValueOnce(new Error("mmdb exploded"));
-    expect(await withLocalLocation(ipOnly)).toBe(ipOnly);
+    expect(await withLocalLocation(ipOnly)).toEqual({ ...ipOnly, ...noDetail("database-error") });
   });
 });

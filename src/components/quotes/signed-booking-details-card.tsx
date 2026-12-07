@@ -37,7 +37,6 @@ type PaymentMethod = {
 type Signature = {
   signedName: string;
   signedAt: Date;
-  ipAddress: string | null;
 } | null;
 
 type Booking = {

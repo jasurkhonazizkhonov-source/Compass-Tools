@@ -84,6 +84,10 @@
     "20261124000200_sequence_step_body_format",
     "20261125000100_sequence_enrollment_contact_subject",
     "20261125000200_campaign_send_quota_indexes",
-    "20261125000300_sequence_enrollment_contact_fill_trigger"
+    "20261125000300_sequence_enrollment_contact_fill_trigger",
+    "20261129000100_ip_location_details",
+    "20261129000200_payment_charge_idempotency",
+    "20261129000300_quote_link_expiry",
+    "20261129000400_lead_submission_revisions"
   ]
 }

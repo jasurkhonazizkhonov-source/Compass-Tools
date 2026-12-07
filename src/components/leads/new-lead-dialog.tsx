@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Plus, Minus, UserRoundSearch, Loader2 } from "lucide-react";
@@ -18,6 +18,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import { SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED, SUBSCRIBE_LEAD_LABEL, describeSubscribeOutcome } from "@/lib/subscriber-opt-in";
 import {
   Select,
   SelectContent,
@@ -34,6 +36,7 @@ import { PhoneInput, DEFAULT_PHONE_COUNTRY } from "@/components/crm/phone-input"
 import { normalizePhoneNumber, phoneCountryMismatch, type CountryCode } from "@/lib/phone";
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 import type { AirportOption } from "@/server/queries/reference-data";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 type Agent = { id: string; fullName: string; role: string };
 
@@ -108,6 +111,8 @@ export function NewLeadDialog({
    * Assigned Agent field is locked to the current user. */
   canAssignOthers?: boolean;
 }) {
+  /** Prefix for the ids that connect each visible label to its field. */
+  const fieldId = useId();
   const [open, setOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
@@ -118,7 +123,9 @@ export function NewLeadDialog({
   const [phoneCountry, setPhoneCountry] = useState<CountryCode>((presetPhone?.country as CountryCode) ?? DEFAULT_PHONE_COUNTRY);
   const [phoneNational, setPhoneNational] = useState(presetPhone ? presetPhone.formatNational() : presetContact?.primaryPhone ?? "");
   const [email, setEmail] = useState(presetContact?.emailHidden ? "" : presetContact?.primaryEmail ?? "");
-  const [duplicateInfo, setDuplicateInfo] = useState<{ name: string; ownerId: string | null; ownerName: string | null } | null>(null);
+  // Starts ticked (lib/subscriber-opt-in.ts); an earlier unsubscribe is never undone by it.
+  const [addToSubscribers, setAddToSubscribers] = useState(SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED);
+  const [duplicateInfo, setDuplicateInfo] = useState<{ name: string | null; ownerId: string | null; ownerName: string | null } | null>(null);
   const [checkingDup, setCheckingDup] = useState(false);
 
   const [from, setFrom] = useState<AirportOption | null>(null);
@@ -153,10 +160,11 @@ export function NewLeadDialog({
       const existing = await findDuplicateContact(nextPhone, nextEmail || undefined);
       setDuplicateInfo(
         existing
-          ? { name: `${existing.firstName} ${existing.lastName}`, ownerId: existing.owner?.id ?? null, ownerName: existing.owner?.fullName ?? null }
+          ? { name: existing.firstName ? `${existing.firstName} ${existing.lastName}` : null, ownerId: existing.owner?.id ?? null, ownerName: existing.owner?.fullName ?? null }
           : null
       );
-      if (existing) {
+      // The name is only sent for a customer this user may see; otherwise what was typed stays.
+      if (existing?.firstName && existing.lastName) {
         setFirstName(existing.firstName);
         setLastName(existing.lastName);
       }
@@ -171,6 +179,7 @@ export function NewLeadDialog({
     setPhoneCountry((presetPhone?.country as CountryCode) ?? DEFAULT_PHONE_COUNTRY);
     setPhoneNational(presetPhone ? presetPhone.formatNational() : presetContact?.primaryPhone ?? "");
     setEmail(presetContact?.emailHidden ? "" : presetContact?.primaryEmail ?? "");
+    setAddToSubscribers(SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED);
     setDuplicateInfo(null);
     setFrom(null);
     setTo(null);
@@ -278,6 +287,7 @@ export function NewLeadDialog({
           referredByContactId: source === "REFERRAL" ? referredByContact?.id : undefined,
           priority: priority as typeof PRIORITIES[number],
           assignedAgentId: assignedAgentId || undefined,
+          addToSubscribers,
         });
         if (result.autoAssignedToOwner) {
           toast.success("Existing customer found", {
@@ -287,11 +297,19 @@ export function NewLeadDialog({
         } else {
           toast.success("Lead created");
         }
+        // The lead exists whatever happened with the subscribers list; say what happened there.
+        if (result.subscription) {
+          if ("error" in result.subscription) toast.warning(result.subscription.error);
+          else {
+            const text = describeSubscribeOutcome(result.subscription);
+            if (text) toast.message("Subscribers list", { description: text });
+          }
+        }
         setOpen(false);
         reset();
         router.push(`/leads/${result.leadId}`);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to create lead");
+        toast.error(safeActionMessage(err, "Failed to create lead"));
       }
     });
   }
@@ -318,16 +336,17 @@ export function NewLeadDialog({
             <h3 className="text-xs font-semibold uppercase text-muted-foreground tracking-wide">Customer</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label>First Name *</Label>
-                <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} required disabled={!!presetContact} />
+                <Label htmlFor={`${fieldId}-first-name`}>First Name *</Label>
+                <Input id={`${fieldId}-first-name`} value={firstName} onChange={(e) => setFirstName(e.target.value)} required disabled={!!presetContact} />
               </div>
               <div className="space-y-1.5">
-                <Label>Last Name *</Label>
-                <Input value={lastName} onChange={(e) => setLastName(e.target.value)} required disabled={!!presetContact} />
+                <Label htmlFor={`${fieldId}-last-name`}>Last Name *</Label>
+                <Input id={`${fieldId}-last-name`} value={lastName} onChange={(e) => setLastName(e.target.value)} required disabled={!!presetContact} />
               </div>
               <div className="space-y-1.5">
-                <Label>Phone *{presetContact && <span className="font-normal text-muted-foreground"> — editing adds a new number, on file alongside the existing one</span>}</Label>
+                <Label htmlFor={`${fieldId}-phone`}>Phone *{presetContact && <span className="font-normal text-muted-foreground"> — editing adds a new number, on file alongside the existing one</span>}</Label>
                 <PhoneInput
+                  id={`${fieldId}-phone`}
                   country={phoneCountry}
                   onCountryChange={setPhoneCountry}
                   nationalNumber={phoneNational}
@@ -336,14 +355,22 @@ export function NewLeadDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Email {presetContact?.emailHidden ? "" : "*"}{presetContact && <span className="font-normal text-muted-foreground"> — {presetContact.emailHidden ? "the address on file is hidden and stays as it is; enter one only to add another" : "editing adds a new address, on file alongside the existing one"}</span>}</Label>
+                <Label htmlFor={`${fieldId}-email`}>Email {presetContact?.emailHidden ? "" : "*"}{presetContact && <span className="font-normal text-muted-foreground"> — {presetContact.emailHidden ? "the address on file is hidden and stays as it is; enter one only to add another" : "editing adds a new address, on file alongside the existing one"}</span>}</Label>
                 <Input
+                  id={`${fieldId}-email`}
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   onBlur={() => checkDuplicate(normalizePhoneNumber(phoneNational, phoneCountry) ?? "", email)}
                   required={!presetContact?.emailHidden}
                 />
+              </div>
+            </div>
+            <div className="flex items-start gap-2 rounded-md border bg-muted/30 px-3 py-2">
+              <Checkbox id={`${fieldId}-subscribe`} checked={addToSubscribers} onCheckedChange={(v) => setAddToSubscribers(v === true)} className="mt-0.5" />
+              <div className="space-y-0.5">
+                <Label htmlFor={`${fieldId}-subscribe`} className="text-sm font-medium">{SUBSCRIBE_LEAD_LABEL}</Label>
+                <p className="text-xs text-muted-foreground">Creating a lead does not subscribe anyone by itself. An address that has unsubscribed, or is suppressed, is never added again.</p>
               </div>
             </div>
             {checkingDup && (
@@ -360,7 +387,11 @@ export function NewLeadDialog({
                    * "ownerIsDifferentAgent" rule), not a vague "belongs to
                    * another user" — and must never claim a transfer that
                    * won't actually occur. */}
-                  Matches existing customer <strong>{duplicateInfo.name}</strong>, linked to their existing record.
+                  {duplicateInfo.name ? (
+                    <>Matches existing customer <strong>{duplicateInfo.name}</strong>, linked to their existing record.</>
+                  ) : (
+                    <>This phone number or email address matches an existing customer, and the new lead will be linked to that record.</>
+                  )}
                   {duplicateInfo.ownerId && duplicateInfo.ownerId !== currentAccountId ? (
                     <> This contact is owned by <strong>{duplicateInfo.ownerName}</strong>. Contact ownership and Lead ownership are independent — but since this contact already has an owner, the new lead will be assigned to <strong>{duplicateInfo.ownerName}</strong>, not to you.</>
                   ) : duplicateInfo.ownerId ? (
@@ -430,17 +461,17 @@ export function NewLeadDialog({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label>Preferred Airline</Label>
-                <Input value={preferredAirline} onChange={(e) => setPreferredAirline(e.target.value)} placeholder="e.g. Emirates" />
+                <Label htmlFor={`${fieldId}-airline`}>Preferred Airline</Label>
+                <Input id={`${fieldId}-airline`} value={preferredAirline} onChange={(e) => setPreferredAirline(e.target.value)} placeholder="e.g. Emirates" />
               </div>
               <div className="space-y-1.5">
-                <Label>Budget (USD)</Label>
-                <Input type="number" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="e.g. 1200" />
+                <Label htmlFor={`${fieldId}-budget`}>Budget (USD)</Label>
+                <Input id={`${fieldId}-budget`} type="number" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="e.g. 1200" />
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label>Notes</Label>
-              <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
+              <Label htmlFor={`${fieldId}-notes`}>Notes</Label>
+              <Textarea id={`${fieldId}-notes`} value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
             </div>
           </section>
 

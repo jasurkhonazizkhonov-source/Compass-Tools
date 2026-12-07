@@ -7,6 +7,7 @@
 // flat backdrop, and otherwise leaves the logo completely untouched rather
 // than risk damaging real brand artwork.
 import type { default as SharpFactory } from "sharp";
+import { MAX_LOGO_FILE_BYTES } from "@/lib/logo-limits";
 
 // `sharp` is a native addon (libvips). It is loaded on FIRST USE, not when this module is imported: this module is reachable from the
 // server's start-up path (instrumentation -> task notifications -> company/logo queries), and a native library that cannot load on a
@@ -25,7 +26,7 @@ function loadSharp(): Promise<Sharp> {
   return sharpLoading;
 }
 
-export const MAX_LOGO_FILE_BYTES = 8 * 1024 * 1024; // 8MB
+export { MAX_LOGO_FILE_BYTES };
 const MIN_DIMENSION = 32;
 const MAX_DIMENSION = 6000; // guards against decompression-bomb-style uploads
 const ALLOWED_FORMATS = new Set(["jpeg", "jpg", "png", "webp", "gif"]);

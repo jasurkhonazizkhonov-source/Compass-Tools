@@ -18,6 +18,7 @@ import { ReportRangeControls, rangeHeading } from "@/components/crm/report-range
 import { PeriodKpi } from "@/components/crm/period-kpi";
 import { buildReportHref, civilDateInZone, formatCivilShort, resolveReportRange } from "@/lib/pay-period";
 import { toSalesRange } from "@/server/queries/sales-range";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -40,10 +41,10 @@ export default async function CommissionsPage({ searchParams }: { searchParams: 
   const current = await getCurrentAccount();
   if (!canViewCommissions(current?.role)) notFound();
 
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const canFilterByUser = current!.role === "ADMIN";
   const selectedUserId = canFilterByUser && typeof sp.user === "string" && sp.user !== "all" ? sp.user : undefined;
-  const page = sp.page ? Number(sp.page) : 1;
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
   // The date window: the CURRENT official pay period unless another quick selector, a specific pay period or a From/To is chosen.
   // It only narrows the figures — whose commissions a viewer may see is decided by getCommissions (Admin: everyone, optionally

@@ -15,7 +15,7 @@
 import { resolveSignInContext } from "@/server/auth/sign-in-context";
 import { resolveVisitorContext } from "@/server/lead-ingest-context";
 import type { VerifiedVisitor } from "@/server/website-request-signature";
-import { completeLocationFromDatabase } from "@/server/geo/complete-location";
+import { completeLocationFromDatabase, geoDetailOf, NO_GEO_DETAIL, type GeoDetail } from "@/server/geo/complete-location";
 import { GEO_SOURCE } from "@/lib/request-geo";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -39,13 +39,15 @@ export async function buildInquirySubmissionInfo(
       let timeZone = visitor.location?.timeZone ?? null;
       // The label the website named in its signed context ("Cloudflare edge geolocation (approximate)" for the VPS), never an assumption of our own platform.
       let geoSource: string | null = visitor.location ? (visitor.locationSource ?? GEO_SOURCE) : null;
+      let detail: GeoDetail = NO_GEO_DETAIL;
       if (ip) {
         // The website supplied the IP but no location, or only a partial one (often just Cloudflare's country): fill what is MISSING from the local database (the
         // address never leaves this server), only when it agrees with what the website sent. The label then names both origins.
         const done = await completeLocationFromDatabase(ip, { city, region, country, countryCode, timeZone }, geoSource);
+        detail = geoDetailOf(done);
         if (done.completedFromDatabase) ({ city, region, country, countryCode, timeZone, source: geoSource } = done);
       }
-      return finish({ ip, city, region, country, countryCode, timeZone, geoSource }, now);
+      return finish({ ip, city, region, country, countryCode, timeZone, geoSource, ...detail }, now);
     }
 
     // A signed context that is present but cannot be verified, or any server-to-server call without one, yields NOTHING: the connection headers would
@@ -54,7 +56,7 @@ export async function buildInquirySubmissionInfo(
 
     // A visitor posting directly: trusted-proxy IP, then platform headers -> local database -> Cloudflare country (see resolveSignInContext).
     const ctx = await resolveSignInContext(headerList);
-    return finish({ ip: ctx.ip, city: ctx.city, region: ctx.region, country: ctx.country, countryCode: ctx.countryCode, timeZone: ctx.timeZone, geoSource: ctx.locationSource }, now);
+    return finish({ ip: ctx.ip, city: ctx.city, region: ctx.region, country: ctx.country, countryCode: ctx.countryCode, timeZone: ctx.timeZone, geoSource: ctx.locationSource, ...geoDetailOf(ctx) }, now);
   } catch {
     // Recording where an inquiry came from is best-effort by design: it must never cost the business a real inquiry.
     return undefined;
@@ -62,7 +64,7 @@ export async function buildInquirySubmissionInfo(
 }
 
 function finish(
-  v: { ip: string | null; city: string | null; region: string | null; country: string | null; countryCode: string | null; timeZone: string | null; geoSource: string | null },
+  v: GeoDetail & { ip: string | null; city: string | null; region: string | null; country: string | null; countryCode: string | null; timeZone: string | null; geoSource: string | null },
   now: Date
 ): InquirySubmissionInfoCreate | undefined {
   const hasLocation = !!(v.city || v.region || v.country || v.countryCode || v.timeZone);
@@ -76,6 +78,7 @@ function finish(
     countryCode: v.countryCode,
     timeZone: v.timeZone,
     geoSource: hasLocation ? v.geoSource : null,
+    ...geoDetailOf(v),
     capturedAt: now,
   };
 }

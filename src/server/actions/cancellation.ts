@@ -17,10 +17,14 @@ import { buildCancellationScheduledEmail } from "@/server/email/templates";
 import { toEmailSegments } from "@/server/email/segment-mapper";
 import { getCompanyForAccountId, getCompanyForContactId } from "@/server/queries/company";
 import { SEGMENT_SELECT } from "@/server/queries/segment-select";
-import { resolveBaseUrl } from "@/lib/company-config";
+import { buildPublicQuoteUrl } from "@/lib/company-config";
 import { isSupportedCurrency } from "@/lib/currency";
-import type { AccountRole } from "@/generated/prisma/client";
-import { checkPublicRateLimitFromRequest, RATE_LIMITS } from "@/server/security/rate-limit";
+import type { AccountRole, Prisma, QuoteStatus } from "@/generated/prisma/client";
+import { checkAccountRateLimit, checkPublicRateLimitFromRequest, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
+import { requireIdArgs } from "@/server/action-args";
+import { activeQuoteLinkWhere, quoteLinkExpiry } from "@/lib/quote-link";
+
+const ALREADY_REVIEWED = "This cancellation request has already been reviewed.";
 
 const requestCancellationSchema = z.object({
   quoteId: z.string(),
@@ -79,8 +83,14 @@ export async function sendCancellationForApproval(input: RequestCancellationInpu
     throw new ExpectedActionError("One or more selected flight segments do not belong to this quote.");
   }
 
-  await prisma.$transaction([
-    prisma.quoteCancellationRequest.create({
+  await prisma.$transaction(async (tx) => {
+    // Direct write, not transitionQuoteStatus() — same reasoning as
+    // Exchange's EXCHANGED write (see exchange.ts): this is a branch
+    // status, not part of the linear DRAFT..CHARGED progression. The write
+    // is conditional on CHARGED, so of two simultaneous requests (or a
+    // request racing an exchange) only the first goes through.
+    await claimQuoteStatus(tx, quote.id, "CHARGED", "PENDING_CANCELLATION_APPROVAL", "Only a charged quote can have a cancellation requested.");
+    await tx.quoteCancellationRequest.create({
       data: {
         quoteId: quote.id,
         segmentIds: requestedSegmentIds,
@@ -89,16 +99,11 @@ export async function sendCancellationForApproval(input: RequestCancellationInpu
         internalNotes: parsed.internalNotes,
         createdById: actor.id,
       },
-    }),
-    // Direct write, not transitionQuoteStatus() — same reasoning as
-    // Exchange's EXCHANGED write (see exchange.ts): this is a branch
-    // status, not part of the linear DRAFT..CHARGED progression, and this
-    // action's own CHARGED-only precondition above is the real guard.
-    prisma.quote.update({ where: { id: quote.id }, data: { status: "PENDING_CANCELLATION_APPROVAL", lastActivityAt: new Date() } }),
-    prisma.quoteStatusHistory.create({
+    });
+    await tx.quoteStatusHistory.create({
       data: { quoteId: quote.id, fromStatus: "CHARGED", toStatus: "PENDING_CANCELLATION_APPROVAL", changedById: actor.id, note: `Cancellation requested for ${requestedSegmentIds.length} segment(s)` },
-    }),
-  ]);
+    });
+  });
 
   await logActivity({
     quoteId: quote.id,
@@ -130,6 +135,15 @@ export async function sendCancellationForApproval(input: RequestCancellationInpu
   revalidatePath("/quotes");
 }
 
+/**
+ * Moves the quote from exactly `from` to `to`, or throws. Always the first write of a cancellation transaction: it locks the quote row, so two
+ * decisions on the same quote run one after the other and the second one finds the status already changed (and everything it did is rolled back).
+ */
+async function claimQuoteStatus(tx: Prisma.TransactionClient, quoteId: string, from: QuoteStatus, to: QuoteStatus, refusal: string) {
+  const claim = await tx.quote.updateMany({ where: { id: quoteId, status: from }, data: { status: to, lastActivityAt: new Date() } });
+  if (claim.count !== 1) throw new ExpectedActionError(refusal);
+}
+
 async function getPendingCancellationRequest(cancellationRequestId: string, actor: NonNullable<Awaited<ReturnType<typeof getCurrentAccount>>>) {
   const request = await prisma.quoteCancellationRequest.findUnique({
     where: { id: cancellationRequestId },
@@ -149,7 +163,7 @@ async function getPendingCancellationRequest(cancellationRequestId: string, acto
   // re-checked by hand here against the request's own parent quote.
   const visible = await prisma.quote.findFirst({ where: { id: request.quoteId, ...quoteVisibilityWhere(actor) }, select: { id: true } });
   if (!visible) throw new ExpectedActionError("Cancellation request not found");
-  if (request.status !== "PENDING") throw new ExpectedActionError("This cancellation request has already been reviewed.");
+  if (request.status !== "PENDING") throw new ExpectedActionError(ALREADY_REVIEWED);
   return request;
 }
 
@@ -164,6 +178,7 @@ async function getPendingCancellationRequest(cancellationRequestId: string, acto
  * customer are two distinct decisions.
  */
 export async function confirmCancellation(cancellationRequestId: string) {
+  requireIdArgs(cancellationRequestId);
   const actor = await getCurrentAccount();
   if (!actor || !canApproveExchangeOrCancellation(actor.role)) {
     throw new ExpectedActionError("Only an Admin or Manager can approve a cancellation.");
@@ -171,16 +186,17 @@ export async function confirmCancellation(cancellationRequestId: string) {
   const request = await getPendingCancellationRequest(cancellationRequestId, actor);
   const quote = request.quote;
 
-  await prisma.$transaction([
-    prisma.quoteCancellationRequest.update({
-      where: { id: cancellationRequestId },
+  await prisma.$transaction(async (tx) => {
+    await claimQuoteStatus(tx, quote.id, "PENDING_CANCELLATION_APPROVAL", "CANCELLATION_APPROVED", ALREADY_REVIEWED);
+    const claim = await tx.quoteCancellationRequest.updateMany({
+      where: { id: cancellationRequestId, status: "PENDING" },
       data: { status: "CONFIRMED", reviewedById: actor.id, reviewedAt: new Date() },
-    }),
-    prisma.quote.update({ where: { id: quote.id }, data: { status: "CANCELLATION_APPROVED", lastActivityAt: new Date() } }),
-    prisma.quoteStatusHistory.create({
+    });
+    if (claim.count !== 1) throw new ExpectedActionError(ALREADY_REVIEWED);
+    await tx.quoteStatusHistory.create({
       data: { quoteId: quote.id, fromStatus: "PENDING_CANCELLATION_APPROVAL", toStatus: "CANCELLATION_APPROVED", changedById: actor.id },
-    }),
-  ]);
+    });
+  });
 
   await logActivity({
     quoteId: quote.id,
@@ -255,13 +271,13 @@ async function buildAndSendCancellationFormEmail(request: Awaited<ReturnType<typ
   const company = await getCompanyForAccountId(quote.agent.id);
   const segments = toEmailSegments(quote.itinerary?.segments ?? []);
   const cancelledSet = new Set(request.segmentIds);
-  const baseUrl = resolveBaseUrl();
   // The customer's link is the quote's existing, stable secureToken — this
   // app's security model never rotates it per-send (see Quote.secureToken's
   // own schema doc comment), so "a fresh link" for a resend is naturally
   // already the same permanently-valid, per-quote link the customer's
   // original email carried — nothing to regenerate.
-  const viewDealUrl = `${baseUrl}/quote/${quote.secureToken}`;
+  const viewDealUrl = buildPublicQuoteUrl(quote.secureToken);
+  await prisma.quote.update({ where: { id: quote.id }, data: { linkExpiresAt: quoteLinkExpiry() } });
   const currency = isSupportedCurrency(quote.currency) ? quote.currency : "USD";
 
   const { subject, html } = buildCancellationScheduledEmail({
@@ -314,6 +330,12 @@ async function buildAndSendCancellationFormEmail(request: Awaited<ReturnType<typ
  * only, per this section's explicit "separate Approve Cancellation from
  * Send Cancellation Form" instruction.
  */
+/** A hand-triggered customer e-mail: the same per-account ceiling as quotes and confirmations (RATE_LIMITS.STAFF_EMAIL_SEND). */
+async function assertEmailSendAllowance(accountId: string) {
+  const limit = await checkAccountRateLimit(accountId, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
+  if (!limit.allowed) throw new ExpectedActionError(`Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.`);
+}
+
 function canSendCancellationForm(actor: { id: string; role: AccountRole }, quote: { sentByAgentId: string | null; agentId: string | null }): boolean {
   if (canApproveExchangeOrCancellation(actor.role)) return true;
   const responsibleAgentId = quote.sentByAgentId ?? quote.agentId;
@@ -334,10 +356,12 @@ function canSendCancellationForm(actor: { id: string; role: AccountRole }, quote
  * for.
  */
 export async function sendCancellationForm(cancellationRequestId: string) {
+  requireIdArgs(cancellationRequestId);
   const actor = await getCurrentAccount();
   if (!actor) {
     throw new ExpectedActionError("Only an Admin, Manager, or the quote's responsible agent can send the cancellation form.");
   }
+  await assertEmailSendAllowance(actor.id);
   const request = await getApprovedCancellationRequest(cancellationRequestId, actor, false);
   if (!canSendCancellationForm(actor, request.quote)) {
     throw new ExpectedActionError("Only an Admin, Manager, or the quote's responsible agent can send the cancellation form.");
@@ -409,10 +433,12 @@ export async function sendCancellationForm(cancellationRequestId: string) {
  * again."
  */
 export async function resendCancellationForm(cancellationRequestId: string) {
+  requireIdArgs(cancellationRequestId);
   const actor = await getCurrentAccount();
   if (!actor) {
     throw new ExpectedActionError("Only an Admin, Manager, or the quote's responsible agent can resend the cancellation form.");
   }
+  await assertEmailSendAllowance(actor.id);
   const request = await getApprovedCancellationRequest(cancellationRequestId, actor, true);
   if (!canSendCancellationForm(actor, request.quote)) {
     throw new ExpectedActionError("Only an Admin, Manager, or the quote's responsible agent can resend the cancellation form.");
@@ -458,6 +484,7 @@ const cancellationPassengerUpdateSchema = z.object({
 });
 
 export async function confirmCancellationByCustomer(token: string, passengers?: z.infer<typeof cancellationPassengerUpdateSchema>[]) {
+  requireIdArgs(token);
   // Pass 25 §28 — same public-endpoint rate limiting as submitBooking,
   // checked first. Fails open (never blocks) when no trustworthy client
   // IP is available — see rate-limit.ts's own doc comment.
@@ -467,7 +494,7 @@ export async function confirmCancellationByCustomer(token: string, passengers?: 
   }
 
   const quote = await prisma.quote.findUnique({
-    where: { secureToken: token },
+    where: activeQuoteLinkWhere(token),
     select: {
       id: true,
       status: true,
@@ -510,26 +537,36 @@ export async function confirmCancellationByCustomer(token: string, passengers?: 
     }
   }
 
-  await prisma.$transaction([
-    prisma.quote.update({ where: { id: quote.id }, data: { status: "CANCELLATION_SUBMITTED", lastActivityAt: new Date() } }),
-    prisma.quoteStatusHistory.create({
+  // Conditional on the form still being unconfirmed: a double click (or two open tabs) records the confirmation, the history step, the
+  // notifications and the IP capture once. The later submission changes nothing and is answered as "already confirmed".
+  const confirmedHere = await prisma.$transaction(async (tx) => {
+    const claim = await tx.quote.updateMany({ where: { id: quote.id, status: "CANCELLATION_FORM_SENT" }, data: { status: "CANCELLATION_SUBMITTED", lastActivityAt: new Date() } });
+    if (claim.count !== 1) return false;
+    await tx.quoteStatusHistory.create({
       data: { quoteId: quote.id, fromStatus: "CANCELLATION_FORM_SENT", toStatus: "CANCELLATION_SUBMITTED", note: "Customer confirmed the cancellation" },
-    }),
-    ...parsedPassengers.map((p) =>
-      prisma.passenger.update({
+    });
+    for (const p of parsedPassengers) {
+      await tx.passenger.update({
         where: { id: p.id },
         data: {
           firstName: p.firstName,
           middleName: p.middleName || null,
           lastName: p.lastName,
-          dateOfBirth: p.dateOfBirth ? new Date(`${p.dateOfBirth}T00:00:00.000Z`) : null,
-          gender: p.gender || null,
-          tsaKnownTravelerNumber: p.tsaKnownTravelerNumber || null,
-          globalEntryNumber: p.globalEntryNumber || null,
+          // Blank means "unchanged": the signing page does not receive the date of birth, gender or numbers on file.
+          dateOfBirth: p.dateOfBirth ? new Date(`${p.dateOfBirth}T00:00:00.000Z`) : undefined,
+          gender: p.gender || undefined,
+          tsaKnownTravelerNumber: p.tsaKnownTravelerNumber || undefined,
+          globalEntryNumber: p.globalEntryNumber || undefined,
         },
-      })
-    ),
-  ]);
+      });
+    }
+    return true;
+  });
+  if (!confirmedHere) {
+    const now = await prisma.quote.findUnique({ where: { id: quote.id }, select: { status: true } });
+    if (now?.status === "CANCELLATION_SUBMITTED" || now?.status === "CANCELLATION_CONFIRMED") return { alreadyConfirmed: true };
+    throw new ExpectedActionError("This cancellation isn't ready to be confirmed yet.");
+  }
 
   await logActivity({
     quoteId: quote.id,
@@ -608,6 +645,7 @@ export async function confirmCancellationByCustomer(token: string, passengers?: 
  * aware and disregarding silently would be confusing/incorrect.
  */
 export async function disregardCancellation(cancellationRequestId: string) {
+  requireIdArgs(cancellationRequestId);
   const actor = await getCurrentAccount();
   if (!actor || !canApproveExchangeOrCancellation(actor.role)) {
     throw new ExpectedActionError("Only an Admin or Manager can disregard a cancellation.");
@@ -636,16 +674,18 @@ export async function disregardCancellation(cancellationRequestId: string) {
   const quote = request.quote;
   const fromStatus = quote.status;
 
-  await prisma.$transaction([
-    prisma.quoteCancellationRequest.update({
-      where: { id: cancellationRequestId },
+  await prisma.$transaction(async (tx) => {
+    const changed = "This cancellation request was just changed by someone else — please refresh and try again.";
+    await claimQuoteStatus(tx, quote.id, fromStatus, "CHARGED", changed);
+    const claim = await tx.quoteCancellationRequest.updateMany({
+      where: { id: cancellationRequestId, status: request.status },
       data: { status: "DISREGARDED", reviewedById: actor.id, reviewedAt: new Date() },
-    }),
-    prisma.quote.update({ where: { id: quote.id }, data: { status: "CHARGED", lastActivityAt: new Date() } }),
-    prisma.quoteStatusHistory.create({
+    });
+    if (claim.count !== 1) throw new ExpectedActionError(changed);
+    await tx.quoteStatusHistory.create({
       data: { quoteId: quote.id, fromStatus, toStatus: "CHARGED", changedById: actor.id, note: "Cancellation request disregarded" },
-    }),
-  ]);
+    });
+  });
 
   await logActivity({
     quoteId: quote.id,

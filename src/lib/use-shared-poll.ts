@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { isAppStale, isStaleDeploymentError, markAppStale, showAppUpdatedNotice } from "@/lib/stale-app";
 
 // ONE poller per browser per data source, however many CRM tabs are open.
 //
@@ -21,6 +22,9 @@ import { useEffect, useRef } from "react";
 //   the next waiting tab takes over automatically.
 // - Browsers without Web Locks/BroadcastChannel fall back to the previous
 //   behaviour (each tab polls for itself) — never worse than before.
+// - A tab left open across a deployment stops polling at the first "action not
+//   found" answer, tells the person to reload (lib/stale-app.ts) and gives up
+//   leadership, so a tab running the new build can take over.
 
 export type SharedPollOptions<T> = {
   /** Identifies the data source; tabs sharing a key share one poller. Include the account id. */
@@ -59,13 +63,16 @@ export function useSharedPoll<T>({ key, enabled, fetcher, onData, visibleInterva
     }
 
     async function pollOnce(share: boolean) {
+      if (isAppStale()) return;
       try {
         const value = await fetcherRef.current();
         if (disposed) return;
         onDataRef.current?.(value);
         if (share) channel?.postMessage({ value });
-      } catch {
-        // Transient (a dev restart, a dropped connection) — next tick retries.
+      } catch (error) {
+        // This tab is older than the server: no retry can ever succeed.
+        if (isStaleDeploymentError(error)) markAppStale();
+        // Anything else is transient (a dev restart, a dropped connection) — next tick retries.
       }
     }
 
@@ -79,10 +86,10 @@ export function useSharedPoll<T>({ key, enabled, fetcher, onData, visibleInterva
       const state: { stop: boolean; wake: (mode?: Wake) => void } = { stop: false, wake: () => {} };
       const done = (async () => {
         let skipPoll = false;
-        while (!state.stop && !disposed) {
+        while (!state.stop && !disposed && !isAppStale()) {
           if (!skipPoll) await pollOnce(true);
           skipPoll = false;
-          if (state.stop || disposed) break;
+          if (state.stop || disposed || isAppStale()) break;
           const reason = await new Promise<Wake | "timeout">((resolve) => {
             const timer = setTimeout(() => resolve("timeout"), isHidden() ? hiddenIntervalMs : visibleIntervalMs);
             state.wake = (mode: Wake = "poll") => {
@@ -100,7 +107,7 @@ export function useSharedPoll<T>({ key, enabled, fetcher, onData, visibleInterva
     let pendingWait: AbortController | null = null;
 
     function requestLeadership(steal: boolean) {
-      if (disposed || !locks) return;
+      if (disposed || !locks || isAppStale()) return;
       if (steal) {
         pendingWait?.abort();
         pendingWait = null;
@@ -135,6 +142,10 @@ export function useSharedPoll<T>({ key, enabled, fetcher, onData, visibleInterva
     }
 
     function handleVisibility() {
+      if (isAppStale()) {
+        if (!isHidden()) showAppUpdatedNotice(); // dismissed earlier: say it again when the person comes back to this tab
+        return;
+      }
       if (isHidden()) {
         currentLoop?.state.wake("rearm"); // leading in the background: slow down, don't poll
         return;

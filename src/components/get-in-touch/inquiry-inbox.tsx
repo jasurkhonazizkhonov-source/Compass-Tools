@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { formatDistanceToNow } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { Inbox } from "lucide-react";
 import { getContactInquiries, getUnreadInquiryCount } from "@/server/queries/contact-inquiries";
 import { getCurrentAccount } from "@/lib/dev-session";
@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { messagePreview } from "@/lib/message-preview";
 import { INQUIRY_SOURCE_META } from "@/lib/inquiry-source";
 import { InquiryDeleteButton } from "@/components/get-in-touch/inquiry-delete-button";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -32,8 +33,8 @@ type SearchParams = Record<string, string | string[] | undefined>;
  */
 export async function InquiryInbox({ source, searchParams }: { source: InquirySource; searchParams: SearchParams }) {
   const meta = INQUIRY_SOURCE_META[source];
-  const sp = searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
 
   // Unrecognised ?status= values are ignored (show everything) rather than
@@ -108,7 +109,7 @@ export async function InquiryInbox({ source, searchParams }: { source: InquirySo
                 const statusMeta = INQUIRY_STATUS_META[i.status];
                 return (
                   <TableRow key={i.id} className={i.readAt ? "hover:bg-muted/40" : "bg-info/5 hover:bg-info/10 font-medium"}>
-                    <TableCell>{!i.readAt && <span className="block h-2 w-2 rounded-full bg-info" aria-label="Unread" />}</TableCell>
+                    <TableCell>{!i.readAt && <span className="block h-2 w-2 rounded-full bg-info" role="img" aria-label="Unread" />}</TableCell>
                     <TableCell className="text-sm">
                       <Link href={`${meta.basePath}/${i.id}`} className="hover:underline hover:text-primary">
                         {i.firstName} {i.lastName}
@@ -125,7 +126,7 @@ export async function InquiryInbox({ source, searchParams }: { source: InquirySo
                     </TableCell>
                     <TableCell><StatusBadge label={statusMeta.label} tone={statusMeta.tone} /></TableCell>
                     <TableCell className="text-sm text-muted-foreground">{i.assignedAdmin?.fullName ?? "—"}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{formatDistanceToNow(i.createdAt, { addSuffix: true })}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{formatCrmDateTime(i.createdAt)}</TableCell>
                     <TableCell>
                       <InquiryDeleteButton inquiryId={i.id} name={`${i.firstName} ${i.lastName}`} source={source} />
                     </TableCell>

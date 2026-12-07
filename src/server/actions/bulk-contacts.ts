@@ -1,12 +1,15 @@
 "use server";
 
+import { safeErrorTag } from "@/lib/safe-error-log";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { canBulkImportContacts } from "@/lib/permissions";
 import { logActivity } from "@/server/activity-log";
-import { validateBulkContactRow, type BulkContactFieldIssue } from "@/lib/bulk-contact-validation";
+import { offerAddressesToSubscribers } from "@/server/subscriber-opt-in";
+import type { SubscribeOutcome } from "@/lib/subscriber-opt-in";
+import { MAX_BULK_CONTACT_ROWS, TOO_MANY_BULK_CONTACT_ROWS, validateBulkContactRow, type BulkContactFieldIssue } from "@/lib/bulk-contact-validation";
 
 /** Admin/Manager-only, same convention as accounts.ts's own assertAdmin —
  * every bulk-contact server action independently re-asserts this, never
@@ -58,7 +61,12 @@ export async function previewBulkContacts(rows: BulkContactRowInput[]) {
   await assertBulkImportAccess();
   const actor = await getCurrentAccount();
   if (!actor) throw new Error("Not signed in");
+  assertRowLimit(rows);
   return validateAndCheckDuplicates(rows.map((r) => rowSchema.parse(r)), actor.companyId);
+}
+
+function assertRowLimit(rows: unknown[]): void {
+  if (!Array.isArray(rows) || rows.length > MAX_BULK_CONTACT_ROWS) throw new Error(TOO_MANY_BULK_CONTACT_ROWS);
 }
 
 async function validateAndCheckDuplicates(rows: BulkContactRowInput[], companyId: string): Promise<BulkContactRowResult[]> {
@@ -77,7 +85,8 @@ async function validateAndCheckDuplicates(rows: BulkContactRowInput[], companyId
   const [emailMatches, phoneMatches] = await Promise.all([
     allNormalizedEmails.size > 0
       ? prisma.contactEmail.findMany({
-          where: { email: { in: [...allNormalizedEmails] }, contact: { companyId } },
+          // Any letter case: older records may hold "Name@Example.com". (An `in` list matches exactly; see lib/same-text.ts.)
+          where: { email: { in: [...allNormalizedEmails], mode: "insensitive" }, contact: { companyId } },
           select: { email: true },
         })
       : Promise.resolve([]),
@@ -88,7 +97,7 @@ async function validateAndCheckDuplicates(rows: BulkContactRowInput[], companyId
         })
       : Promise.resolve([]),
   ]);
-  const existingEmails = new Set(emailMatches.map((e) => e.email));
+  const existingEmails = new Set(emailMatches.map((e) => e.email.trim().toLowerCase()));
   const existingPhones = new Set(phoneMatches.map((p) => p.number));
 
   // Also treat two rows in THIS SAME paste sharing an email/phone as
@@ -120,7 +129,21 @@ async function validateAndCheckDuplicates(rows: BulkContactRowInput[], companyId
 export type BulkCreateSummary = {
   created: number;
   results: BulkContactRowResult[];
+  /** True when this exact batch (same batch key) had already been created by an earlier attempt: nothing was created again. */
+  repeated?: boolean;
+  /** Only when the person ticked "add to the subscribers list". An error text means the contacts WERE created but the subscribers step failed. */
+  subscribers?: SubscribeOutcome | { error: string };
 };
+
+/** What the person decided about the batch, besides the rows themselves. */
+export type BulkCreateOptions = {
+  /** Offer the contacts' e-mail addresses to the subscribers list (never overriding an unsubscribe or a suppression). */
+  addToSubscribers?: boolean;
+  /** One random id per review screen. Sending the same batch again (a lost answer, a double click, a second tab) is answered, not created a second time. */
+  batchKey?: string;
+};
+
+const BATCH_KEY = /^[A-Za-z0-9-]{16,64}$/;
 
 /**
  * Creates every row in ONE transaction — either the whole batch succeeds or
@@ -132,11 +155,16 @@ export type BulkCreateSummary = {
  * client-side gate was bypassed, so it's treated as a hard error, not a
  * partial-success case.
  */
-export async function bulkCreateContacts(rows: BulkContactRowInput[]): Promise<BulkCreateSummary> {
+export async function bulkCreateContacts(rows: BulkContactRowInput[], options?: BulkCreateOptions): Promise<BulkCreateSummary> {
+  // A network endpoint: nothing about the options is trusted. Only a real yes means yes; a batch key is a plain token or it is ignored.
+  if (options !== undefined && (typeof options !== "object" || options === null || Array.isArray(options))) throw new Error("Invalid request");
+  const addToSubscribers = options?.addToSubscribers === true;
+  const batchKey = typeof options?.batchKey === "string" && BATCH_KEY.test(options.batchKey) ? options.batchKey : undefined;
   await assertBulkImportAccess();
   const actor = await getCurrentAccount();
   if (!actor) throw new Error("Not signed in");
   if (rows.length === 0) throw new Error("No contacts to create");
+  assertRowLimit(rows);
 
   const parsedRows = rows.map((r) => rowSchema.parse(r));
   const results = await validateAndCheckDuplicates(parsedRows, actor.companyId);
@@ -201,13 +229,27 @@ export async function bulkCreateContacts(rows: BulkContactRowInput[]): Promise<B
     return trimmed ? [{ contactId: contactIds[i], body: trimmed, authorId: actor.id }] : [];
   });
 
+  let repeated = false;
   try {
-    await prisma.$transaction([
-      prisma.contact.createMany({ data: contactRows }),
-      ...(emailRows.length > 0 ? [prisma.contactEmail.createMany({ data: emailRows })] : []),
-      ...(phoneRows.length > 0 ? [prisma.contactPhone.createMany({ data: phoneRows })] : []),
-      ...(noteRows.length > 0 ? [prisma.note.createMany({ data: noteRows })] : []),
-    ]);
+    await prisma.$transaction(
+      async (tx) => {
+        if (batchKey) {
+          // The same batch sent twice (the answer was lost, a double click, two tabs) waits here for the first to finish and then finds its record: nothing is created again.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`bulk-contacts:${actor.companyId}:${batchKey}`}, 0))`;
+          const done = await tx.auditLog.findFirst({ where: { entityType: "BulkContactBatch", entityId: batchKey, action: "BULK_CONTACTS_CREATED" }, select: { id: true } });
+          if (done) {
+            repeated = true;
+            return;
+          }
+        }
+        await tx.contact.createMany({ data: contactRows });
+        if (emailRows.length > 0) await tx.contactEmail.createMany({ data: emailRows });
+        if (phoneRows.length > 0) await tx.contactPhone.createMany({ data: phoneRows });
+        if (noteRows.length > 0) await tx.note.createMany({ data: noteRows });
+        if (batchKey) await tx.auditLog.create({ data: { actorId: actor.id, action: "BULK_CONTACTS_CREATED", entityType: "BulkContactBatch", entityId: batchKey, metadata: { contacts: contactRows.length } } });
+      },
+      { timeout: 60_000 },
+    );
   } catch (err) {
     // Never let Prisma's own internal error text (transaction internals,
     // engine details) reach the Admin directly — same "no sensitive
@@ -217,9 +259,12 @@ export async function bulkCreateContacts(rows: BulkContactRowInput[]): Promise<B
     // above. The transaction has already rolled back atomically either
     // way (Prisma's own guarantee for a batch $transaction) — nothing was
     // partially created.
-    console.error("bulkCreateContacts: transaction failed", err);
+    console.error(`bulkCreateContacts: transaction failed (${safeErrorTag(err)})`);
     throw new Error("Could not create the contacts — nothing was saved. Please try again, or contact support if this keeps happening.");
   }
+
+  // The batch was already created by an earlier attempt: report it as such, and neither log it nor offer anything to the subscribers list a second time.
+  if (repeated) return { created: 0, results, repeated: true };
 
   await logActivity({
     actorId: actor.id,
@@ -227,7 +272,25 @@ export async function bulkCreateContacts(rows: BulkContactRowInput[]): Promise<B
     description: `Bulk-imported ${parsedRows.length} contact${parsedRows.length === 1 ? "" : "s"}`,
   });
 
-  revalidatePath("/contacts");
+  // After the contacts are saved, and never able to undo them: a problem here is reported as a problem with the subscribers step only.
+  let subscribers: BulkCreateSummary["subscribers"];
+  if (addToSubscribers) {
+    try {
+      subscribers = await offerAddressesToSubscribers({
+        companyId: actor.companyId,
+        addresses: parsedRows.flatMap((row) => byClientId.get(row.clientId)?.normalizedEmails ?? []),
+        source: "crm_bulk_contacts",
+        actorId: actor.id,
+        entity: { type: "Company", id: actor.companyId },
+      });
+    } catch (err) {
+      console.error(`bulkCreateContacts: subscribers step failed (${safeErrorTag(err)})`);
+      subscribers = { error: "The contacts were created, but they could not be added to the subscribers list. You can add them from Subscriptions." };
+    }
+  }
 
-  return { created: parsedRows.length, results };
+  revalidatePath("/contacts");
+  if (addToSubscribers) revalidatePath("/subscriptions");
+
+  return { created: parsedRows.length, results, ...(subscribers ? { subscribers } : {}) };
 }

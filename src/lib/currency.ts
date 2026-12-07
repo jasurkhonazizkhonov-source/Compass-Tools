@@ -4,7 +4,7 @@
 // snapshot), and every customer-facing renderer (email, View Deal, booking
 // page) that reads the frozen snapshot back out.
 
-import { round2 } from "@/lib/pricing";
+import { calculatePricing, round2, type PricingBreakdown, type PricingInput } from "@/lib/pricing";
 
 export const SUPPORTED_CURRENCIES = ["USD", "CAD", "AUD", "EUR", "GBP"] as const;
 export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];
@@ -115,6 +115,14 @@ export function resolveExchangeRate(currency: string, exchangeRate: number | nul
   return exchangeRate ?? 1;
 }
 
+/**
+ * True for a quote in a currency other than US dollars that has no usable exchange rate (only possible for a row written before the rate became required). Such a quote
+ * must not be sent, signed or confirmed: resolveExchangeRate's rate of 1 would charge the dollar figures as if they were that currency.
+ */
+export function isExchangeRateMissing(currency: string, exchangeRate: number | null | undefined): boolean {
+  return currency !== "USD" && !(typeof exchangeRate === "number" && Number.isFinite(exchangeRate) && exchangeRate > 0);
+}
+
 /** Converts a single USD amount by an already-resolved rate, rounded to 2dp
  * — the one primitive every currency conversion in this app is built from. */
 export function convertAmount(usdAmount: number, rate: number): number {
@@ -139,6 +147,23 @@ export function convertBookingPricing(usd: BookingPricingBreakdown, rate: number
     gratuity: convertAmount(usd.gratuity, rate),
     total: convertAmount(usd.total, rate),
   };
+}
+
+/**
+ * The amounts of a booking being signed - the ONE calculation shared by the booking form (what the customer sees) and submitBooking (what is checked, stored and
+ * charged), so the two can never disagree.
+ *
+ * The quote's prices are USD and are converted by the quote's own frozen rate. The gratuity is different: the customer picks it in the quote's currency ("C$50"
+ * means fifty Canadian dollars), so it is added as chosen and is NEVER converted forward; only its USD ledger value is derived from it (divided by the same rate).
+ * For a USD quote (rate 1) every figure is what calculatePricing() gives.
+ */
+export function computeBookingAmounts(quoteUsd: Omit<PricingInput, "gratuity">, gratuity: number, rate: number): { customer: BookingPricingBreakdown; usd: PricingBreakdown } {
+  const base = calculatePricing({ ...quoteUsd, gratuity: 0 });
+  const chosen = Number.isFinite(gratuity) && gratuity > 0 ? round2(gratuity) : 0;
+  const converted = convertBookingPricing(base, rate);
+  const customer = { ...converted, gratuity: chosen, total: round2(converted.total + chosen) };
+  const gratuityUsd = convertToUsd(chosen, rate);
+  return { customer, usd: { ...base, gratuity: gratuityUsd, total: round2(base.total + gratuityUsd) } };
 }
 
 /**

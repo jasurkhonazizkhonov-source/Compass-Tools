@@ -145,7 +145,15 @@ export async function getLeadDetail(leadId: string, viewer: Viewer) {
       notesRel: { orderBy: { createdAt: "desc" }, include: { author: { select: ACCOUNT_NAME_SELECT } } },
       tasks: { orderBy: { dueAt: "asc" }, include: { assignee: { select: ACCOUNT_NAME_SELECT } } },
       activities: { orderBy: { createdAt: "desc" }, take: 30, include: { actor: { select: ACCOUNT_NAME_SELECT } } },
-      quotes: { orderBy: { createdAt: "desc" }, include: { itinerary: { include: { segments: true } } } },
+      // Everything the lead's Quotes tab shows for each quote: its route (first leg), passengers, total, status, the sent / viewed / signed moments (scalar columns) and the agent.
+      quotes: {
+        orderBy: { createdAt: "desc" },
+        include: {
+          itinerary: { include: { segments: { orderBy: { sequence: "asc" }, take: 1, select: { sequence: true, departureAirport: { select: { iata: true } }, arrivalAirport: { select: { iata: true } } } } } },
+          booking: { select: { totalAmount: true } },
+          agent: { select: { id: true, fullName: true } },
+        },
+      },
       bookings: { orderBy: { createdAt: "desc" } },
       enrollments: {
         orderBy: { enrolledAt: "desc" },

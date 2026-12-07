@@ -280,7 +280,7 @@ describe("what the DB-IP Lite edition actually provides (fixtures shaped like it
   it("city level: city, region NAME and country come back; the fields this edition does not carry stay empty (time zone, subdivision code, accuracy radius, coordinates)", async () => {
     const r = await lookupIpLocation("203.0.113.5");
     if (r.status !== "resolved") throw new Error("expected resolved");
-    expect(r.location).toEqual({ city: "Frankfurt am Main", region: "Hesse", regionCode: null, country: "Germany", countryCode: "DE", timeZone: null, latitude: null, longitude: null, accuracyRadiusKm: null });
+    expect(r.location).toEqual({ city: "Frankfurt am Main", region: "Hesse", regionCode: null, country: "Germany", countryCode: "DE", timeZone: null, postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null });
     expect(r.source).toBe("DBIP-City-Lite (2026-11-01)");
   });
 

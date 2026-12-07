@@ -50,9 +50,10 @@ describe("CardPaymentSection — the CVV/CVC input", () => {
     expect(input.value).toBe("1234");
   });
 
-  it("tells the customer it is only used to verify the card and is not stored", () => {
-    render(<Harness />);
-    expect(screen.getByText(/not stored/i)).toBeInTheDocument();
+  it("shows no explanatory sentence under the CVV field (the wording was removed on request, nothing replaces it)", () => {
+    const { container } = render(<Harness />);
+    expect(container.textContent).not.toMatch(/used to verify the card|not stored/i);
+    expect(screen.getByLabelText(/CVV \/ CVC/)).not.toHaveAttribute("aria-describedby");
   });
 
   it("changes only the cvv field of the card state when typed in", async () => {

@@ -35,6 +35,7 @@ import {
   type SupportedCurrency,
 } from "@/lib/currency";
 import { calculateFlightDurationMinutes } from "@/lib/flight-duration";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 function emptySegment(defaultCabin: EditableSegment["cabin"]): EditableSegment {
   return {
@@ -319,7 +320,7 @@ export function ExchangeBuilder({
         toast.success(supersedesQuoteId ? "Revised exchange proposal sent for approval" : "Exchange sent for approval");
         router.push(`/quotes/${exchangeQuoteId}`);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to submit the exchange request");
+        toast.error(safeActionMessage(err, "Failed to submit the exchange request"));
       }
     });
   }
@@ -587,7 +588,7 @@ export function ExchangeBuilder({
             </p>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Gratuity</Label>
+              <Label className="text-xs">{currency === "USD" ? "Gratuity" : "Gratuity (entered in USD)"}</Label>
               <div className="flex gap-1.5">
                 {GRATUITY_PRESETS.map((g) => (
                   <Button
@@ -603,6 +604,11 @@ export function ExchangeBuilder({
                 ))}
               </div>
               <Input type="number" value={gratuity} onChange={(e) => setGratuity(e.target.value)} className="h-8" placeholder="Custom amount" />
+              {currency !== "USD" && (
+                <p className="text-[11px] text-muted-foreground" data-testid="builder-gratuity-converted">
+                  The customer sees this as {formatMoney(convertAmount(Number(gratuity) || 0, resolveExchangeRate(currency, Number(exchangeRate) || null)), currency)}. On the booking form they choose their own gratuity in {currency}.
+                </p>
+              )}
             </div>
 
             <div className="border-t pt-3 space-y-1.5 text-sm">

@@ -15,13 +15,15 @@
 #   * verifies the archive (gzip integrity AND that every entry is exactly a directory or a <2 hex>/<64 hex> file - nothing else);
 #   * refuses to start if the backup disk does not have room for it (the VPS disk is shared with PostgreSQL, Docker and logs);
 #   * writes it with mode 600 in a 700 directory, optionally encrypts it (BACKUP_AGE_RECIPIENT, as backup-db.sh does) and prunes archives older
-#     than KEEP_DAYS (default 7).
+#     than KEEP_DAYS (default 7) - but never one of the newest BACKUP_KEEP_MIN (default 7), and never one marked "<file>.keep" (backup-retention.sh).
 # Run it AFTER backup-db.sh (the systemd unit does): files are only ever added or deleted, so a file uploaded after the database dump is merely
 # an unreferenced extra, while the opposite order could leave a record whose file is missing from the archive.
 #
 # It prints names, counts and sizes only. Documents may be personal data (passport copies): treat the archive like the database.
 # shellcheck source=./common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+# shellcheck source=./backup-retention.sh
+source "$(dirname "${BASH_SOURCE[0]}")/backup-retention.sh"
 
 need_cmd docker; need_cmd gzip; need_cmd tar
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/compass-tools}"
@@ -62,14 +64,17 @@ files="$(gzip -dc "$partial" | tar -tf - | grep -Ec '^\./[0-9a-f]{2}/[0-9a-f]{64
 mv "$partial" "$final"
 trap - EXIT
 if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
+  # If encryption fails, neither the unencrypted copy nor a half-written .age file may be left behind (the run then fails and is reported).
+  trap 'rm -f "$final" "$final.age"' EXIT
   age -r "$BACKUP_AGE_RECIPIENT" -o "$final.age" "$final"
   rm -f "$final"
+  trap - EXIT
   final="$final.age"
 fi
 chmod 600 "$final"
 green "Uploads backup written: $final ($files files, $(du -h "$final" | cut -f1))"
 
-step "Pruning backups older than $KEEP_DAYS days"
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'uploads-*.tar.gz' -o -name 'uploads-*.tar.gz.age' \) -mtime "+$KEEP_DAYS" -print -delete || true
+step "Pruning backups older than $KEEP_DAYS days (keeping at least the newest ${BACKUP_KEEP_MIN:-7} and any marked .keep)"
+prune_backups "$BACKUP_DIR" "$KEEP_DAYS" 'uploads-*.tar.gz' 'uploads-*.tar.gz.age' || yellow "Old backups could not be pruned; the new archive is safe."
 echo "Remaining uploads backups: $(find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'uploads-*.tar.gz' -o -name 'uploads-*.tar.gz.age' \) | wc -l)"
 yellow "Reminder: a copy that exists only on this server is lost with the server. Copy the archive off the VPS (encrypted) - see docs/LEAD_ATTACHMENTS.md."

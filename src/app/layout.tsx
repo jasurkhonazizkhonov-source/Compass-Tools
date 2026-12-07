@@ -23,7 +23,7 @@ export const metadata: Metadata = {
   // Lets every page's relative `alternates.canonical` / `openGraph.url`
   // resolve against the real deployment origin instead of being silently
   // dropped by Next.js. resolveBaseUrl() already returns the same
-  // https://www.compass-tools.com canonical origin the Gmail OAuth redirect
+  // https://compass-tools.com canonical origin (the apex; www redirects to it) the Gmail OAuth redirect
   // logic depends on (via APP_BASE_URL) — reusing it here rather than
   // hardcoding a second copy of that origin.
   metadataBase: new URL(resolveBaseUrl()),

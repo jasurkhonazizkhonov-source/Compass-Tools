@@ -73,7 +73,7 @@ describe.each(NEW_AIRLINES)("$name ($iata) — name and logo in every itinerary 
       pricing: PRICING,
       paymentMethods: [],
       paymentPaid: true,
-      passengers: [{ firstName: "Andrew", middleName: null, lastName: "Kent", dateOfBirth: null, type: "ADULT" as const }],
+      passengers: [{ firstName: "Andrew", middleName: null, lastName: "Kent", gender: null, dateOfBirth: null, type: "ADULT" as const }],
       contactName: "Andrew Kent",
       contactEmail: "andrew@example.com",
       contactPhone: "555-1212",

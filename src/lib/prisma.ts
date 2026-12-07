@@ -178,6 +178,11 @@ function createPrismaClient() {
         lastSignInTimeZone: true,
         lastSignInLocationSource: true,
         lastSignInLocationAt: true,
+        lastSignInPostalCode: true,
+        lastSignInLatitude: true,
+        lastSignInLongitude: true,
+        lastSignInAccuracyKm: true,
+        lastSignInGeoStatus: true,
       },
     },
   });

@@ -17,6 +17,7 @@ import {
   isBookingPermissionGrantableForRole,
   BOOKING_PERMISSION_LABELS,
 } from "@/lib/permissions";
+import { InvalidActionArgument, requireIdArgs, requireIdListArgs, requireTextArgs } from "@/server/action-args";
 
 const ROLE_ENUM = z.enum(["ADMIN", "TRAVEL_AGENT", "TICKETING_AGENT", "FLIGHT_EXPERT", "MANAGER", "MARKETING_AGENT"]);
 
@@ -158,6 +159,7 @@ export async function createAccount(input: z.infer<typeof createAccountSchema>) 
 }
 
 export async function updateAccount(accountId: string, patch: z.infer<typeof updateAccountSchema>) {
+  requireIdArgs(accountId);
   const current = await assertAdmin();
   const data = updateAccountSchema.parse(patch);
   if (data.role !== undefined || data.email !== undefined) {
@@ -255,6 +257,8 @@ export async function updateAccount(accountId: string, patch: z.infer<typeof upd
  * a hidden account visible anywhere.
  */
 export async function setManagerTeam(managerId: string, memberIds: string[]) {
+  requireIdArgs(managerId);
+  requireIdListArgs(memberIds);
   const current = await assertAdmin();
   const ids = [...new Set(memberIds)];
 
@@ -328,6 +332,9 @@ export async function setManagerTeam(managerId: string, memberIds: string[]) {
  * Account.managerId, so there is nothing cached to invalidate.
  */
 export async function changeManagerTeam(managerId: string, change: { add?: string[]; remove?: string[] }) {
+  requireIdArgs(managerId);
+  requireIdListArgs(change?.add ?? []);
+  requireIdListArgs(change?.remove ?? []);
   const current = await assertAdmin();
   const add = [...new Set(change.add ?? [])];
   const remove = [...new Set(change.remove ?? [])].filter((id) => !add.includes(id));
@@ -383,6 +390,8 @@ export async function changeManagerTeam(managerId: string, change: { add?: strin
 }
 
 export async function setAccountStatus(accountId: string, status: "ACTIVE" | "INACTIVE") {
+  requireIdArgs(accountId);
+  requireTextArgs(status);
   const current = await assertAdmin();
   // This dev-session auth has no self-service reactivation path — an admin
   // deactivating their own account would strand them with no way back in.
@@ -441,6 +450,8 @@ export async function setAccountStatus(accountId: string, status: "ACTIVE" | "IN
  * as every other account mutation in this file.
  */
 export async function setAccountsVisibility(accountId: string, visible: boolean) {
+  requireIdArgs(accountId);
+  if (typeof visible !== "boolean") throw new InvalidActionArgument();
   const current = await assertAdmin();
   await assertSameCompany(prisma, accountId, current!.companyId);
 
@@ -465,6 +476,7 @@ const paymentPermissionsSchema = z.array(z.string());
  * only ever send a legal combination.
  */
 export async function updatePaymentPermissions(accountId: string, permissions: string[]) {
+  requireIdArgs(accountId);
   const current = await assertAdmin();
   const requested = paymentPermissionsSchema.parse(permissions);
 
@@ -520,6 +532,7 @@ const bookingPermissionsSchema = z.array(z.string());
  * granting IP-reveal access is a separate decision from payment-reveal.
  */
 export async function updateBookingPermissions(accountId: string, permissions: string[]) {
+  requireIdArgs(accountId);
   const current = await assertAdmin();
   const requested = bookingPermissionsSchema.parse(permissions);
 

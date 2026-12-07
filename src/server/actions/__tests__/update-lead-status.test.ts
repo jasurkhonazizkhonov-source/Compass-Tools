@@ -90,13 +90,15 @@ describe("updateLeadStatus — Booked-lead protection (Item 12)", () => {
   it("Ticketing Agent CANNOT change a Booked lead's status", async () => {
     currentActor = { id: "ticketing-1", role: "TICKETING_AGENT" };
     const { updateLeadStatus } = await import("../leads");
-    await expect(updateLeadStatus("lead-booked", "IN_PROCESS")).rejects.toThrow(/Admin or Manager/i);
+    await expect(updateLeadStatus("lead-booked", "IN_PROCESS")).rejects.toThrow(/not authorized to work with leads/i); // refused by role, before the Booked rule is reached
+    expect(leads.get("lead-booked")!.status).toBe("BOOKED");
   });
 
   it("Flight Expert CANNOT change a Booked lead's status", async () => {
     currentActor = { id: "flight-expert-1", role: "FLIGHT_EXPERT" };
     const { updateLeadStatus } = await import("../leads");
-    await expect(updateLeadStatus("lead-booked", "IN_PROCESS")).rejects.toThrow(/Admin or Manager/i);
+    await expect(updateLeadStatus("lead-booked", "IN_PROCESS")).rejects.toThrow(/not authorized to work with leads/i); // refused by role, before the Booked rule is reached
+    expect(leads.get("lead-booked")!.status).toBe("BOOKED");
   });
 
   it("an unauthenticated caller is rejected even earlier, by the pre-existing visibility guard (never even reaches the Booked-status check, never leaks the lead's status)", async () => {

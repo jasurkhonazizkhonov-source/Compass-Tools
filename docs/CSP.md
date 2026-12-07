@@ -19,6 +19,15 @@ dependency that is already trusted, and it is not a substitute for escaping outp
 Everything else is the same in both: `default-src 'self'`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`,
 `img-src 'self' data: https:`, `connect-src 'self'` + Google, `frame-src https://accounts.google.com`. No wildcards, no payment provider, no analytics host.
 
+## What changed on 2026-11-28 (found with a real browser)
+
+* **A violation on every page view:** the toast library appends its `<style>` element before filling it, and the empty element matched no hash. The SHA-256 of
+  the empty string is now allowed beside the stylesheet's own hash; the stylesheet itself had been applied all along.
+* **The theme bootstrap was refused on the pre-rendered public pages:** the Next.js runtime creates a second inline script holding exactly the text of a
+  `beforeInteractive` script, which the build step had not hashed. `scripts/static-page-csp.mjs` now hashes that text too (only text present at build time).
+* Still reported and left alone: `script-src eval` on pages with forms. It is the validation library probing whether `eval` is allowed (it is not, and it
+  carries on without it).
+
 ## What changed on 2026-11-24 (continuation pass)
 
 * **`style-src` no longer allows `'unsafe-inline'` for style *elements*** on the CRM, card-entry and marketing pages. Style *attributes* moved to their own directive,

@@ -177,6 +177,35 @@ describe("submitBooking — non-USD currency: fareAmount/taxAmount/serviceFeeAmo
     expect(capturedCreateData!.gratuityAmount).toBe(0);
   });
 
+  it.each([
+    ["AUD", 1.5, 855],
+    ["CAD", 1.36, 775.2],
+    ["EUR", 0.92, 524.4],
+    ["GBP", 0.79, 450.3],
+    ["USD", null, 570],
+  ] as const)("%s: a gratuity of 100 is charged as 100 of that currency and added to the total once", async (currency, rate, base) => {
+    quoteCurrency = currency;
+    quoteExchangeRate = rate;
+
+    const { submitBooking } = await import("../booking");
+    const result = await submitBooking({ ...baseInput(base + 100), gratuityAmount: 100 });
+
+    expect(result.ok).toBe(true);
+    expect(capturedCreateData!.gratuityAmount).toBe(100);
+    expect(capturedCreateData!.totalAmount).toBe(Math.round((base + 100) * 100) / 100);
+  });
+
+  it("refuses the amount an old page would have sent (the gratuity converted a second time), so nothing is charged wrongly", async () => {
+    quoteCurrency = "AUD";
+    quoteExchangeRate = 1.5;
+
+    const { submitBooking } = await import("../booking");
+    const result = await submitBooking({ ...baseInput(1005), gratuityAmount: 100 }); // 855 + 150
+
+    expect(result.ok).toBe(false);
+    expect(capturedCreateData).toBeNull();
+  });
+
   it("a wrong (pre-fix) implementation would have stored taxAmount=75 (50*1.5) instead of the correct 50 — this pins the exact regression", async () => {
     quoteCurrency = "AUD";
     quoteExchangeRate = 1.5;

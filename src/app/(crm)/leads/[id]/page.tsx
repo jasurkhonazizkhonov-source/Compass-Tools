@@ -27,16 +27,16 @@ import { TasksPanel } from "@/components/crm/tasks-panel";
 import { ActivityTimeline } from "@/components/crm/activity-timeline";
 import { LeadCapturedEvent } from "@/components/leads/lead-captured-event";
 import { LeadSubmissionInformation } from "@/components/leads/lead-submission-information";
+import { getLeadOrigin } from "@/server/queries/lead-origin";
 import { getLeadSubmissionInfo } from "@/server/queries/lead-submission-info";
 import { leadRouteLabel } from "@/lib/lead-itinerary";
 import { EmptyState } from "@/components/crm/empty-state";
-import { StatusBadge } from "@/components/crm/status-badge";
-import { QUOTE_STATUS_META } from "@/lib/status-meta";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { buildContactEmailView } from "@/server/privacy/customer-email";
 import { maskEmailsInText } from "@/lib/customer-email-mask";
+import { LeadQuoteHistory } from "@/components/leads/lead-quote-history";
 
 export const dynamic = "force-dynamic";
 
@@ -45,10 +45,12 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   const currentAccount = await getCurrentAccount();
   if (!canViewLeads(currentAccount?.role)) notFound();
   const viewer = currentAccount ? { id: currentAccount.id, role: currentAccount.role, companyId: currentAccount.companyId } : null;
-  const [lead, submissionInfo, agents, leadEligibleAgents, applicableSequences] = await Promise.all([
+  const [lead, submissionInfo, origin, agents, leadEligibleAgents, applicableSequences] = await Promise.all([
     getLeadDetail(id, viewer),
     // Separate, lead-scoped query (never part of getLeadDetail) — see queries/lead-submission-info.ts.
     getLeadSubmissionInfo(id, viewer),
+    // How the lead was created (a person, or the website): from its own history, never from its Source channel.
+    getLeadOrigin(id, viewer),
     currentAccount ? listTaskEligibleAgents(currentAccount.companyId) : Promise.resolve([]),
     currentAccount ? listLeadEligibleAgents(currentAccount.companyId) : Promise.resolve([]),
     getApplicableSequences(viewer),
@@ -88,8 +90,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Leads
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
               {lead.contact.firstName} {lead.contact.lastName}
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
@@ -135,7 +137,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
                 variant="full"
                 confirmTitle="Delete this lead?"
                 confirmLabel="Delete lead"
-                confirmMessage="Deleting this lead will also delete any quotes and bookings created under it. The customer's contact record and their other leads are not affected. This action cannot be undone."
+                confirmMessage="Deleting this lead will also delete its unsigned quotes. The customer's contact record and their other leads are not affected. This action cannot be undone. A lead with bookings, payment records or signed forms cannot be deleted."
                 deleteAction={deleteLead.bind(null, lead.id)}
                 redirectTo="/leads"
               />
@@ -230,25 +232,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
                     }
                   />
                 ) : (
-                  <ul className="space-y-2">
-                    {lead.quotes.map((q) => {
-                      const meta = QUOTE_STATUS_META[q.status];
-                      return (
-                        <li key={q.id}>
-                          <Link
-                            href={`/quotes/${q.id}`}
-                            className="flex items-center justify-between rounded-md border px-3 py-2.5 hover:bg-muted/50"
-                          >
-                            <div>
-                              <p className="text-sm font-medium">{q.quoteNumber}</p>
-                              <p className="text-xs text-muted-foreground">${Number(q.total).toLocaleString()}</p>
-                            </div>
-                            <StatusBadge label={meta.label} tone={meta.tone} />
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <LeadQuoteHistory quotes={lead.quotes} />
                 )}
               </TabsContent>
 
@@ -281,8 +265,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
               </TabsContent>
 
               <TabsContent value="activity" className="pt-4">
-                <LeadCapturedEvent createdAt={lead.createdAt} source={lead.source} />
-                <LeadSubmissionInformation leadId={lead.id} createdAt={lead.createdAt} info={submissionInfo} fromWebsite={lead.source === "WEBSITE"} canRevealIp={canRevealLeadSubmissionIp(currentAccount)} />
+                <LeadCapturedEvent createdAt={lead.createdAt} source={lead.source} origin={origin ?? { kind: "other" }} />
+                <LeadSubmissionInformation leadId={lead.id} createdAt={lead.createdAt} info={submissionInfo} fromWebsite={origin?.kind === "website"} canRevealIp={canRevealLeadSubmissionIp(currentAccount)} />
                 <ActivityTimeline activities={activities} leadId={lead.id} />
               </TabsContent>
 

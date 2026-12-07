@@ -63,7 +63,7 @@ describe.skipIf(!enabled)("quote pricing guard and send idempotency — real Pos
     });
   });
 
-  async function makeQuote(status: "DRAFT" | "SENT" | "SIGNED" | "BOOKED" = "DRAFT", emails: string[] = [`c${seq + 1}-${TAG}@example.test`]) {
+  async function makeQuote(status: "DRAFT" | "SENT" | "VIEWED" | "SIGNED" | "BOOKED" = "DRAFT", emails: string[] = [`c${seq + 1}-${TAG}@example.test`]) {
     const n = ++seq;
     const contact = await prisma.contact.create({
       data: { firstName: "Jane", lastName: `Traveler${n}`, primaryEmail: emails[0], companyId: "default-company", emails: { create: emails.map((email, i) => ({ email, isPrimary: i === 0 })) } },
@@ -236,6 +236,36 @@ describe.skipIf(!enabled)("quote pricing guard and send idempotency — real Pos
       const q = await makeQuote("SENT");
       expect((await actions.sendQuote(q.id)).ok).toBe(true);
       expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("a VIEWED quote can be resent: it stays VIEWED, keeps its token and a working link, and the resend is logged once on the lead", async () => {
+      const q = await makeQuote("VIEWED");
+      const before = await prisma.quote.findUniqueOrThrow({ where: { id: q.id } });
+      expect((await actions.sendQuote(q.id)).ok).toBe(true);
+      expect(sendEmailMock).toHaveBeenCalledTimes(1);
+      const after = await prisma.quote.findUniqueOrThrow({ where: { id: q.id } });
+      expect(after.status).toBe("VIEWED");
+      expect(after.secureToken).toBe(before.secureToken);
+      // The link the customer already has keeps working (a resend renews its validity under the existing rule, it never shortens or replaces it).
+      expect(after.linkExpiresAt === null || after.linkExpiresAt.getTime() > Date.now()).toBe(true);
+      expect(await prisma.quote.count({ where: { leadId: q.leadId } })).toBe(1);
+      const resent = await prisma.activity.findMany({ where: { leadId: q.leadId, type: "QUOTE_RESENT" } });
+      expect(resent).toHaveLength(1);
+      expect(resent[0].actorId).toBe(agent.id);
+    });
+
+    it("the first send of a draft is logged as a send, not as a resend", async () => {
+      const q = await makeQuote("DRAFT");
+      expect((await actions.sendQuote(q.id)).ok).toBe(true);
+      expect(await prisma.activity.count({ where: { leadId: q.leadId, type: "QUOTE_RESENT" } })).toBe(0);
+    });
+
+    it.each(["SIGNED", "BOOKED"] as const)("a %s quote is refused: nothing is emailed, the status is unchanged and no resend is logged", async (status) => {
+      const q = await makeQuote(status);
+      expect((await actions.sendQuote(q.id)).ok).toBe(false);
+      expect(sendEmailMock).not.toHaveBeenCalled();
+      expect((await prisma.quote.findUniqueOrThrow({ where: { id: q.id } })).status).toBe(status);
+      expect(await prisma.activity.count({ where: { leadId: q.leadId, type: "QUOTE_RESENT" } })).toBe(0);
     });
   });
 

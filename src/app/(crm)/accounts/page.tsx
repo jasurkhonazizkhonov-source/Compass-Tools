@@ -1,4 +1,5 @@
-import { format, formatDistanceToNow } from "date-fns";
+import { format } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { UserCog } from "lucide-react";
 import { getAccountsDirectory } from "@/server/queries/accounts";
 import { getCurrentAccount } from "@/lib/dev-session";
@@ -9,6 +10,7 @@ import { LeadAcceptanceStatus } from "@/components/accounts/lead-acceptance-stat
 import { EmptyState } from "@/components/crm/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { cleanSearchParams } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +23,7 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
  * page mutates an Account. See src/app/(crm)/users/page.tsx.
  */
 export default async function AccountsPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const onlineOnly = sp.online === "1";
 
   const current = await getCurrentAccount();
@@ -119,7 +121,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Sea
                   <TableCell className="text-sm text-muted-foreground">{a.location ?? "—"}</TableCell>
                   <TableCell><OnlineIndicator lastSeenAt={a.lastSeenAt} /></TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {a.lastSeenAt ? formatDistanceToNow(a.lastSeenAt, { addSuffix: true }) : "Never"}
+                    {a.lastSeenAt ? formatCrmDateTime(a.lastSeenAt) : "Never"}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {a.hiredAt ? a.hiredAt.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }) : "Not set"}

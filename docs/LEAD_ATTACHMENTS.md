@@ -257,6 +257,20 @@ yourself once you are satisfied (the script prints the command). Encrypted `.age
   Normal cancellations and failures clean up immediately; this sweep only covers crashes.
 * **Reconcile** (read-only) after a restore, an incident or a disk problem: `scripts/attachments-reconcile.ts` (above).
 
+## Company logos
+
+Logos uploaded on the Company page are stored in this same upload directory (same `<2 hex>/<64 hex>` layout, key derived from the
+logo's address, see `src/server/storage/logo-keys.ts`), so `backup-uploads.sh` and `restore-uploads.sh` include them. They are served,
+publicly, by the app at `/uploads/companies/<companyId>/<file>`. Earlier logo versions stay on disk and the reconcile script lists them
+as orphans; that is harmless.
+
+**First deployment of this change:** logos uploaded before it were kept inside the application container and are lost when the container
+is replaced. Before deploying, copy any you want to keep (`docker compose cp app:/app/public/uploads ./logos-before-deploy`; if the
+folder does not exist there is nothing to keep). After deploying, an Administrator uploads the logo once on the Company page. The
+reconcile script reports companies whose logo file is missing. After a rollback to an older version, logos uploaded with this version
+show as missing on web pages (the older version only looks inside the container; emails keep the logo, which is also stored in the
+database). The files stay on disk and appear again after the next upgrade.
+
 ## Troubleshooting
 
 When an upload fails the dialog says which kind of failure it was; the browser reports **stage / kind / HTTP status only** (never a URL)

@@ -10,8 +10,8 @@ export async function logActivity(params: {
   type: string;
   description: string;
   metadata?: Record<string, unknown>;
-}) {
-  await prisma.activity.create({
+}, db: Prisma.TransactionClient | typeof prisma = prisma) {
+  await db.activity.create({
     data: {
       contactId: params.contactId,
       leadId: params.leadId,

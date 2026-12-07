@@ -49,7 +49,9 @@ async function main() {
       UPDATE "Account" SET
         "lastSignInCity" = ${l.city}, "lastSignInRegion" = ${l.region ?? l.regionCode}, "lastSignInCountry" = ${l.country},
         "lastSignInCountryCode" = ${l.countryCode}, "lastSignInTimeZone" = ${l.timeZone},
-        "lastSignInLocationSource" = ${found.source}, "lastSignInLocationAt" = ${new Date()}
+        "lastSignInLocationSource" = ${found.source}, "lastSignInLocationAt" = ${new Date()},
+        "lastSignInPostalCode" = ${l.postalCode}, "lastSignInLatitude" = ${l.latitude}, "lastSignInLongitude" = ${l.longitude},
+        "lastSignInAccuracyKm" = ${l.accuracyRadiusKm}, "lastSignInGeoStatus" = ${"resolved"}
       WHERE "id" = ${c.id} AND "lastSignInIp" = ${ip}
         AND "lastSignInCity" IS NULL AND "lastSignInRegion" IS NULL AND "lastSignInCountry" IS NULL AND "lastSignInCountryCode" IS NULL`;
   }

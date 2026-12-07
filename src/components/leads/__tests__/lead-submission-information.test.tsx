@@ -82,7 +82,7 @@ describe("LeadSubmissionInformation", () => {
   it("shows where the location came from, next to the location - and never a source without a location", () => {
     view({ hasIp: true, ipVersion: "v4", ipMasked: "198.x.x.x", city: "Frankfurt am Main", region: "Hesse", country: "Germany", countryCode: "DE", timeZone: "Europe/Berlin", geoSource: "Cloudflare edge country (CF-IPCountry) + DBIP-City-Lite (2026-11-01)" });
     expect(screen.getByText("Location source")).toBeInTheDocument();
-    expect(screen.getByText("Cloudflare edge country (CF-IPCountry) + DBIP-City-Lite (2026-11-01)")).toBeInTheDocument();
+    expect(screen.getByText("Edge or website location, completed by the local database: Cloudflare edge country (CF-IPCountry) + DBIP-City-Lite (2026-11-01)")).toBeInTheDocument();
     expect(screen.getByText("Frankfurt am Main")).toBeInTheDocument();
   });
 
@@ -90,7 +90,8 @@ describe("LeadSubmissionInformation", () => {
     view({ hasIp: true, ipVersion: "v4", ipMasked: "198.x.x.x", city: null, region: null, country: "Germany", countryCode: "DE", timeZone: null, geoSource: "Cloudflare edge country (CF-IPCountry)" });
     expect(screen.getByText("Germany")).toBeInTheDocument();
     expect(screen.queryByText("Approximate City")).not.toBeInTheDocument();
-    expect(screen.getByText("Cloudflare edge country (CF-IPCountry)")).toBeInTheDocument();
+    expect(screen.getByText("Cloudflare country only (CF-IPCountry)")).toBeInTheDocument();
+    expect(screen.getByText("Country only (city not determined)")).toBeInTheDocument();
   });
 
   it("IP known but no location: the note says no location could be determined", () => {
@@ -113,9 +114,27 @@ describe("LeadSubmissionInformation", () => {
 
   it("no row at all: an older website lead says nothing was recorded; a non-website lead renders nothing", () => {
     const { container, rerender } = view(null);
-    expect(screen.getByText(/No IP address or location was recorded/)).toBeInTheDocument();
+    expect(screen.getByText(/No IP address was recorded for this submission/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/or location/);
     rerender(<LeadSubmissionInformation leadId="lead-1" createdAt={CREATED} info={null} fromWebsite={false} canRevealIp={false} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("a row without an address says no IP address was recorded, never 'no location could be determined for this IP address'", () => {
+    view({ hasIp: false, ipVersion: null, ipMasked: null, city: null, region: null, country: null, countryCode: null, timeZone: null });
+    expect(screen.getByText("No IP address was recorded for this submission.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/for this IP address|IP Address \(masked\)/);
+  });
+
+  it("a row with a platform-supplied location but no address keeps the two facts apart", () => {
+    view({ hasIp: false, ipVersion: null, ipMasked: null, city: "Paris", region: null, country: "France", countryCode: "FR", timeZone: null });
+    expect(screen.getByText(/No IP address was recorded for this submission\. The approximate location was supplied by the platform/)).toBeInTheDocument();
+    expect(screen.queryByText("IP Address (masked)")).not.toBeInTheDocument();
+  });
+
+  it("an address with no location says the location could not be determined for that address", () => {
+    view({ hasIp: true, ipVersion: "v4", ipMasked: "203.x.x.x", city: null, region: null, country: null, countryCode: null, timeZone: null });
+    expect(screen.getByText(/No location could be determined for this IP address/)).toBeInTheDocument();
   });
 
   it("never claims exact location", () => {

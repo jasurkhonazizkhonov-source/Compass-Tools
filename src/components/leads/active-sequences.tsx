@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { format, formatDistanceToNow } from "date-fns";
+import { format } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { StatusBadge } from "@/components/crm/status-badge";
 import { UnenrollSequenceButton } from "@/components/leads/unenroll-sequence-button";
 import { EnrollmentRecoveryActions } from "@/components/sequences/enrollment-recovery-actions";
@@ -13,7 +14,7 @@ export type LeadEnrollment = {
   enrolledAt: Date;
   nextSendAt: Date | null;
   completedAt: Date | null;
-  /** Why it stopped (REPLIED | UNENROLLED | CUSTOMER_UNSUBSCRIBED) and why a due step is waiting (CAPACITY | PROVIDER_BACKOFF); both optional for older callers. */
+  /** Why it stopped (REPLIED | UNENROLLED | CUSTOMER_UNSUBSCRIBED) and why a due step is waiting (CAPACITY | PROVIDER_BACKOFF | SENDER_DEACTIVATED); both optional for older callers. */
   stopReason?: string | null;
   stoppedAt?: Date | null;
   waitReason?: string | null;
@@ -63,7 +64,7 @@ export function ActiveSequenceCard({ enrollment: e, leadId }: { enrollment: Lead
         <StatusBadge label={state.label} tone={state.tone} />
       </div>
       <p className="text-xs text-muted-foreground">
-        Enrolled {stamp(e.enrolledAt)} ({formatDistanceToNow(e.enrolledAt, { addSuffix: true })}) by {e.enrolledBy?.fullName ?? "System"}
+        Enrolled {stamp(e.enrolledAt)} ({formatCrmDateTime(e.enrolledAt)}) by {e.enrolledBy?.fullName ?? "System"}
       </p>
       {e.sequence.isActive === false && (
         <p className="text-xs font-medium text-warning-foreground" data-testid="sequence-inactive-note">
@@ -77,9 +78,11 @@ export function ActiveSequenceCard({ enrollment: e, leadId }: { enrollment: Lead
       )}
       {state.key === "waiting" && (
         <p className="text-xs text-muted-foreground" data-testid="waiting-note">
-          {e.waitReason === "PROVIDER_BACKOFF"
-            ? "Gmail asked this mailbox to slow down. The email goes out automatically as soon as Gmail allows it."
-            : "The sender's Gmail sending allowance is used up for now. The email goes out automatically when capacity frees up; newly enrolled leads get their first email before follow-ups."}
+          {e.waitReason === "SENDER_DEACTIVATED"
+            ? "The account that sends this sequence has been deactivated, so nothing is sent. Assign the lead or contact to an active user (or reactivate the account), or unenroll."
+            : e.waitReason === "PROVIDER_BACKOFF"
+              ? "Gmail asked this mailbox to slow down. The email goes out automatically as soon as Gmail allows it."
+              : "The sender's Gmail sending allowance is used up for now. The email goes out automatically when capacity frees up; newly enrolled leads get their first email before follow-ups."}
         </p>
       )}
       {state.key === "unconfirmed" && (

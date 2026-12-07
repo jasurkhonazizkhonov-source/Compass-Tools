@@ -7,6 +7,7 @@ import { contactVisibilityWhere, leadVisibilityWhere, quoteVisibilityWhere, book
 import { getEmailViewer, revealedContactIdsToday } from "@/server/privacy/customer-email";
 import { maskCustomerEmail } from "@/lib/customer-email-mask";
 import { contactSearchConditions, nameSearchCondition, cleanSearchQuery, viaContact } from "@/server/search/contact-search";
+import { requireTextArgs } from "@/server/action-args";
 
 export type GlobalSearchResult = {
   contacts: Array<{ id: string; label: string; sublabel: string }>;
@@ -16,6 +17,7 @@ export type GlobalSearchResult = {
 };
 
 export async function globalSearch(rawQuery: string): Promise<GlobalSearchResult> {
+  requireTextArgs(rawQuery);
   const query = rawQuery.trim();
   if (query.length < 2) {
     return { contacts: [], leads: [], quotes: [], bookings: [] };

@@ -22,7 +22,8 @@ import type { IpCaptureFormType } from "@/generated/prisma/client";
  * The geo columns stored with a signing event. The platform's own location (read only behind the trusted proxy) wins; when it supplied none, the
  * LOCAL geolocation database is asked about the already-validated, trusted-path IP - so a booking signed from behind a non-Vercel proxy still gets an
  * approximate location, with its source recorded. When the platform supplied only PART of a location (a country with no city) the database fills what is missing,
- * if it agrees. A lookup failure leaves the columns as they were (never an error, never a guess); no coordinates are kept.
+ * if it agrees, together with the postal code, estimated coordinates and radius it has for that place and what the lookup answered. A lookup failure
+ * leaves the columns as they were (never an error, never a guess).
  */
 async function geoColumnsFor(ip: string, location: ApproximateLocation | undefined) {
   const supplied = locationToIpCaptureColumns(location);
@@ -32,9 +33,11 @@ async function geoColumnsFor(ip: string, location: ApproximateLocation | undefin
       { city: supplied.geoCity, region: supplied.geoRegion, country: supplied.geoCountry, countryCode: supplied.geoCountryCode, timeZone: supplied.geoTimeZone },
       supplied.geoSource
     );
+    const detail = { geoPostalCode: done.postalCode, geoLatitude: done.latitude, geoLongitude: done.longitude, geoAccuracyKm: done.accuracyRadiusKm, geoStatus: done.geoStatus };
     if (done.completedFromDatabase) {
-      return { geoCity: done.city, geoRegion: done.region, geoCountry: done.country, geoCountryCode: done.countryCode, geoTimeZone: done.timeZone, geoSource: done.source };
+      return { geoCity: done.city, geoRegion: done.region, geoCountry: done.country, geoCountryCode: done.countryCode, geoTimeZone: done.timeZone, geoSource: done.source, ...detail };
     }
+    return { ...supplied, ...detail };
   } catch {
     // best-effort: the capture itself must never fail over its location
   }

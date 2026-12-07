@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PlaneTakeoff } from "lucide-react";
-import { formatShortTimestamp } from "@/lib/datetime-format";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { getBookings } from "@/server/queries/bookings";
+import { linkableLeadIds } from "@/server/queries/lead-links";
+import { CustomerLeadLink } from "@/components/crm/customer-lead-link";
 import { listTaskEligibleAgents } from "@/server/queries/reference-data";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { canViewAllQuotesAndBookings, canViewBookings } from "@/lib/permissions";
@@ -18,6 +20,8 @@ import { getPassengerCount } from "@/lib/passengers";
 import { getBookingType, BOOKING_TYPE_LABELS } from "@/lib/booking-type";
 import { Badge } from "@/components/ui/badge";
 import type { BookingStatus } from "@/generated/prisma/client";
+import { SignedAmount } from "@/components/quotes/signed-amount";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -28,10 +32,10 @@ const STATUSES = Object.keys(BOOKING_STATUS_META) as BookingStatus[];
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function BookingsPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
-  const status = parseStatusListParam<BookingStatus>(typeof sp.status === "string" ? sp.status : undefined);
+  const status = parseStatusListParam<BookingStatus>(typeof sp.status === "string" ? sp.status : undefined, STATUSES);
 
   const currentAccount = await getCurrentAccount();
   if (!canViewBookings(currentAccount?.role)) notFound();
@@ -45,6 +49,8 @@ export default async function BookingsPage({ searchParams }: { searchParams: Sea
     canFilterByAgent && currentAccount ? listTaskEligibleAgents(currentAccount.companyId) : Promise.resolve([]),
   ]);
   redirectToValidPageIfNeeded(sp, "/bookings", page, pageCount);
+  // The customer's name opens the booking's own lead, when this viewer may open that lead.
+  const linkable = await linkableLeadIds(viewer, bookings.map((b) => b.leadId));
 
   return (
     <div className="space-y-4">
@@ -109,13 +115,17 @@ export default async function BookingsPage({ searchParams }: { searchParams: Sea
                         {BOOKING_TYPE_LABELS[bookingType]}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-sm">{b.contact.firstName} {b.contact.lastName}</TableCell>
+                    <TableCell className="text-sm">
+                      <CustomerLeadLink name={`${b.contact.firstName} ${b.contact.lastName}`} leadId={linkable.has(b.leadId) ? b.leadId : null} />
+                    </TableCell>
                     <TableCell className="text-sm">{seg ? `${seg.departureAirport.iata} → ${seg.arrivalAirport.iata}` : "—"}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{b.lead.assignedAgent?.fullName ?? "—"}</TableCell>
                     <TableCell className="text-sm text-right tabular-nums">{getPassengerCount(b.quote)}</TableCell>
-                    <TableCell className="text-sm">${Number(b.totalAmount).toLocaleString()}</TableCell>
+                    <TableCell className="text-sm">
+                      <SignedAmount amount={{ currency: b.quote.currency, signed: b.totalAmount, usd: b.quote.total }} />
+                    </TableCell>
                     <TableCell><StatusBadge label={meta.label} tone={meta.tone} /></TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{formatShortTimestamp(b.createdAt)}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{formatCrmDateTime(b.createdAt)}</TableCell>
                   </TableRow>
                 );
               })}

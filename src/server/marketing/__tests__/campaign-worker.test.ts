@@ -104,9 +104,11 @@ vi.mock("@/lib/prisma", () => {
         const s = subscribers.find((x) => x.id === where.id);
         return s ? { status: s.status } : null;
       }),
-      findMany: vi.fn(async ({ where, take }: { where: { companyId: string; status: string; id?: { gt: string } }; take: number }) =>
-        subscribers.filter((s) => s.companyId === where.companyId && s.status === where.status && (!where.id || s.id > where.id.gt)).sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, take).map((s) => ({ id: s.id }))
-      ),
+      findMany: vi.fn(async ({ where, take }: { where: { companyId: string; status: string | { in: string[] }; email?: { in: string[] }; id?: { gt: string } }; take?: number }) => {
+        // The send-time do-not-email check asks by address (any letter case) for opted-out rows.
+        if (where.email) return subscribers.filter((s) => s.companyId === where.companyId && (where.status as { in: string[] }).in.includes(s.status) && where.email!.in.includes(String((s as { email?: string }).email).toLowerCase()));
+        return subscribers.filter((s) => s.companyId === where.companyId && s.status === where.status && (!where.id || s.id > where.id.gt)).sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, take).map((s) => ({ id: s.id }));
+      }),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => apply(subscribers.find((s) => s.id === where.id)! as unknown as Record<string, unknown>, data)),
     },
     account: { findUnique: vi.fn(async () => ({ id: "sender-1", fullName: "Sender", email: "sender@crm.test" })) },

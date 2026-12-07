@@ -13,7 +13,7 @@ import { pollerStopRequested } from "@/server/background-poller";
 import { DEFAULT_RATE_LIMIT_BACKOFF_MS, checkSenderCapacity, senderLockKey } from "@/server/sender-quota";
 import { resolveSendRecipients } from "@/server/sequence-recipients";
 import { renderStepBodyHtml } from "@/server/email/sequence-content";
-import { activitySubject, enrollmentSender, senderIsOneOf } from "@/server/sequence-sender";
+import { SENDER_DEACTIVATED, activitySubject, enrollmentSender, senderIsDeactivated, senderIsOneOf } from "@/server/sequence-sender";
 
 // The sequence-step sweep, kept OUT of the "use server" module src/server/actions/sequences.ts on purpose: everything exported from a "use server" file
 // is a public Server Action with no check of its own. The sweep's legitimate callers are the cron route /api/cron/sequences (behind CRON_SECRET) and
@@ -116,8 +116,12 @@ function dueWhere(options: { enrollmentIds?: string[]; excludeSenders?: string[]
     // The approved-enrollment flow sends the FIRST step of just the enrollment(s) it created, right away, instead of waiting for the next scheduler tick.
     // Every other rule (claim lease, delivery marker, dispatch-time re-check, retry limits) is identical to a scheduled run.
     ...(options.enrollmentIds ? { id: { in: options.enrollmentIds } } : {}),
-    // A mailbox with no capacity left holds back ALL of its rows, whichever kind of enrollment they are.
-    ...(options.excludeSenders && options.excludeSenders.length > 0 ? { NOT: senderIsOneOf(options.excludeSenders) } : {}),
+    AND: [
+      // A deactivated account sends nothing. Excluded here, not skipped later, so its waiting rows never take the place of rows that can be sent.
+      { NOT: senderIsDeactivated() },
+      // A mailbox with no capacity left holds back ALL of its rows, whichever kind of enrollment they are.
+      ...(options.excludeSenders && options.excludeSenders.length > 0 ? [{ NOT: senderIsOneOf(options.excludeSenders) }] : []),
+    ],
   };
 }
 
@@ -192,6 +196,16 @@ export async function runDueSequenceSteps(options: { enrollmentIds?: string[]; e
       failed++;
       console.error(`[sequence-sender] processing one enrollment failed (${safeErrorTag(err)})`);
     }
+  }
+
+  // Say WHY the due rows of a deactivated sender are waiting (display only, like the capacity reason below).
+  if (!options.enrollmentIds) {
+    await prisma.sequenceEnrollment
+      .updateMany({
+        where: { status: "ACTIVE", nextSendAt: { lte: new Date() }, sequence: { isActive: true }, AND: [senderIsDeactivated(), { OR: [{ waitReason: null }, { NOT: { waitReason: SENDER_DEACTIVATED } }] }] },
+        data: { waitReason: SENDER_DEACTIVATED },
+      })
+      .catch(() => undefined);
   }
 
   // Say WHY the rows of a mailbox without capacity are waiting (display only; the real quota is re-evaluated on every pass).
@@ -426,6 +440,15 @@ async function processEnrollment(enrollment: DueEnrollment, noCapacity: Map<stri
       data: { nextSendAt: new Date(Date.now() + (result.retryAfterMs ?? DEFAULT_RATE_LIMIT_BACKOFF_MS)), waitReason: "PROVIDER_BACKOFF" },
     });
     noCapacity.set(agent.id, "PROVIDER_BACKOFF");
+    return "deferred";
+  }
+
+  // The sender was deactivated after this run picked the step up: nothing was sent and it is nobody's failure. The enrollment stays as it was, still due, and waits
+  // like every other step of a deactivated sender (see senderIsDeactivated).
+  if (result.senderDeactivated) {
+    assertTransition("SENDING", "SUPERSEDED");
+    await prisma.sequenceStepLog.update({ where: { id: marker.id }, data: { error: `${RESOLVED_PREFIX} the sending account was deactivated before this email left` } });
+    await prisma.sequenceEnrollment.updateMany({ where: { id: enrollment.id, status: "ACTIVE", currentStepIdx: enrollment.currentStepIdx }, data: { nextSendAt: enrollment.nextSendAt, waitReason: SENDER_DEACTIVATED } });
     return "deferred";
   }
 

@@ -16,16 +16,17 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PaginationControls } from "@/components/crm/pagination-controls";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
 import { formatPhoneInternational } from "@/lib/phone";
-import { formatRelativeUpdated } from "@/lib/relative-time";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { format } from "date-fns";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function ContactsPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
   const q = typeof sp.q === "string" ? sp.q : undefined;
 
@@ -128,7 +129,7 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
                       </TableCell>
                       <TableCell className="text-sm">{c._count.bookings}</TableCell>
                       <TableCell className="text-sm text-muted-foreground whitespace-nowrap" title={format(c.updatedAt, "MMM d, yyyy h:mm a")}>
-                        {formatRelativeUpdated(c.updatedAt)}
+                        {formatCrmDateTime(c.updatedAt)}
                       </TableCell>
                       <TableCell className="sticky right-0 z-10 w-px bg-card group-hover:bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]">
                         <ContactRowActions
@@ -178,7 +179,7 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
                     </div>
                     <div>
                       <dt className="text-xs text-muted-foreground">Updated</dt>
-                      <dd>{formatRelativeUpdated(c.updatedAt)}</dd>
+                      <dd>{formatCrmDateTime(c.updatedAt)}</dd>
                     </div>
                     <div>
                       <dt className="text-xs text-muted-foreground">Leads</dt>

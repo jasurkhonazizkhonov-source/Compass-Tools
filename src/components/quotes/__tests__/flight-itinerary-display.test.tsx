@@ -51,7 +51,7 @@ describe("FlightItineraryDisplay — airline logo (Test E regression)", () => {
 
   it("falls back to the boxed airline code (no image at all) when there is no airline reference row and no code to derive a CDN URL from", () => {
     render(<FlightItineraryDisplay segments={[segment({ airline: null, airlineCodeRaw: null })]} />);
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull(); // no image element: the placeholder is a box announced as an image
   });
 });
 

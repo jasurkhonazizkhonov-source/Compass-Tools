@@ -22,19 +22,24 @@ type FakeCampaign = { id: string; companyId: string; subject: string; htmlConten
 let subscribers: Map<string, FakeSubscriber>;
 let campaigns: Map<string, FakeCampaign>;
 let sends: FakeSend[];
+let leaseHeld: boolean;
 let emailLogs: Array<Record<string, unknown>>;
-let sendEmailCalls: Array<{ to: string; subject: string; html: string }>;
+let sendEmailCalls: Array<{ to: string; subject: string; html: string; listUnsubscribeUrl?: string }>;
 /** Emails (by `to` address) that should fail on their NEXT send attempt —
  * consumed (removed) once used, so a retry on a later batch can succeed. */
 let failNextAttemptFor: Set<string>;
 let currentActor: { id: string; role: string; companyId: string; fullName: string; email: string } | null;
 
-function sendsNoneMatch(subscriberId: string, campaignId: string, status?: SendStatus) {
-  return !sends.some((s) => s.subscriberId === subscriberId && s.campaignId === campaignId && (status ? s.status === status : true));
+type In<T> = T | { in: T[] };
+const oneOf = <T,>(value: T, wanted: In<T>) => (wanted && typeof wanted === "object" ? (wanted as { in: T[] }).in.includes(value) : value === wanted);
+
+function sendsNoneMatch(subscriberId: string, campaignId: string, status?: In<SendStatus>) {
+  return !sends.some((s) => s.subscriberId === subscriberId && s.campaignId === campaignId && (status ? oneOf(s.status, status) : true));
 }
 
-function filterSubscribers(where: { companyId: string; status: Status; sends?: { none: { campaignId: string; status?: SendStatus } } }) {
-  let list = [...subscribers.values()].filter((s) => s.companyId === where.companyId && s.status === where.status);
+function filterSubscribers(where: { companyId: string; status: In<Status>; email?: { in: string[] }; sends?: { none: { campaignId: string; status?: In<SendStatus> } } }) {
+  let list = [...subscribers.values()].filter((s) => s.companyId === where.companyId && oneOf(s.status, where.status));
+  if (where.email) list = list.filter((s) => where.email!.in.includes(s.email.toLowerCase()));
   if (where.sends?.none) list = list.filter((s) => sendsNoneMatch(s.id, where.sends!.none.campaignId, where.sends!.none.status));
   list.sort((a, b) => a.subscribedAt.getTime() - b.subscribedAt.getTime());
   return list;
@@ -47,6 +52,7 @@ const fakePrisma = {
       return take ? list.slice(0, take) : list;
     }),
     count: vi.fn(async ({ where }: { where: Parameters<typeof filterSubscribers>[0] }) => filterSubscribers(where).length),
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => subscribers.get(where.id) ?? null),
   },
   marketingCampaign: {
     findFirst: vi.fn(async ({ where }: { where: { id: string; companyId: string } }) => {
@@ -120,7 +126,23 @@ const fakePrisma = {
       emailLogs.push(data);
       return {};
     }),
+    // The daily-allowance count: this mailbox's sent campaign mail (every row here is inside the window).
+    // Without a status: every attempt (the per-minute pace).
+    count: vi.fn(async ({ where }: { where: { type: string; status?: string; fromEmail: string } }) =>
+      emailLogs.filter((l) => l.type === where.type && (!where.status || l.status === where.status) && l.fromEmail === where.fromEmail).length
+    ),
   },
+  sequenceStepLog: { count: vi.fn(async () => 0) },
+  // The one-batch-per-mailbox lease (a row taken in one statement) and the mailbox's advisory lock; the real statements are exercised against PostgreSQL in
+  // marketing/__integration__/manual-batch.integration.test.ts.
+  $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+    if (!strings.join("").includes("RateLimitCounter")) return [{ locked: "" }];
+    if (leaseHeld) return [];
+    leaseHeld = true;
+    return [{ id: "lease" }];
+  }),
+  rateLimitCounter: { deleteMany: vi.fn(async () => ((leaseHeld = false), { count: 1 })) },
+  $transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(fakePrisma)),
 };
 
 vi.mock("@/lib/prisma", () => ({ prisma: fakePrisma }));
@@ -131,8 +153,8 @@ vi.mock("@/server/queries/company", () => ({
   getCompanyForAccountId: vi.fn(async () => ({ id: "company-1", name: "Test Travel Co", brandColor: "#1c3a5e", logoEmailUrl: null, logoWebUrl: "", logoIconUrl: "", website: null, phone: null, signatureTemplate: "" })),
 }));
 vi.mock("@/server/email/service", () => ({
-  sendEmail: vi.fn(async (args: { to: string; subject: string; html: string }) => {
-    sendEmailCalls.push({ to: args.to, subject: args.subject, html: args.html });
+  sendEmail: vi.fn(async (args: { to: string; subject: string; html: string; listUnsubscribeUrl?: string }) => {
+    sendEmailCalls.push({ to: args.to, subject: args.subject, html: args.html, listUnsubscribeUrl: args.listUnsubscribeUrl });
     if (failNextAttemptFor.has(args.to)) {
       failNextAttemptFor.delete(args.to);
       return { ok: false as const, error: "Simulated provider failure" };
@@ -152,11 +174,14 @@ beforeEach(() => {
   subscribers = new Map();
   campaigns = new Map([["campaign-1", { id: "campaign-1", companyId: "company-1", subject: "Sale!", htmlContent: "<p>Hello</p>", status: "DRAFT", recipientCount: 0, sentAt: null }]]);
   sends = [];
+  leaseHeld = false;
   emailLogs = [];
   sendEmailCalls = [];
   failNextAttemptFor = new Set();
   currentActor = { id: "admin-1", role: "ADMIN", companyId: "company-1", fullName: "Admin User", email: "admin@example.com" };
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
+  vi.stubEnv("CAMPAIGN_SENDS_PER_MINUTE", "600");
 });
 
 describe("sendMarketingCampaign — small campaign (fits in one batch)", () => {
@@ -203,6 +228,8 @@ describe("sendMarketingCampaign — premium design and the placeholder guard", (
       expect(call.html).toMatch(/<h1 class="ct-hero-title"[^>]*>Sale!<\/h1>/);
       expect(call.html).toContain("<p>Hello</p>");
       expect(call.html).toContain(`https://example.com/api/public/unsubscribe?token=token-sub-company-1-${i}`);
+      // The mailbox provider's own one-click unsubscribe (List-Unsubscribe headers) carries the same personal link.
+      expect(call.listUnsubscribeUrl).toBe(`https://example.com/api/public/unsubscribe?token=token-sub-company-1-${i}`);
       expect(call.html).not.toMatch(/Compass Tools|CRM|Business Flights/i);
     }
     expect(sendEmailCalls[0].html).not.toContain("token-sub-company-1-1");
@@ -329,5 +356,70 @@ describe("sendMarketingCampaign — large campaign requires multiple batches (Pa
     await sendMarketingCampaign("campaign-1"); // continues with the remaining 49
     expect(sendEmailCalls.some((c) => c.to === "sub120@example.com")).toBe(false);
     expect(campaigns.get("campaign-1")!.status).toBe("SENT");
+  });
+});
+
+describe("sendMarketingCampaign — the sending mailbox's rolling-24h limit", () => {
+  const earlier = (n: number) => Array.from({ length: n }, () => ({ type: "MARKETING_CAMPAIGN", status: "SENT", fromEmail: "admin@example.com" }));
+
+  it("sends only what is left of the limit and says so; the next batch sends nothing", async () => {
+    vi.stubEnv("CAMPAIGN_DAILY_LIMIT", "5");
+    emailLogs.push(...earlier(3));
+    makeSubscribers(10);
+    const { sendMarketingCampaign } = await import("../marketing-campaigns");
+    expect(await sendMarketingCampaign("campaign-1")).toMatchObject({ sent: 2, remaining: 8, done: false, dailyLimitReached: true });
+    expect(await sendMarketingCampaign("campaign-1")).toMatchObject({ sent: 0, remaining: 8, done: false, dailyLimitReached: true });
+    expect(sendEmailCalls).toHaveLength(2);
+    expect(campaigns.get("campaign-1")!.status).toBe("SENDING");
+    vi.unstubAllEnvs();
+  });
+
+  it("with the limit already used up, a draft stays a draft and nothing is claimed or sent", async () => {
+    vi.stubEnv("CAMPAIGN_DAILY_LIMIT", "3");
+    emailLogs.push(...earlier(3));
+    makeSubscribers(4);
+    const { sendMarketingCampaign } = await import("../marketing-campaigns");
+    expect(await sendMarketingCampaign("campaign-1")).toMatchObject({ sent: 0, remaining: 4, dailyLimitReached: true });
+    expect([campaigns.get("campaign-1")!.status, sends.length, sendEmailCalls.length]).toEqual(["DRAFT", 0, 0]);
+    vi.unstubAllEnvs();
+  });
+
+  it("another mailbox's mail does not count against this one", async () => {
+    vi.stubEnv("CAMPAIGN_DAILY_LIMIT", "3");
+    emailLogs.push(...earlier(3).map((l) => ({ ...l, fromEmail: "someone-else@example.com" })));
+    makeSubscribers(2);
+    const { sendMarketingCampaign } = await import("../marketing-campaigns");
+    expect(await sendMarketingCampaign("campaign-1")).toMatchObject({ sent: 2, done: true, dailyLimitReached: false });
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("sendMarketingCampaign — the per-minute pace and one batch at a time", () => {
+  it("stops at the mailbox's pace, says so, and sends nothing more within the same minute", async () => {
+    vi.stubEnv("CAMPAIGN_SENDS_PER_MINUTE", "3");
+    makeSubscribers(8);
+    const { sendMarketingCampaign } = await import("../marketing-campaigns");
+    expect(await sendMarketingCampaign("campaign-1")).toMatchObject({ sent: 3, remaining: 5, done: false, paceLimitReached: true, dailyLimitReached: false });
+    expect(await sendMarketingCampaign("campaign-1")).toMatchObject({ sent: 0, remaining: 5, paceLimitReached: true });
+    expect([sendEmailCalls.length, sends.length]).toEqual([3, 3]);
+  });
+
+  it("failed attempts count toward the pace, but not toward the 24-hour limit", async () => {
+    vi.stubEnv("CAMPAIGN_SENDS_PER_MINUTE", "2");
+    makeSubscribers(4);
+    failNextAttemptFor = new Set(["sub0@example.com", "sub1@example.com"]);
+    const { sendMarketingCampaign } = await import("../marketing-campaigns");
+    expect(await sendMarketingCampaign("campaign-1")).toMatchObject({ sent: 0, failed: 2, paceLimitReached: true, dailyLimitReached: false });
+    expect(sendEmailCalls).toHaveLength(2);
+  });
+
+  it("a second batch from the same mailbox is refused while one is running, and allowed afterwards", async () => {
+    makeSubscribers(5);
+    campaigns.get("campaign-1")!.status = "SENDING";
+    const { sendMarketingCampaign } = await import("../marketing-campaigns");
+    const both = await Promise.all([sendMarketingCampaign("campaign-1"), sendMarketingCampaign("campaign-1")]);
+    expect(both.map((r) => [r.sent, r.busy]).sort()).toEqual([[0, true], [5, false]]);
+    expect(sendEmailCalls).toHaveLength(5);
+    expect(leaseHeld).toBe(false);
   });
 });

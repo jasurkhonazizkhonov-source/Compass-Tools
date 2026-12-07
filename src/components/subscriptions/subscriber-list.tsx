@@ -15,6 +15,7 @@ import { deleteSubscriber, deleteSubscribers, deleteSubscribersMatchingFilter, g
 import { BulkSubscriberDialog } from "@/components/subscriptions/bulk-subscriber-dialog";
 import { UnsubscribeDetails } from "@/components/subscriptions/unsubscribe-details";
 import type { SubscriberStatus } from "@/generated/prisma/client";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 type Subscriber = {
   id: string;
@@ -227,21 +228,27 @@ export function SubscriberList({
     setPageSelected(new Set());
   }
 
+  function removalSummary(result: { deleted: number; kept?: number }) {
+    const removed = `${result.deleted} subscriber${result.deleted === 1 ? "" : "s"} removed`;
+    return result.kept ? `${removed}; ${result.kept} opted-out or suppressed record${result.kept === 1 ? "" : "s"} kept` : removed;
+  }
+
   function confirmRemoveOne() {
     if (!removeOneId) return;
     const id = removeOneId;
     startTransition(async () => {
       try {
-        await deleteSubscriber(id);
+        const result = await deleteSubscriber(id);
         setPageSelected((prev) => {
           const next = new Set(prev);
           next.delete(id);
           return next;
         });
-        toast.success("Subscriber removed");
+        if (result && result.kept > 0) toast.info("Kept: this address has opted out or is suppressed. Its record stays so that it is never emailed again.", { duration: 8000 });
+        else toast.success("Subscriber removed");
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to remove subscriber");
+        toast.error(safeActionMessage(err, "Failed to remove subscriber"));
       }
       setRemoveOneId(null);
     });
@@ -253,10 +260,10 @@ export function SubscriberList({
         try {
           const result = await deleteSubscribersMatchingFilter({ status, q: q || undefined, excludeIds: [...excludedIds] });
           resetSelection();
-          toast.success(`${result.deleted} subscriber${result.deleted === 1 ? "" : "s"} removed`);
+          toast.success(removalSummary(result));
           router.refresh();
         } catch (err) {
-          toast.error(err instanceof Error ? err.message : "Failed to remove subscribers");
+          toast.error(safeActionMessage(err, "Failed to remove subscribers"));
         }
         setBulkDeleteOpen(false);
       });
@@ -268,10 +275,10 @@ export function SubscriberList({
       try {
         const result = await deleteSubscribers(ids);
         setPageSelected(new Set());
-        toast.success(`${result.deleted} subscriber${result.deleted === 1 ? "" : "s"} removed`);
+        toast.success(removalSummary(result));
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to remove subscribers");
+        toast.error(safeActionMessage(err, "Failed to remove subscribers"));
       }
       setBulkDeleteOpen(false);
     });
@@ -438,7 +445,7 @@ export function SubscriberList({
         open={removeOneId !== null}
         onOpenChange={(open) => !open && setRemoveOneId(null)}
         title="Remove this subscriber?"
-        description={`${removeOneEmail ?? "This subscriber"} will be removed from the subscriber list. This only affects the subscriber record — no other CRM data is touched.`}
+        description={`${removeOneEmail ?? "This subscriber"} will be removed from the subscriber list. This only affects the subscriber record — no other CRM data is touched. An unsubscribed or suppressed record is kept, so that address is never emailed again.`}
         confirmLabel="Remove"
         onConfirm={confirmRemoveOne}
       />
@@ -449,8 +456,8 @@ export function SubscriberList({
         title={selectAllMatching ? `Delete ${selectedCount} selected subscribers?` : `Remove ${selectedCount} selected subscriber${selectedCount === 1 ? "" : "s"}?`}
         description={
           selectAllMatching
-            ? `This deletes every ${filterLabel ? `${filterLabel} ` : ""}subscriber matching the current filter${excludedIds.size > 0 ? `, except the ${excludedIds.size} you manually deselected` : ""} — not just the rows currently on screen. This does not affect any other CRM data.`
-            : "Only the selected subscriber records are removed. This does not affect any other CRM data."
+            ? `This deletes every ${filterLabel ? `${filterLabel} ` : ""}subscriber matching the current filter${excludedIds.size > 0 ? `, except the ${excludedIds.size} you manually deselected` : ""} — not just the rows currently on screen. Unsubscribed and suppressed records are kept, so those addresses are never emailed again. This does not affect any other CRM data.`
+            : "Only the selected active subscriber records are removed; unsubscribed and suppressed ones are kept, so those addresses are never emailed again. This does not affect any other CRM data."
         }
         confirmLabel="Remove Selected"
         onConfirm={confirmBulkDelete}

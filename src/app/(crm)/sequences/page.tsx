@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PaginationControls } from "@/components/crm/pagination-controls";
 import { cn } from "@/lib/utils";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -29,10 +30,10 @@ export default async function SequencesPage({ searchParams }: { searchParams: Se
   // same roles canViewSequencesPage does — Ticketing Agent/Flight Expert/
   // Marketing Agent).
   const canScopeByUser = canManageAllSequences(currentAccount?.role);
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const scopeParam = typeof sp.scope === "string" ? sp.scope : "mine";
   const scopeUserId = !canScopeByUser ? undefined : scopeParam === "all" ? undefined : scopeParam === "mine" ? currentAccount!.id : scopeParam;
-  const page = sp.page ? Number(sp.page) : 1;
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
 
   const [{ sequences, total, pageCount, pageSize: effectivePageSize }, eligibleAgents] = await Promise.all([

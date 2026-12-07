@@ -8,6 +8,7 @@ import { bookingVisibilityWhere } from "@/server/visibility";
 import { requireRecentLogin, RECENT_LOGIN_WINDOW_MS } from "@/server/security/privileged-access";
 import { getClientIp, trustedProxyMode } from "@/lib/request-ip";
 import { decryptIp, maskIp } from "@/server/security/ip-encryption";
+import { requireIdArgs } from "@/server/action-args";
 
 const GENERIC_DENIAL = "You are not authorized to search the IP vault";
 
@@ -121,6 +122,12 @@ export type IpVaultEntry = {
   geoCountry: string | null;
   geoCountryCode: string | null;
   geoTimeZone: string | null;
+  geoSource: string | null;
+  geoPostalCode: string | null;
+  geoLatitude: number | null;
+  geoLongitude: number | null;
+  geoAccuracyKm: number | null;
+  geoStatus: string | null;
 };
 
 const IP_VAULT_ENTRY_SELECT = {
@@ -141,6 +148,12 @@ const IP_VAULT_ENTRY_SELECT = {
   geoCountry: true,
   geoCountryCode: true,
   geoTimeZone: true,
+  geoSource: true,
+  geoPostalCode: true,
+  geoLatitude: true,
+  geoLongitude: true,
+  geoAccuracyKm: true,
+  geoStatus: true,
 } as const;
 
 type IpVaultRow = {
@@ -161,6 +174,12 @@ type IpVaultRow = {
   geoCountry: string | null;
   geoCountryCode: string | null;
   geoTimeZone: string | null;
+  geoSource: string | null;
+  geoPostalCode: string | null;
+  geoLatitude: number | null;
+  geoLongitude: number | null;
+  geoAccuracyKm: number | null;
+  geoStatus: string | null;
 };
 
 function toIpVaultEntry(r: IpVaultRow): IpVaultEntry {
@@ -182,6 +201,12 @@ function toIpVaultEntry(r: IpVaultRow): IpVaultEntry {
     geoCountry: r.geoCountry,
     geoCountryCode: r.geoCountryCode,
     geoTimeZone: r.geoTimeZone,
+    geoSource: r.geoSource,
+    geoPostalCode: r.geoPostalCode,
+    geoLatitude: r.geoLatitude,
+    geoLongitude: r.geoLongitude,
+    geoAccuracyKm: r.geoAccuracyKm,
+    geoStatus: r.geoStatus,
   };
 }
 
@@ -194,6 +219,7 @@ function toIpVaultEntry(r: IpVaultRow): IpVaultEntry {
  * history" panel on the Booking detail page.
  */
 export async function getIpHistoryForBooking(bookingId: string): Promise<IpVaultEntry[] | { error: string }> {
+  requireIdArgs(bookingId);
   let actor;
   try {
     actor = await authorizeIpVaultAccess(bookingId, "IP_VAULT_HISTORY_VIEWED");
@@ -231,10 +257,11 @@ export async function getIpHistoryForBooking(bookingId: string): Promise<IpVault
  * worth an audit row.
  */
 export type IpVaultMaskedPreview =
-  | { masked: string; count: number; ipVersion: "v4" | "v6"; reason?: undefined }
-  | { masked: null; count: 0; ipVersion?: undefined; reason: string };
+  | { masked: string; count: number; ipVersion: "v4" | "v6"; /** The newest event is a cancellation, whose address the booking's own Reveal does not show. */ latestIsCancellation: boolean; reason?: undefined }
+  | { masked: null; count: 0; ipVersion?: undefined; latestIsCancellation?: undefined; reason: string };
 
 export async function getBookingIpMaskedPreview(bookingId: string): Promise<IpVaultMaskedPreview | null> {
+  requireIdArgs(bookingId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE") return null;
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, ...bookingVisibilityWhere(actor) }, select: { id: true } });
@@ -243,7 +270,7 @@ export async function getBookingIpMaskedPreview(bookingId: string): Promise<IpVa
   const latest = await prisma.ipCapture.findFirst({
     where: { bookingId, softDeletedAt: null },
     orderBy: [{ capturedAt: "desc" }, { id: "desc" }],
-    select: { encryptedIp: true, ipVersion: true },
+    select: { encryptedIp: true, ipVersion: true, formType: true },
   });
   const count = await prisma.ipCapture.count({ where: { bookingId, softDeletedAt: null } });
   if (!latest) {
@@ -259,5 +286,5 @@ export async function getBookingIpMaskedPreview(bookingId: string): Promise<IpVa
 
   const plain = decryptIp(latest.encryptedIp);
   const ipVersion = latest.ipVersion === "v6" ? "v6" : "v4";
-  return { masked: maskIp(plain, ipVersion), count, ipVersion };
+  return { masked: maskIp(plain, ipVersion), count, ipVersion, latestIsCancellation: latest.formType === "CANCELLATION_CONFIRMATION" };
 }

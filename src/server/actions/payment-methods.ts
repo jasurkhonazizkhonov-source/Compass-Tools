@@ -12,10 +12,13 @@ import { requireRecentLogin, RECENT_LOGIN_WINDOW_MS } from "@/server/security/pr
 import { checkAccountRateLimit, RATE_LIMITS } from "@/server/security/rate-limit";
 import { auditCardEvent } from "@/server/security/card-audit";
 import { isChargeAmountAllowed } from "@/lib/payment-limits";
+import { round2 } from "@/lib/pricing";
 import { canAccessPaymentMethod } from "@/server/payment-method-access";
 import { bookingVisibilityWhere } from "@/server/visibility";
 import { formatMoney, isSupportedCurrency } from "@/lib/currency";
 import { destroyCvv } from "@/server/security/booking-cvv";
+import { requireIdArgs } from "@/server/action-args";
+import type { PaymentChargeStatus } from "@/generated/prisma/client";
 
 async function auditPaymentMethodAccess(params: {
   actorId: string | undefined;
@@ -70,6 +73,7 @@ export type RevealResult =
  * This is the only export in the codebase that reads encryptedPan.
  */
 export async function revealPaymentMethod(paymentMethodId: string): Promise<RevealResult> {
+  requireIdArgs(paymentMethodId);
   const actor = await getCurrentAccount();
 
   if (!actor || actor.status !== "ACTIVE") {
@@ -161,7 +165,17 @@ const confirmPaymentSchema = z.object({
     .max(500)
     .refine((v) => !/\b(?:\d[ -]?){13,19}\b/.test(v), "Never put card numbers in a note")
     .optional(),
+  /** One id per filled-in form: the same request arriving again records nothing new. */
+  requestId: z.string().uuid(),
+  /** Set only after the person was told this card already has an identical successful charge and confirmed a second one. */
+  confirmRepeat: z.boolean().optional(),
+  /** Set only after the person was shown that the recorded successful payments on this card would exceed its allocation and chose to record this one anyway. */
+  confirmOverAllocation: z.boolean().optional(),
 });
+
+export type ConfirmPaymentResult =
+  | { id: string; status: PaymentChargeStatus; replayed: boolean; needsConfirmation?: undefined }
+  | { needsConfirmation: true; message: string; overAllocation?: { allocated: number; alreadyRecorded: number; overBy: number } };
 
 /**
  * Replaces the old Stripe-driven automatic charge-success signal: an
@@ -174,8 +188,14 @@ const confirmPaymentSchema = z.object({
  * booking's card. Does NOT touch Quote status — that's driven purely by
  * the Booking's own ticketing status via updateBookingTicketing() (see
  * quote-status.ts's reconcileQuoteStatus).
+ *
+ * Recorded once: the card's row is locked while the charge is written, a
+ * request id that was already used answers with the charge it recorded (no new
+ * row, activity or status change), and a second SUCCEEDED charge of the same
+ * amount on the same card (two tabs, two people) is only written after an
+ * explicit confirmation. Existing charges are never changed or removed.
  */
-export async function confirmPaymentReceived(input: z.infer<typeof confirmPaymentSchema>) {
+export async function confirmPaymentReceived(input: z.infer<typeof confirmPaymentSchema>): Promise<ConfirmPaymentResult> {
   const data = confirmPaymentSchema.parse(input);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canConfirmPayment(actor)) {
@@ -218,39 +238,106 @@ export async function confirmPaymentReceived(input: z.infer<typeof confirmPaymen
 
   // The customer's own payment currency (never a bare $ for AUD/EUR/GBP…).
   const chargeCurrency = isSupportedCurrency(booking.quote.currency) ? booking.quote.currency : "USD";
-  const charge = await prisma.paymentCharge.create({
-    data: {
-      paymentMethodId: paymentMethod.id,
-      amount: data.amount,
-      // amountAllocated (validated above) is denominated in the booking's
-      // own currency (inherited from the quote) — this charge record must
-      // say the same, not silently default to "usd".
-      currency: booking.quote.currency.toLowerCase(),
-      status: data.status,
-      referenceNote: data.referenceNote,
-      initiatedById: actor?.id,
-    },
+  const amount = round2(data.amount); // as stored (two decimals), so comparisons below see what the database sees
+  const outcome = await prisma.$transaction(async (tx) => {
+    // Concurrent confirmations for this card wait here, one after the other.
+    await tx.$queryRaw`SELECT "id" FROM "PaymentMethod" WHERE "id" = ${paymentMethod.id} FOR UPDATE`;
+
+    const prior = await tx.paymentCharge.findUnique({ where: { idempotencyKey: data.requestId }, select: { id: true, status: true, paymentMethodId: true, amount: true } });
+    if (prior) {
+      if (prior.paymentMethodId !== paymentMethod.id || prior.status !== data.status || Number(prior.amount) !== amount) {
+        throw new Error("This payment record was already submitted with different details. Reload the page and try again.");
+      }
+      return { kind: "replay" as const, charge: prior };
+    }
+
+    if (data.status === "SUCCEEDED" && !data.confirmRepeat) {
+      const same = await tx.paymentCharge.findFirst({ where: { paymentMethodId: paymentMethod.id, status: "SUCCEEDED", amount }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+      if (same) return { kind: "repeat" as const, recordedAt: same.createdAt };
+    }
+
+    // This is a RECORD of a payment taken outside the CRM (the CRM never charges a card). If the successful payments recorded on this card would total more than the amount
+    // allocated to it, the person is told and must confirm; anyone allowed to record payments may. Whatever is recorded past the allocation is written to the audit log in
+    // the same transaction. Nothing is blocked outright and no existing record is touched: deposits, instalments and add-ons are legitimate, but they should be deliberate.
+    let alreadyRecorded = 0;
+    let overBy = 0;
+    if (data.status === "SUCCEEDED") {
+      const sum = await tx.paymentCharge.aggregate({ where: { paymentMethodId: paymentMethod.id, status: "SUCCEEDED" }, _sum: { amount: true } });
+      alreadyRecorded = Number(sum._sum.amount ?? 0);
+      overBy = round2(alreadyRecorded + amount - Number(paymentMethod.amountAllocated));
+      if (overBy > 0 && !data.confirmOverAllocation) return { kind: "over" as const, alreadyRecorded, overBy };
+    }
+
+    const charge = await tx.paymentCharge.create({
+      data: {
+        paymentMethodId: paymentMethod.id,
+        amount,
+        // amountAllocated (validated above) is denominated in the booking's
+        // own currency (inherited from the quote) — this charge record must
+        // say the same, not silently default to "usd".
+        currency: booking.quote.currency.toLowerCase(),
+        status: data.status,
+        referenceNote: data.referenceNote,
+        initiatedById: actor.id,
+        idempotencyKey: data.requestId,
+      },
+    });
+    // The card's displayed status follows the money actually recorded on it. A FAILED attempt moves it to FAILED only while no successful payment is recorded on this
+    // card: a later failed attempt (for example a second, unsuccessful try for the balance) is still written to the history and the activity timeline below, but it must
+    // not relabel a card that already has a SUCCEEDED payment as FAILED. A successful payment always marks it CONFIRMED.
+    const hasSucceededPayment = data.status === "FAILED" && (await tx.paymentCharge.count({ where: { paymentMethodId: paymentMethod.id, status: "SUCCEEDED" } })) > 0;
+    if (!hasSucceededPayment) {
+      await tx.paymentMethod.update({
+        where: { id: paymentMethod.id },
+        data: { workflowStatus: data.status === "SUCCEEDED" ? "CONFIRMED" : "FAILED" },
+      });
+    }
+    await logActivity(
+      {
+        bookingId: booking.id,
+        leadId: booking.leadId,
+        contactId: booking.contactId,
+        actorId: actor.id,
+        type: "PAYMENT_CONFIRMED",
+        description:
+          data.status === "SUCCEEDED"
+            ? `Payment of ${formatMoney(amount, chargeCurrency)} confirmed manually${overBy > 0 ? ` (${formatMoney(overBy, chargeCurrency)} over this card's allocation, recorded after confirmation)` : ""}`
+            : `Payment attempt of ${formatMoney(amount, chargeCurrency)} recorded as failed${hasSucceededPayment ? " (a successful payment is already recorded on this card, so its status is unchanged)" : ""}`,
+      },
+      tx
+    );
+    if (overBy > 0) {
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.id,
+          action: "PAYMENT_OVER_ALLOCATION_RECORDED",
+          entityType: "PaymentMethod",
+          entityId: paymentMethod.id,
+          metadata: { bookingId: booking.id, chargeId: charge.id, currency: chargeCurrency, allocated: Number(paymentMethod.amountAllocated), alreadyRecorded, amount, overBy },
+        },
+      });
+    }
+    return { kind: "recorded" as const, charge };
   });
 
-  await prisma.paymentMethod.update({
-    where: { id: paymentMethod.id },
-    data: { workflowStatus: data.status === "SUCCEEDED" ? "CONFIRMED" : "FAILED" },
-  });
-  // A successful charge is terminal: the retained security code is destroyed now (best-effort, never blocks recording the payment).
+  if (outcome.kind === "over") {
+    const allocated = Number(paymentMethod.amountAllocated);
+    return {
+      needsConfirmation: true,
+      message: `This card is allocated ${formatMoney(allocated, chargeCurrency)}; the successful payments already recorded on it total ${formatMoney(outcome.alreadyRecorded, chargeCurrency)}. Recording ${formatMoney(amount, chargeCurrency)} would bring that to ${formatMoney(round2(outcome.alreadyRecorded + amount), chargeCurrency)}, which is ${formatMoney(outcome.overBy, chargeCurrency)} more than the allocation. Record it anyway?`,
+      overAllocation: { allocated, alreadyRecorded: outcome.alreadyRecorded, overBy: outcome.overBy },
+    };
+  }
+
+  if (outcome.kind === "repeat") {
+    return {
+      needsConfirmation: true,
+      message: `This card already has a successful charge of ${formatMoney(amount, chargeCurrency)} recorded on ${outcome.recordedAt.toISOString().slice(0, 16).replace("T", " ")} UTC. Record a second one only if the card was really charged twice.`,
+    };
+  }
+  // A successful charge is terminal: the retained security code is destroyed now (best-effort, never blocks recording the payment; repeating it is harmless).
   // A FAILED attempt is retryable and leaves it alone — and never extends its fixed 24-hour deadline.
   if (data.status === "SUCCEEDED") await destroyCvv(paymentMethod.id, "PAYMENT_CONFIRMED", actor.id);
-
-  await logActivity({
-    bookingId: booking.id,
-    leadId: booking.leadId,
-    contactId: booking.contactId,
-    actorId: actor?.id,
-    type: "PAYMENT_CONFIRMED",
-    description:
-      data.status === "SUCCEEDED"
-        ? `Payment of ${formatMoney(data.amount, chargeCurrency)} confirmed manually`
-        : `Payment attempt of ${formatMoney(data.amount, chargeCurrency)} recorded as failed`,
-  });
 
   // Quote status is no longer driven by payment confirmation — it's now
   // keyed purely off the Booking's own ticketing status (see
@@ -260,7 +347,7 @@ export async function confirmPaymentReceived(input: z.infer<typeof confirmPaymen
   // transition on its own.
 
   revalidatePath(`/bookings/${booking.id}`);
-  return { id: charge.id, status: charge.status };
+  return { id: outcome.charge.id, status: outcome.charge.status, replayed: outcome.kind === "replay" };
 }
 
 const updateWorkflowStatusSchema = z.object({
@@ -305,8 +392,9 @@ export async function updatePaymentMethodWorkflowStatus(input: z.infer<typeof up
     throw new Error("This payment method is not on file for this booking");
   }
 
-  await prisma.paymentMethod.update({
-    where: { id: paymentMethod.id },
+  // Only a real change is written: a repeated click or retry finds the card already in that state and records no second transition.
+  const changed = await prisma.paymentMethod.updateMany({
+    where: { id: paymentMethod.id, workflowStatus: { not: data.workflowStatus } },
     data: { workflowStatus: data.workflowStatus },
   });
   // Terminal outcomes destroy the retained security code: CONFIRMED (charged) and CANCELLED (voided). AUTHORIZED is the
@@ -315,12 +403,14 @@ export async function updatePaymentMethodWorkflowStatus(input: z.infer<typeof up
   if (data.workflowStatus === "CONFIRMED") await destroyCvv(paymentMethod.id, "PAYMENT_CONFIRMED", actor.id);
   else if (data.workflowStatus === "CANCELLED") await destroyCvv(paymentMethod.id, "PAYMENT_CANCELLED", actor.id);
 
-  await logActivity({
-    bookingId: data.bookingId,
-    actorId: actor?.id,
-    type: "PAYMENT_CONFIRMED",
-    description: `Payment method status changed to ${data.workflowStatus}`,
-  });
+  if (changed.count > 0) {
+    await logActivity({
+      bookingId: data.bookingId,
+      actorId: actor?.id,
+      type: "PAYMENT_CONFIRMED",
+      description: `Payment method status changed to ${data.workflowStatus}`,
+    });
+  }
 
   revalidatePath(`/bookings/${data.bookingId}`);
 }

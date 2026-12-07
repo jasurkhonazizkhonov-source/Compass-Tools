@@ -30,7 +30,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/server/actions/subscribers", () => ({
-  deleteSubscriber: vi.fn(async () => {}),
+  deleteSubscriber: vi.fn(async () => ({ deleted: 1, kept: 0 })),
   deleteSubscribers,
   deleteSubscribersMatchingFilter,
   getSubscriberCountForFilter,

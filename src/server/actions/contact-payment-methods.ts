@@ -14,6 +14,7 @@ import { auditCardEvent, type CardAuditAction } from "@/server/security/card-aud
 import { isValidCardNumber, isValidExpiry, detectCardBrand, lastFour, digitsOnly } from "@/lib/card-validation";
 import { logActivity } from "@/server/activity-log";
 import { destroyCvv } from "@/server/security/booking-cvv";
+import { requireIdArgs } from "@/server/action-args";
 
 const GENERIC_DENIAL = "You are not authorized to manage payment methods for this contact";
 const GENERIC_VALIDATION_ERROR = "Payment information could not be processed";
@@ -223,6 +224,7 @@ export async function editPaymentMethod(input: z.infer<typeof editCardSchema>) {
  * docs/CARD_VAULT_SECURITY.md.) Admin-only, and irreversible by design.
  */
 export async function removePaymentMethod(paymentMethodId: string) {
+  requireIdArgs(paymentMethodId);
   const actor = await getCurrentAccount();
 
   // Deliberately admin-only (canDeletePaymentMethod), narrower than the

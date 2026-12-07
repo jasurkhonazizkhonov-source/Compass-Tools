@@ -234,7 +234,7 @@ describe.skipIf(!enabled)("IP/geo capture and unsubscribe — real PostgreSQL", 
       expect(JSON.stringify(audit)).not.toMatch(/203\.0\.113\.42|Los Angeles|California/);
     });
 
-    it("an event captured without a location (older booking / no trusted edge) reveals location: null — nothing is fabricated", async () => {
+    it("an event captured without a location reveals no place, only why (and location: null for an older event) — nothing is fabricated", async () => {
       const { recordIpCapture } = await import("@/server/security/ip-capture");
       const { revealBookingIp } = await import("../booking-security");
       const booking = await makeBooking("geo2");
@@ -242,6 +242,11 @@ describe.skipIf(!enabled)("IP/geo capture and unsubscribe — real PostgreSQL", 
       const stored = await prisma.ipCapture.findFirstOrThrow({ where: { bookingId: booking.id } });
       expect(stored).toMatchObject({ geoCity: null, geoCountry: null, geoSource: null });
       as("Admin");
+      const reveal = await revealBookingIp(booking.id);
+      expect(reveal).toMatchObject({ ipAddress: "203.0.113.42", location: { city: null, region: null, country: null, countryCode: null, postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null, geoStatus: stored.geoStatus } });
+      expect(stored.geoStatus).toBeTruthy();
+      // an event captured before the lookup outcome was recorded
+      await prisma.ipCapture.update({ where: { id: stored.id }, data: { geoStatus: null } });
       expect(await revealBookingIp(booking.id)).toMatchObject({ ipAddress: "203.0.113.42", location: null });
     });
 

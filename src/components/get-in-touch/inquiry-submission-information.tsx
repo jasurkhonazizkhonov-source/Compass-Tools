@@ -2,11 +2,12 @@ import { MapPin } from "lucide-react";
 import { formatCapturedAt } from "@/components/leads/lead-captured-event";
 import { hasIpLocation } from "@/components/security/ip-location";
 import { LeadIpReveal } from "@/components/leads/lead-ip-reveal";
+import { geoCoordinates, geoPrecision, geoSourceDescription, geoStatusNote, type GeoDetailFields } from "@/lib/geo-display";
 import { geoAttributionFor } from "@/server/geo/geoip-attribution";
 import { revealInquirySubmissionIp } from "@/server/actions/inquiry-submission";
 import type { InquirySource } from "@/generated/prisma/client";
 
-export type InquirySubmissionDetails = {
+export type InquirySubmissionDetails = GeoDetailFields & {
   /** Whether an IP address was captured - the address itself never reaches this component. */
   hasIp: boolean;
   ipVersion: "v4" | "v6" | null;
@@ -66,11 +67,15 @@ export function InquirySubmissionInformation({ inquiryId, source, createdAt, inf
         {info.region && <Field label="Approximate Region">{info.region}</Field>}
         {info.country && <Field label="Approximate Country">{info.country}</Field>}
         {info.countryCode && <Field label="Country Code">{info.countryCode}</Field>}
+        {info.postalCode && <Field label="Approximate Postal Code">{info.postalCode}</Field>}
+        {geoCoordinates(info) && <Field label="Approximate Coordinates">{geoCoordinates(info)}</Field>}
         {info.timeZone && <Field label="Time Zone">{info.timeZone}</Field>}
-        {located && info.geoSource && <Field label="Location source">{info.geoSource}</Field>}
+        {located && geoPrecision(info) && <Field label="Precision">{geoPrecision(info)}</Field>}
+        {located && info.geoSource && <Field label="Location source">{geoSourceDescription(info.geoSource)}</Field>}
       </dl>
       <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
         {located ? "Location is approximate and derived from the submitting IP address." : "No location could be determined for this IP address."}
+        {geoStatusNote(info.geoStatus) ? ` ${geoStatusNote(info.geoStatus)}` : ""}
       </p>
       {located && geoCredit.length > 0 && (
         <p className="mt-1 text-[11px] leading-snug text-muted-foreground" data-testid="geoip-attribution">

@@ -5,13 +5,14 @@ import { prisma } from "@/lib/prisma";
 import { QuoteBuilder } from "@/components/quotes/quote-builder";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { leadAccessForQuoting } from "@/server/visibility";
+import { cleanSearchParams } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function NewQuotePage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const leadId = typeof sp.leadId === "string" ? sp.leadId : undefined;
   if (!leadId) notFound();
 

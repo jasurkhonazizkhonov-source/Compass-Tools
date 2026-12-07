@@ -32,11 +32,12 @@ export type SendEmailInput = {
 
 export type SendEmailResult =
   | { ok: true; messageId: string; threadId?: string }
-  | { ok: false; error: string; code?: "NOT_CONNECTED" | "REAUTH_REQUIRED" | "SEND_FAILED"; ambiguous?: boolean; rateLimited?: boolean; retryAfterMs?: number };
+  | { ok: false; error: string; code?: "NOT_CONNECTED" | "REAUTH_REQUIRED" | "SEND_FAILED"; ambiguous?: boolean; rateLimited?: boolean; retryAfterMs?: number; senderDeactivated?: boolean };
 
 export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
   const result = await sendViaGmail(input);
-  if (!result.ok) {
+  // A refusal because the account is deactivated is the rule working, not a fault in the email system.
+  if (!result.ok && !result.senderDeactivated) {
     // One de-duplicated System Health incident per failure kind — never the
     // recipient, subject, body or provider error text (those can carry
     // personal data); only the short category code.

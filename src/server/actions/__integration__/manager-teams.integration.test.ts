@@ -232,13 +232,16 @@ describe.skipIf(!enabled)("Manager teams — real PostgreSQL", () => {
       expect((await prisma.lead.findUniqueOrThrow({ where: { id: data.A1.leadId } })).adults).toBe(2);
     });
 
-    it("a Manager cannot delete a lead outside their team, but CAN delete one inside it (audited)", async () => {
+    it("a Manager cannot delete a lead outside their team, but CAN delete one inside it once it has no booking (audited)", async () => {
       const chain = await makeChain("DeleteMe", "Agent1");
       as("Manager2");
       await expect(leadActions.deleteLead(chain.leadId)).rejects.toThrow(/not authorized/i);
       expect(await prisma.lead.count({ where: { id: chain.leadId } })).toBe(1);
       as("Manager1");
-      await leadActions.deleteLead(chain.leadId);
+      expect((await leadActions.deleteLead(chain.leadId))?.error).toMatch(/cannot be deleted/); // it has a booking
+      expect(await prisma.lead.count({ where: { id: chain.leadId } })).toBe(1);
+      await prisma.booking.delete({ where: { id: chain.bookingId } });
+      expect(await leadActions.deleteLead(chain.leadId)).toBeUndefined();
       expect(await prisma.lead.count({ where: { id: chain.leadId } })).toBe(0);
       expect(await prisma.auditLog.count({ where: { entityType: "Lead", entityId: chain.leadId, action: "LEAD_DELETED" } })).toBe(1);
       expect(await prisma.auditLog.count({ where: { entityType: "Lead", entityId: chain.leadId, action: "LEAD_DELETE_DENIED" } })).toBe(1);
@@ -249,7 +252,9 @@ describe.skipIf(!enabled)("Manager teams — real PostgreSQL", () => {
       as("Manager1");
       await expect(contactActions.deleteContact(chain.contactId)).rejects.toThrow(/not authorized/i);
       as("Manager2");
-      await contactActions.deleteContact(chain.contactId);
+      expect((await contactActions.deleteContact(chain.contactId))?.error).toMatch(/cannot be deleted/); // it has a booking
+      await prisma.booking.delete({ where: { id: chain.bookingId } });
+      expect(await contactActions.deleteContact(chain.contactId)).toBeUndefined();
       expect(await prisma.contact.count({ where: { id: chain.contactId } })).toBe(0);
     });
 

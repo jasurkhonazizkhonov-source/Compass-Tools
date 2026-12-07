@@ -16,6 +16,7 @@ import { updateLeadStatus } from "@/server/actions/leads";
 import { canChangeBookedLeadStatus } from "@/lib/permissions";
 import type { AccountRole, LeadStatus } from "@/generated/prisma/client";
 import { cn } from "@/lib/utils";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export function LeadStatusSelect({
   leadId,
@@ -48,7 +49,7 @@ export function LeadStatusSelect({
         await updateLeadStatus(leadId, next);
         toast.success(`Status updated to ${LEAD_STATUS_META[next].label}`);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update status");
+        toast.error(safeActionMessage(err, "Failed to update status"));
       }
     });
   }

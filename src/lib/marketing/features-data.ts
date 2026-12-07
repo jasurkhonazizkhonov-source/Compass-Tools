@@ -6,21 +6,33 @@ import { Users2, FileText, PlaneTakeoff, Contact2, Mail, Repeat2, BarChart3 } fr
 // near-duplicate page files. Every capability listed here maps to a real,
 // existing part of the Compass Tools CRM (verified against the actual
 // implementation before writing this copy) — nothing here is aspirational
-// or planned-but-unbuilt.
+// or planned-but-unbuilt. No customer numbers, ratings, prices, guarantees
+// or integrations are claimed: add one only when the product really has it.
+export type FeatureStep = { title: string; body: string };
+
 export type MarketingFeature = {
   slug: string;
   navLabel: string;
+  /** The page's <title> before the " — Compass Tools" suffix: says what the page covers, unique per page. */
+  seoTitle: string;
   headline: string;
   summary: string;
   description: string;
   icon: LucideIcon;
   bullets: string[];
+  /** "How it works": three short, ordered steps that describe what the product really does. */
+  steps: FeatureStep[];
+  /** "What stays in your hands": honest limits and controls, stated plainly. */
+  inControl: string[];
+  /** Slugs of the three most closely related pages (each must exist; a test checks this). */
+  related: string[];
 };
 
 export const MARKETING_FEATURES: MarketingFeature[] = [
   {
     slug: "leads",
     navLabel: "Lead Management",
+    seoTitle: "Lead Management for Travel Agencies",
     headline: "Every inquiry, tracked from first contact to first quote",
     summary: "Capture leads from your website or enter them manually, then route them to the right agent automatically.",
     description:
@@ -32,10 +44,30 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
       "Full activity history — notes, tasks, and status changes in one timeline",
       "Reassign a lead and its quotes follow the new owner automatically",
     ],
+    steps: [
+      {
+        title: "A request arrives",
+        body: "A flight request from your website, or a lead an agent enters by hand, is saved with its trip type, route, dates, cabin and number of travelers. Multi-city trips keep every leg.",
+      },
+      {
+        title: "It reaches an agent",
+        body: "Website leads are offered to the next available agent in rotation, who accepts them into their own list. An agent can pause incoming offers and resume later without losing their place.",
+      },
+      {
+        title: "It is worked to a result",
+        body: "Each lead moves through clear statuses, from New and Attempting to Contact to Quoted and Booked, or is closed with a reason such as No Response or Booked Elsewhere. Notes and tasks sit on the same timeline.",
+      },
+    ],
+    inControl: [
+      "Every agent decides for themselves whether they are currently accepting new leads.",
+      "Access follows roles, so each person sees the leads their role allows.",
+    ],
+    related: ["quotes", "customer-management", "sequences"],
   },
   {
     slug: "quotes",
     navLabel: "Quote & Itinerary Management",
+    seoTitle: "Quote and Itinerary Management",
     headline: "Build a professional fare quote in minutes",
     summary: "Paste a GDS itinerary or build one manually, then send a branded quote your customer can act on immediately.",
     description:
@@ -47,10 +79,30 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
       "Branded, secure customer-facing quote pages — no login needed",
       "Quote status updates automatically as a customer views and acts on it",
     ],
+    steps: [
+      {
+        title: "Build the itinerary",
+        body: "Paste a fare copied from a GDS or enter the flights by hand. Flights, airlines and aircraft are filled in as structured segments where the data is available.",
+      },
+      {
+        title: "Send a private link",
+        body: "The customer receives a branded email with a private link to their quote. No login is needed, and the link stops working after a set period or when your team replaces it.",
+      },
+      {
+        title: "Follow its progress",
+        body: "The quote moves through Sent, Read, Viewed, Signed and Booked as the customer opens the email, chooses View Deal and completes the booking form.",
+      },
+    ],
+    inControl: [
+      "Your team chooses when a quote is sent, and can replace a link so that the old one no longer opens.",
+      "Changes after booking, such as exchanges and cancellations, follow an approval step on the quote instead of happening silently.",
+    ],
+    related: ["leads", "bookings", "email"],
   },
   {
     slug: "customer-management",
     navLabel: "Customer Management",
+    seoTitle: "Customer Records and Contact Management",
     headline: "One record per customer, not one per trip",
     summary: "Contacts hold every phone number, email address, lead, quote, and booking a customer has ever had with you.",
     description:
@@ -62,10 +114,30 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
       "Bulk import for onboarding an existing customer list",
       "Ownership and reassignment rules that keep history intact",
     ],
+    steps: [
+      {
+        title: "One record per person",
+        body: "Each customer is a contact that can hold several phone numbers and email addresses, so one person is not split across separate records.",
+      },
+      {
+        title: "Matches are found for you",
+        body: "When a new inquiry shares a phone number or email address with an existing contact, it is attached to that contact instead of creating a duplicate.",
+      },
+      {
+        title: "History stays together",
+        body: "Leads, quotes and bookings are listed on the contact. When a customer is reassigned to another agent, that history goes with them.",
+      },
+    ],
+    inControl: [
+      "Bulk import of an existing customer list is available to Administrators and Managers.",
+      "Access follows roles, so each person sees the contacts their role allows.",
+    ],
+    related: ["leads", "quotes", "email"],
   },
   {
     slug: "bookings",
     navLabel: "Booking Management",
+    seoTitle: "Booking and Ticketing Status Tracking",
     headline: "From signed quote to ticketed booking",
     summary: "Track a booking's status accurately from the moment a customer signs through ticketing and confirmation.",
     description:
@@ -77,10 +149,30 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
       "Manual, deliberate airline confirmation emails — never automatic",
       "Full record of foreign-currency pricing alongside internal reporting",
     ],
+    steps: [
+      {
+        title: "The customer completes the form",
+        body: "From the quote page the customer enters traveler details and signs electronically. The booking is created against the quote they were sent.",
+      },
+      {
+        title: "Your team tracks ticketing",
+        body: "Ticketing progress is recorded as Pending Ticketing, Ticketed or Confirmed, and the status shown on the quote follows it.",
+      },
+      {
+        title: "Confirmation goes out when you send it",
+        body: "Airline confirmation numbers are emailed to the customer only when an agent chooses to send them.",
+      },
+    ],
+    inControl: [
+      "Compass Tools records the payments your team has taken and the status of each booking. It is not a payment processor and does not itself charge customers.",
+      "Airline confirmation emails are never sent automatically.",
+    ],
+    related: ["quotes", "email", "analytics"],
   },
   {
     slug: "email",
     navLabel: "Email Communication",
+    seoTitle: "Send Email from Your Own Gmail Account",
     headline: "Send from your own inbox, logged where your team can see it",
     summary: "Connect your Gmail account and send quotes, confirmations, and updates without leaving the CRM.",
     description:
@@ -92,10 +184,30 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
       "Every send logged against the right customer record",
       "Support for multiple customer email addresses per contact",
     ],
+    steps: [
+      {
+        title: "Connect your Gmail account once",
+        body: "Each agent signs in with Google and allows Compass Tools to send email on their behalf. Nothing is sent from a shared address.",
+      },
+      {
+        title: "Send from the CRM",
+        body: "Quotes, booking confirmations and customer messages go out from the agent's own address, with your company's logo and signature applied.",
+      },
+      {
+        title: "Every message is recorded",
+        body: "Each email is logged against the lead, contact or booking it belongs to, so the whole team can see what was sent and when.",
+      },
+    ],
+    inControl: [
+      "Email is sent only through a Gmail account that the agent has connected themselves.",
+      "Detecting replies for follow-up sequences uses a separate, optional permission limited to message headers. It is never used to read the body of a message.",
+    ],
+    related: ["quotes", "sequences", "customer-management"],
   },
   {
     slug: "sequences",
     navLabel: "Automated Follow-Up",
+    seoTitle: "Automated Email Follow-Up Sequences",
     headline: "Consistent follow-up, without a manual reminder for every lead",
     summary: "Enroll leads in a multi-step email sequence and let scheduled follow-ups send automatically.",
     description:
@@ -107,21 +219,60 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
       "Automatic unsubscribe handling",
       "Visibility into every enrollment's current step and status",
     ],
+    steps: [
+      {
+        title: "Write the steps",
+        body: "A sequence is an ordered set of emails. Each step has its own subject, a plain-text or HTML body, and a delay before it is sent.",
+      },
+      {
+        title: "Enroll people",
+        body: "Enroll a lead or a contact one at a time, or select several and enroll them together.",
+      },
+      {
+        title: "It stops when it should",
+        body: "Remaining steps are cancelled when the customer replies or unsubscribes, and every enrollment shows its status: Active, Completed, Replied, Unsubscribed or Failed.",
+      },
+    ],
+    inControl: [
+      "Follow-ups are sent from an agent's connected Gmail account.",
+      "A mailbox that has not granted the optional header permission can still send, but replies are not detected for it, and the CRM says so.",
+    ],
+    related: ["email", "leads", "customer-management"],
   },
   {
     slug: "analytics",
     navLabel: "Sales Visibility",
+    seoTitle: "Sales Board, Commissions and Dashboard",
     headline: "See performance across the team, in your own currency",
     summary: "A sales board and commission view keep everyone aligned on what's actually closing.",
     description:
-      "Admins and managers get a real-time view of leads, quotes, and bookings across the whole team, plus a commission and sales board scoped to the roles allowed to see it. Internal profit and commission figures are always tracked in a single reporting currency, kept clearly separate from the original currency shown to customers.",
+      "A dashboard shows leads, quotes and bookings according to each person's role, and a sales board shows how the team is doing. Commission figures are limited to the roles allowed to see them. Internal profit and commission figures are always tracked in a single reporting currency, kept clearly separate from the original currency shown to customers.",
     icon: BarChart3,
     bullets: [
-      "Team-wide sales board with role-based visibility",
+      "A sales board the whole team can see, with commission figures limited to the roles allowed to view them",
       "Commission tracking kept in one consistent reporting currency",
       "Dashboard overview of lead volume, status, and trends",
       "Historical data preserved even as team assignments change",
     ],
+    steps: [
+      {
+        title: "Work is recorded as it happens",
+        body: "Leads, quotes and bookings are updated as agents work, so what you see comes from the same records your team uses all day.",
+      },
+      {
+        title: "Each role sees its own view",
+        body: "The dashboard and commission pages follow role permissions, so people see what their role allows and nothing more.",
+      },
+      {
+        title: "One reporting currency",
+        body: "Internal profit and commission are tracked in a single reporting currency, separate from the currency a customer was quoted in.",
+      },
+    ],
+    inControl: [
+      "Commission figures are visible only to Administrators, Managers and Travel Agents.",
+      "Reporting reflects what agents have recorded in the CRM.",
+    ],
+    related: ["leads", "bookings", "quotes"],
   },
 ];
 

@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { previewBulkSubscribers, createBulkSubscribers, type BulkSubscriberRowResult } from "@/server/actions/subscribers";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 // Client-side-only, instant-feedback re-check for a row the user just
 // edited — never the actual authority (createBulkSubscribers below always
@@ -96,7 +97,7 @@ export function BulkSubscriberDialog({ open, onOpenChange }: { open: boolean; on
         setPage(0);
         setResults(res);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not validate the emails");
+        toast.error(safeActionMessage(err, "Could not validate the emails"));
       }
     });
   }
@@ -119,7 +120,7 @@ export function BulkSubscriberDialog({ open, onOpenChange }: { open: boolean; on
         router.refresh();
         handleOpenChange(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not add the subscribers — nothing was saved");
+        toast.error(safeActionMessage(err, "Could not add the subscribers — nothing was saved"));
       }
     });
   }

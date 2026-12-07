@@ -7,6 +7,7 @@ import { buildLeadSubmissionInfoCreate, withLocalLocation } from "@/server/lead-
 import { createWebsiteFlightLead, websiteFlightInquirySchema } from "@/server/lead-intake";
 import { auditWebsiteApi } from "@/server/website-api-audit";
 import { guardWebsiteRequest } from "@/server/website-signature-guard";
+import { fail, readLimited, IDEMPOTENCY_KEY, MAX_BODY_BYTES, NO_STORE } from "@/server/website-api-http";
 
 // POST /api/v1/website/flight-inquiries  —  the authenticated SERVER-TO-SERVER way for the BusinessFlights.travel website's backend to
 // create a flight-inquiry Lead. Full contract: docs/WEBSITE_LEAD_API.md. Deliberately separate from /api/public/lead-capture (the
@@ -25,53 +26,7 @@ import { guardWebsiteRequest } from "@/server/website-signature-guard";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** The largest accepted body. A real request is well under 2 KB; the biggest legal one (20 legs + 5000-character notes) is ~12 KB. */
-const MAX_BODY_BYTES = 32 * 1024;
-const IDEMPOTENCY_KEY = /^[A-Za-z0-9._-]{8,200}$/;
 const SOURCE_LABEL = "website-api";
-
-const NO_STORE = { "Cache-Control": "no-store" };
-
-type ErrorCode =
-  | "not_found"
-  | "not_configured"
-  | "unauthorized"
-  | "rate_limited"
-  | "unsupported_media_type"
-  | "payload_too_large"
-  | "idempotency_key_required"
-  | "invalid_json"
-  | "validation_failed"
-  | "idempotency_key_reused"
-  | "invalid_signature"
-  | "unavailable"
-  | "internal_error";
-
-function fail(status: number, code: ErrorCode, message: string, extra: { fields?: { path: string; message: string }[]; headers?: Record<string, string> } = {}) {
-  return NextResponse.json(
-    { ok: false, error: { code, message, ...(extra.fields ? { fields: extra.fields } : {}) } },
-    { status, headers: { ...NO_STORE, ...(extra.headers ?? {}) } }
-  );
-}
-
-/** Reads the body but never more than `max` bytes, so an oversized or endless request cannot be buffered into memory. */
-async function readLimited(req: Request, max: number): Promise<{ ok: true; text: string } | { ok: false }> {
-  if (!req.body) return { ok: true, text: "" };
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => undefined);
-      return { ok: false };
-    }
-    chunks.push(value);
-  }
-  return { ok: true, text: Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8") };
-}
 
 /** Canonical JSON (sorted keys) so two requests with the same content hash the same whatever the sender's key order or spacing. */
 function canonical(value: unknown): string {
@@ -194,6 +149,7 @@ async function handle(req: Request) {
     companyId,
     submissionInfo,
     idempotency: { requestHash, source: SOURCE_LABEL },
+    firstVersion: { bodySha256: createHash("sha256").update(raw.text, "utf8").digest("hex"), data },
   });
 
   if (result.status === "failed") {

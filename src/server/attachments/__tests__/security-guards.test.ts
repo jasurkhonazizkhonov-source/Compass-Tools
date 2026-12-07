@@ -163,7 +163,7 @@ describe("lead and contact deletion clean up stored files", () => {
       const start = code.indexOf(`export async function ${fn}(`);
       const body = code.slice(start, start + 2500);
       const collect = body.indexOf("storageKeysForLeads");
-      const del = body.search(/prisma\.(lead|contact)\.delete\(/);
+      const del = body.search(/(prisma|tx)\.(lead|contact)\.delete\(/);
       const purge = body.indexOf("purgeStorageObjects");
       expect(collect, fn).toBeGreaterThan(-1);
       expect(collect, fn).toBeLessThan(del);

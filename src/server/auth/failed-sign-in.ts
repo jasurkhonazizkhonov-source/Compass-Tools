@@ -1,3 +1,4 @@
+import { sameText } from "@/lib/same-text";
 import { createHash } from "node:crypto";
 import { headers as nextHeaders } from "next/headers";
 import { prisma } from "@/lib/prisma";
@@ -57,7 +58,7 @@ export async function recordFailedSignIn(input: FailedSignInInput): Promise<void
       if (duplicate) return; // the same attempt delivered again (a retried callback), not a new one
     }
 
-    const account = verifiedEmail ? await prisma.account.findFirst({ where: { email: { equals: verifiedEmail, mode: "insensitive" } }, select: { companyId: true } }) : null;
+    const account = verifiedEmail ? await prisma.account.findFirst({ where: { email: sameText(verifiedEmail) }, select: { companyId: true } }) : null;
 
     const since = new Date(now.getTime() - FAILED_SIGNIN_LIMIT_WINDOW_MS);
     const sameAddress = { ipAddress: ctx.ip ?? null, occurredAt: { gte: since } };

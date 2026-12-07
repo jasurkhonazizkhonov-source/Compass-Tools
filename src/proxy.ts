@@ -85,7 +85,11 @@ function nextWithNonceCsp(request: NextRequest, options: { googleSignIn?: boolea
 export async function proxy(request: NextRequest) {
   // The customer's card-entry / confirmation pages are public (a secure token is
   // the credential): no session gate, but they get the strict nonce policy.
-  if (request.nextUrl.pathname.startsWith("/quote/")) return nextWithNonceCsp(request);
+  if (request.nextUrl.pathname.startsWith("/quote/")) {
+    // A link with an encoded null byte names no quote; the database would refuse the lookup with a server error.
+    if (request.nextUrl.pathname.includes("%00")) return new NextResponse("Not found", { status: 404 });
+    return nextWithNonceCsp(request);
+  }
   // The sign-in page: public (no session gate - it is where people sign in), rendered on every request, so it gets the same strict policy as the CRM, plus Google's stylesheet.
   if (request.nextUrl.pathname === "/login") return nextWithNonceCsp(request, { googleSignIn: true });
   // The marketing home page and the access-denied page are public and rendered on every request (each looks at the session cookie itself and redirects a signed-in visitor), so they

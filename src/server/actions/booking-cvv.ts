@@ -11,6 +11,7 @@ import { requireRecentLogin, RECENT_LOGIN_WINDOW_MS } from "@/server/security/pr
 import { checkAccountRateLimit, RATE_LIMITS } from "@/server/security/rate-limit";
 import { auditCardEvent } from "@/server/security/card-audit";
 import { destroyCvv, isCvvExpired } from "@/server/security/booking-cvv";
+import { requireIdArgs } from "@/server/action-args";
 
 // The Admin-only Reveal / Destroy of a booking's temporarily retained security code (CVV/CVC). These two exports are the ONLY
 // code that reads `encryptedCvv` besides the creation/cleanup module (server/security/booking-cvv.ts). Nothing here returns the
@@ -43,6 +44,7 @@ async function deny(actorId: string | undefined, paymentMethodId: string, bookin
  * Revealing never changes the expiry and never destroys the value (the Admin needs it to key in the charge).
  */
 export async function revealBookingCvv(bookingId: string, paymentMethodId: string): Promise<RevealCvvResult> {
+  requireIdArgs(bookingId, paymentMethodId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE") {
     await deny(actor?.id, paymentMethodId, bookingId, undefined, "NO_ACTIVE_SESSION");
@@ -118,6 +120,7 @@ export async function revealBookingCvv(bookingId: string, paymentMethodId: strin
  * only ever REMOVES data. Idempotent. After it returns, no request can recover the value.
  */
 export async function destroyBookingCvv(bookingId: string, paymentMethodId: string): Promise<DestroyCvvResult> {
+  requireIdArgs(bookingId, paymentMethodId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE") {
     await deny(actor?.id, paymentMethodId, bookingId, undefined, "NO_ACTIVE_SESSION");

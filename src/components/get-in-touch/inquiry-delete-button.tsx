@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/crm/confirm-dialog";
 import { deleteInquiry } from "@/server/actions/contact-inquiries";
 import type { InquirySource } from "@/generated/prisma/client";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 /** Part 3 — Admin-only, same ConfirmDialog pattern as SequenceDeleteButton.
  * Page-level admin gating already prevents any other role from ever
@@ -39,7 +40,7 @@ export function InquiryDeleteButton({ inquiryId, name, source, redirectTo }: { i
             if (redirectTo) router.push(redirectTo);
             else router.refresh();
           } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to delete inquiry");
+            toast.error(safeActionMessage(err, "Failed to delete inquiry"));
           }
         }}
       />

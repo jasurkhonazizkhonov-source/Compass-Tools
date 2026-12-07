@@ -15,6 +15,7 @@ import { CAMPAIGN_STATUS_META } from "@/lib/status-meta";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
 import { getCampaignRecipientPage } from "@/server/queries/campaign-recipients";
 import { CampaignRecipientList, RECIPIENT_PAGE_PARAM, RECIPIENT_PAGE_SIZE_PARAM } from "@/components/subscriptions/campaign-recipient-list";
+import { cleanSearchParams } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : u
 
 export default async function CampaignDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const { id } = await params;
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const current = await getCurrentAccount();
   if (!canViewSubscriptions(current?.role)) notFound();
   // Recipient addresses follow the customer-email rule: masked unless the viewer is an Administrator or has the unlimited switch.
@@ -55,7 +56,7 @@ export default async function CampaignDetailPage({ params, searchParams }: { par
         <ArrowLeft className="h-3.5 w-3.5" /> Back to Subscriptions
       </Link>
       <div className="flex items-center gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">{campaign.name}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{campaign.name}</h1>
         <StatusBadge label={meta.label} tone={meta.tone} />
       </div>
 

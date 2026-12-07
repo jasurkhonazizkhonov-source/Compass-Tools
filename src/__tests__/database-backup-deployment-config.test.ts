@@ -66,6 +66,18 @@ describe("Database Backup deployment", () => {
     expect(restore.indexOf('LIVE_DB="$(app_db_name)"')).toBeLessThan(restore.indexOf("read -r typed"));
   });
 
+  it("restore-db.sh never drops the live database: it loads a copy first, switches names in one command, keeps the previous one and prunes no backup", () => {
+    // The behaviour itself is exercised by deploy/rehearsal/restore-rehearsal.sh against a real PostgreSQL; this stops an edit from quietly undoing its shape.
+    const restore = read("deploy", "restore-db.sh");
+    expect(restore).not.toMatch(/DROP DATABASE[^\n]*\$LIVE_DB/);
+    expect(restore).not.toMatch(/drop_database "\$LIVE_DB"/);
+    expect(restore.indexOf('restore_into "$STAGING"')).toBeGreaterThan(-1);
+    expect(restore.indexOf('restore_into "$STAGING"')).toBeLessThan(restore.indexOf("dc stop"));
+    expect(restore).toMatch(/ALTER DATABASE \\"\$LIVE_DB\\" RENAME TO \\"\$KEPT\\"; ALTER DATABASE \\"\$STAGING\\" RENAME TO \\"\$LIVE_DB\\";/);
+    expect(restore).toContain('BACKUP_SKIP_PRUNE=1 bash "$ROOT_DIR/deploy/backup-db.sh"');
+    expect(read("deploy", "backup-db.sh")).toContain('if [ "${BACKUP_SKIP_PRUNE:-0}" = "1" ]; then');
+  });
+
   it("the CI smoke test gives restore-db.sh the .env it insists on (mode 600, before the call), never overwrites a real one, and removes its copy", () => {
     // restore-db.sh -> common.sh check_env_file needs ./.env; the smoke run's own settings live in $TMP/env. The first run of the recovery rehearsal in CI failed with ".env not found".
     const copy = smoke.indexOf('install -m 600 "$TMP/env" .env');

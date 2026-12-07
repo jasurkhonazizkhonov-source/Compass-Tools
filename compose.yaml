@@ -95,6 +95,10 @@ services:
       DATABASE_CONNECT_RETRIES: ${DATABASE_CONNECT_RETRIES:-}
       # --- public address and proxy trust ---
       APP_BASE_URL: ${APP_BASE_URL}
+      # Optional address customers' quote links start with (src/lib/company-config.ts). Leave EMPTY until the public address really serves the quote pages: docs/PUBLIC_QUOTE_URL.md.
+      PUBLIC_QUOTE_BASE_URL: ${PUBLIC_QUOTE_BASE_URL:-}
+      # How long a customer's quote link works after it was last e-mailed (src/lib/quote-link.ts). Empty = 30 days; 0 = no expiry.
+      QUOTE_LINK_TTL_DAYS: ${QUOTE_LINK_TTL_DAYS:-}
       # The ONLY way to reach this container is through cloudflared, which receives Cloudflare's CF-Connecting-IP. Never publish the
       # app port on the host: with a reachable port a client could forge that header. See the guide, "Trusted proxy".
       TRUSTED_PROXY: cloudflare
@@ -265,8 +269,9 @@ services:
 
   # On-demand IP-geolocation database refresh (docs/GEOIP.md section 2b). Never started by `up`: run it by hand, about monthly:
   #   docker compose --profile tools run --rm geoip-update
-  # It has NO database access (not on `data`), no secrets and no uploads; its only network is `egress`, used to reach download.db-ip.com.
-  # The operator confirms the CC BY 4.0 licence by running the command; it is not accepted on anyone's behalf. Nothing here touches the
+  # It has NO database access (not on `data`), none of the application's secrets and no uploads; its only network is `egress`, used to reach download.db-ip.com
+  # (or, for `download-maxmind`, MaxMind's download and storage hosts, with the MaxMind account values below, which only this job receives).
+  # The operator confirms the database licence by running the command; it is not accepted on anyone's behalf. Nothing here touches the
   # application database, and nothing is installed on a server until someone runs this.
   geoip-update:
     profiles: ["tools"]
@@ -279,6 +284,10 @@ services:
       GEOIP_DB_PATH: ${GEOIP_DB_PATH:-/var/lib/compass-tools/geoip/city.mmdb}
       CHECKPOINT_DISABLE: "1"
       NEXT_TELEMETRY_DISABLED: "1"
+      # Used only by `download-maxmind` (MaxMind GeoLite2, docs/GEOIP.md). Empty is fine for the default DB-IP download. Given to this job alone, never to the app.
+      MAXMIND_ACCOUNT_ID: ${MAXMIND_ACCOUNT_ID:-}
+      MAXMIND_LICENSE_KEY: ${MAXMIND_LICENSE_KEY:-}
+      MAXMIND_DATABASE_URL: ${MAXMIND_DATABASE_URL:-}
     networks: [egress]
     volumes:
       - type: volume

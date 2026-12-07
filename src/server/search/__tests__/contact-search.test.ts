@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { cleanSearchQuery, contactSearchConditions, isCompleteEmailAddress, phoneSearchNeedles, viaContact } from "../contact-search";
 
 // The filter is evaluated here against an in-memory customer list by a small interpreter of exactly the Prisma subset the module emits
-// (AND / OR, string `contains` / `equals` with insensitive mode, and `some` on the emails / phones relations). Visibility (which records a viewer may open) is
+// (AND / OR, string `contains` / `equals` / `in` with insensitive mode, and `some` on the emails / phones relations). Visibility (which records a viewer may open) is
 // the callers' separate filter and is covered where those queries are tested; here the question is only "which of the visible customers does this text find".
 
 type Row = {
@@ -24,7 +24,9 @@ const CONTACTS: Row[] = [
 ];
 
 type Where = Record<string, unknown>;
-const strMatch = (value: string | null, f: { contains?: string; equals?: string; mode?: string }) => {
+const strMatch = (value: string | null, f: { contains?: string; equals?: string; in?: string[]; mode?: string }) => {
+  // `in` with insensitive mode: exact text, any letter case (lib/same-text.ts).
+  if (f.in) return value !== null && f.in.some((x) => x.toLowerCase() === value.toLowerCase());
   if (value === null) return false;
   const a = f.mode === "insensitive" ? value.toLowerCase() : value;
   if (f.contains !== undefined) return a.includes(f.mode === "insensitive" ? f.contains.toLowerCase() : f.contains);

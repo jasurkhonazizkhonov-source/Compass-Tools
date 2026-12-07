@@ -1,3 +1,4 @@
+import { sameText } from "@/lib/same-text";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -61,29 +62,54 @@ export async function POST(req: Request) {
   let isNewSubscriber: boolean;
   try {
     // Idempotent — a returning subscriber who previously unsubscribed and
-    // signs up again is re-subscribed (status flips back, unsubscribedAt
-    // cleared) rather than rejected as a duplicate or silently ignored.
-    // Existence checked first so the admin notification below only fires
-    // for a genuinely new subscriber, not every re-subscribe of an
-    // existing one.
-    const existing = await prisma.subscriber.findUnique({ where: { companyId_email: { companyId, email } }, select: { id: true } });
-    await prisma.subscriber.upsert({
-      where: { companyId_email: { companyId, email } },
-      create: { companyId, email, source },
-      // Re-subscribing also retires the previous unsubscribe's reason/follow-up: they
-      // described a state that no longer exists, and must never read as the current one.
-      update: {
-        status: "SUBSCRIBED",
-        unsubscribedAt: null,
-        unsubscribeReasonCategory: null,
-        unsubscribeReason: null,
-        unsubscribeSource: null,
-        unsubscribeRespondedAt: null,
-        unsubscribeRespondedById: null,
-        ...(source ? { source } : {}),
-      },
+    // signs up again on the website has asked to hear from the company again:
+    // they are re-subscribed, and the opt-out being lifted is written to the
+    // audit log first (when it was made, how, and the stated reason category), so
+    // it is never overwritten without trace. A SUPPRESSED address (bounce,
+    // complaint, manual block) is NOT re-activated by this public form; the
+    // caller is answered the same way, so the list cannot be probed. Existence is
+    // checked (any letter case) first so the admin notification below only fires
+    // for a genuinely new subscriber.
+    const existing = await prisma.subscriber.findMany({
+      where: { companyId, email: sameText(email) },
+      select: { id: true, status: true, unsubscribedAt: true, unsubscribeSource: true, unsubscribeReasonCategory: true },
     });
-    isNewSubscriber = !existing;
+    const suppressed = existing.find((s) => s.status === "SUPPRESSED");
+    if (suppressed) {
+      await prisma.auditLog.create({ data: { action: "SUBSCRIBER_RESUBSCRIBE_BLOCKED", entityType: "Subscriber", entityId: suppressed.id, metadata: { reason: "SUPPRESSED", formSource: source ?? null } } });
+      return NextResponse.json({ ok: true });
+    }
+    // Re-subscribing also retires the previous unsubscribe's reason/follow-up: they
+    // described a state that no longer exists, and must never read as the current one.
+    const subscribed = {
+      status: "SUBSCRIBED" as const,
+      unsubscribedAt: null,
+      unsubscribeReasonCategory: null,
+      unsubscribeReason: null,
+      unsubscribeSource: null,
+      unsubscribeRespondedAt: null,
+      unsubscribeRespondedById: null,
+      ...(source ? { source } : {}),
+    };
+    if (existing.length === 0) {
+      await prisma.subscriber.upsert({ where: { companyId_email: { companyId, email } }, create: { companyId, email, source }, update: subscribed });
+    } else {
+      const lifted = existing.filter((s) => s.status === "UNSUBSCRIBED");
+      await prisma.$transaction([
+        ...lifted.map((s) =>
+          prisma.auditLog.create({
+            data: {
+              action: "SUBSCRIBER_RESUBSCRIBED",
+              entityType: "Subscriber",
+              entityId: s.id,
+              metadata: { via: "WEBSITE_FORM", formSource: source ?? null, previouslyUnsubscribedAt: s.unsubscribedAt?.toISOString() ?? null, previousUnsubscribeSource: s.unsubscribeSource, previousReasonCategory: s.unsubscribeReasonCategory },
+            },
+          })
+        ),
+        prisma.subscriber.updateMany({ where: { id: { in: existing.map((s) => s.id) }, status: { not: "SUPPRESSED" } }, data: subscribed }),
+      ]);
+    }
+    isNewSubscriber = existing.length === 0;
   } catch {
     return NextResponse.json({ ok: false, error: "Could not complete your subscription. Please try again." }, { status: 500 });
   }

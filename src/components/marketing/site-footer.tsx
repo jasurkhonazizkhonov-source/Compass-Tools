@@ -8,7 +8,7 @@ const FOOTER_COLUMNS = [
     heading: "Product",
     links: [
       { href: "/features", label: "All features" },
-      ...MARKETING_FEATURES.slice(0, 4).map((f) => ({ href: `/features/${f.slug}`, label: f.navLabel })),
+      ...MARKETING_FEATURES.map((f) => ({ href: `/features/${f.slug}`, label: f.navLabel })),
     ],
   },
   {

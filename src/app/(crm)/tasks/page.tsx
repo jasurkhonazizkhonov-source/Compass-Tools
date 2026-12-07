@@ -17,15 +17,16 @@ import { PaginationControls } from "@/components/crm/pagination-controls";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
 import { cn } from "@/lib/utils";
 import { PRIORITY_META } from "@/lib/status-meta";
-import type { TaskStatus, Priority } from "@/generated/prisma/client";
+import { cleanSearchParams, pickOne, resolvePage } from "@/lib/query-params";
+import { TaskStatus, Priority } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function TasksPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
 
   const currentAccount = await getCurrentAccount();
@@ -41,11 +42,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Search
   const [{ tasks, total, pageCount, pageSize: effectivePageSize }, agents] = await Promise.all([
     getTasks({
       q: typeof sp.q === "string" ? sp.q : undefined,
-      status: typeof sp.status === "string" ? (sp.status as TaskStatus) : undefined,
+      status: pickOne(sp.status, TaskStatus),
       scopeUserId,
-      priority: typeof sp.priority === "string" ? (sp.priority as Priority) : undefined,
-      due: typeof sp.due === "string" ? (sp.due as "overdue" | "today" | "week" | "no_date") : undefined,
-      sort: typeof sp.sort === "string" ? (sp.sort as "due_asc" | "due_desc" | "created_desc" | "created_asc") : undefined,
+      priority: pickOne(sp.priority, Priority),
+      due: pickOne(sp.due, ["overdue", "today", "week", "no_date"] as const),
+      sort: pickOne(sp.sort, ["due_asc", "due_desc", "created_desc", "created_asc"] as const),
       page,
       pageSize,
     }, currentAccount),

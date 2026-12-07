@@ -1,6 +1,10 @@
 import { Globe2 } from "lucide-react";
+import { geoCoordinates, geoPrecision, geoSourceDescription, geoStatusNote, type GeoDetailFields } from "@/lib/geo-display";
+import { geoAttributionFor } from "@/server/geo/geoip-attribution"; // pure text helper, safe in the browser
 
-export type IpLocationValue = {
+export type IpLocationValue = GeoDetailFields & {
+  /** Where the location came from (e.g. "DBIP-City-Lite (2026-11-01)"). */
+  source?: string | null;
   city?: string | null;
   region?: string | null;
   country?: string | null;
@@ -37,13 +41,14 @@ function Row({ label, value, fallback }: { label: string; value?: string | null;
  * wrong or coarse.
  */
 export function IpLocationFields({ location, emptyNote = "Location was not captured for this event." }: { location: IpLocationValue | null | undefined; emptyNote?: string }) {
+  const why = geoStatusNote(location?.geoStatus); // read before the type guard below narrows `location`
   if (!hasIpLocation(location)) {
     return (
       <div className="space-y-1">
         <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <Globe2 className="h-3.5 w-3.5" /> Approximate location (IP-based)
         </p>
-        <p className="text-sm text-muted-foreground">{emptyNote}</p>
+        <p className="text-sm text-muted-foreground">{why ? `Location unavailable. ${why}` : emptyNote}</p>
       </div>
     );
   }
@@ -57,9 +62,21 @@ export function IpLocationFields({ location, emptyNote = "Location was not captu
         <Row label="City" value={location.city} fallback="Not available" />
         <Row label="Country" value={country} fallback="Not available" />
         <Row label="Region / state" value={location.region} />
+        <Row label="Postal code" value={location.postalCode} />
+        <Row label="Approximate coordinates" value={geoCoordinates(location)} />
         <Row label="Time zone" value={location.timeZone} />
+        <Row label="Precision" value={geoPrecision(location)} />
+        <Row label="Location source" value={geoSourceDescription(location.source)} />
       </div>
-      <p className="text-[11px] leading-snug text-muted-foreground">Estimated from the IP address. It indicates roughly where the network is, not the signer&apos;s exact position.</p>
+      {geoStatusNote(location.geoStatus) && <p className="text-[11px] leading-snug text-muted-foreground">{geoStatusNote(location.geoStatus)}</p>}
+      <p className="text-[11px] leading-snug text-muted-foreground">
+        Estimated from the IP address. It indicates roughly where the network is, not the signer&apos;s exact position; VPNs, mobile and corporate networks can make it wrong.
+      </p>
+      {geoAttributionFor([location.source]).map((credit) => (
+        <p key={credit} className="text-[11px] leading-snug text-muted-foreground" data-testid="geoip-attribution">
+          {credit}
+        </p>
+      ))}
     </div>
   );
 }

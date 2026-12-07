@@ -14,7 +14,7 @@ import { GRATUITY_PRESETS } from "@/lib/pricing";
 // CRM's quote-builder.tsx/exchange-builder.tsx.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("@/server/actions/booking", () => ({ submitBooking: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/server/actions/booking", () => ({ submitBooking: vi.fn(async () => ({ ok: true })), trackBookingFormStarted: vi.fn(async () => undefined) }));
 vi.mock("@/server/queries/reference-data", () => ({
   searchAirports: vi.fn(async () => []),
   searchAirlines: vi.fn(async () => []),
@@ -42,20 +42,17 @@ const BASE_PROPS = {
   companyWebsite: "https://acmetravel.example",
 };
 
-function renderBookingFlow() {
+function renderBookingFlow(props: Partial<React.ComponentProps<typeof BookingFlow>> = {}) {
   return render(
     <CustomerThemeProvider>
-      <BookingFlow {...BASE_PROPS} />
+      <BookingFlow {...BASE_PROPS} {...props} />
     </CustomerThemeProvider>
   );
 }
 
-// Gratuity's "Custom amount" <Label> isn't programmatically associated with
-// its <Input> (no htmlFor/id) — same structural lookup already used by
-// booking-flow-legal-agreement.test.tsx's own "First Name *" field.
-function getCustomAmountInput(): HTMLInputElement {
-  const label = screen.getByText("Custom amount");
-  return label.parentElement!.querySelector("input") as HTMLInputElement;
+// The custom amount's label names the quote's currency and is associated with its input.
+function getCustomAmountInput(currency = "USD"): HTMLInputElement {
+  return screen.getByLabelText(`Custom amount (${currency})`) as HTMLInputElement;
 }
 
 describe("BookingFlow — Gratuity quick-select amounts", () => {
@@ -84,5 +81,21 @@ describe("BookingFlow — Gratuity quick-select amounts", () => {
     await user.clear(customInput);
     await user.type(customInput, "42");
     expect(customInput).toHaveValue(42);
+  });
+
+  // What the button says is what is added to the total: C$50 adds C$50, never fifty US dollars converted.
+  it.each([
+    ["USD", 1, "$", "$550.00"],
+    ["CAD", 1.36, "C$", "C$730.00"],
+    ["AUD", 1.52, "A$", "A$810.00"],
+    ["EUR", 0.92, "€", "€510.00"],
+    ["GBP", 0.79, "£", "£445.00"],
+  ] as const)("%s: the selected amount, the gratuity line and the total agree", async (currency, exchangeRate, symbol, total) => {
+    const user = userEvent.setup();
+    renderBookingFlow({ currency, exchangeRate });
+    await user.click(screen.getByRole("button", { name: `${symbol}50.00` }));
+    expect(getCustomAmountInput(currency)).toHaveValue(50);
+    expect(screen.getByText("Gratuity", { selector: "span" }).nextElementSibling).toHaveTextContent(`${symbol}50.00`);
+    expect(screen.getAllByText(total).length).toBeGreaterThan(0);
   });
 });

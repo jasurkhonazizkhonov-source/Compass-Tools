@@ -13,6 +13,7 @@ import {
   getBackupCapability,
   isValidBackupId,
   listStagedBackups,
+  postgresMajor,
   redactSecrets,
   resolveStagedBackup,
   runTool,
@@ -294,5 +295,23 @@ describe("createBackup - refusals that must leave nothing behind (node stands in
     expect(existsSync(fresh)).toBe(true);
     expect(readdirSync(fresh)).toEqual([]);
     if (process.platform !== "win32") expect((statSync(fresh).mode & 0o777).toString(8)).toBe("700");
+  });
+});
+
+describe("PostgreSQL version text", () => {
+  // The exact strings of the Docker deployment: the database image and the apt client package each append their own Debian build.
+  const SERVER = "17.11 (Debian 17.11-1.pgdg12+2)";
+  const TOOL = "17.12 (Debian 17.12-1.pgdg12+1)";
+
+  it.each([
+    [TOOL, 17],
+    [SERVER, 17],
+    ["17.11", 17],
+    ["pg_dump (PostgreSQL) 16.4 (Ubuntu 16.4-1.pgdg22.04+1)", 16],
+    ["18beta1", 18],
+    ["", null],
+    ["unknown", null],
+  ])("reads the major version of %j", (text, major) => {
+    expect(postgresMajor(text)).toBe(major);
   });
 });

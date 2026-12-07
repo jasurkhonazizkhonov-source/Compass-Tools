@@ -100,12 +100,13 @@ export function MockBookingPanel() {
 }
 
 /** A stylized, fictional sent-mail log — used on the Email Communication
- * and Automated Follow-Up feature pages. */
+ * and Automated Follow-Up feature pages. Recipients are shown as NAMES, never as e-mail-shaped text: Cloudflare's e-mail address obfuscation
+ * rewrites anything that looks like an address into a link to /cdn-cgi/l/email-protection, which crawlers follow and which answers 404. */
 export function MockEmailPanel() {
   const rows = [
-    { to: "j.alvarez@example.com", subject: "Your fare quote — LAX → CDG", when: "2m ago" },
-    { to: "m.okafor@example.com", subject: "Booking confirmed — BK-3042", when: "41m ago" },
-    { to: "s.kowalski@example.com", subject: "Following up on your inquiry", when: "3h ago" },
+    { to: "J. Alvarez", subject: "Your fare quote — LAX → CDG", when: "2m ago" },
+    { to: "M. Okafor", subject: "Booking confirmed — BK-3042", when: "41m ago" },
+    { to: "S. Kowalski", subject: "Following up on your inquiry", when: "3h ago" },
   ];
   return (
     <div className="overflow-hidden rounded-xl border bg-background shadow-lg" aria-hidden>

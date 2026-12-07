@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { format, formatDistanceToNow } from "date-fns";
+import { format } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { ArrowLeft } from "lucide-react";
 import { getBookingDetail, bookingRecordExists } from "@/server/queries/bookings";
 import { AccessRestricted } from "@/components/crm/access-restricted";
@@ -25,6 +26,7 @@ import { resolveAirlineConfirmations } from "@/lib/airline-confirmations";
 import { resolveAirlineCodes } from "@/server/queries/reference-data";
 import { getEmailViewer, revealedContactIdsToday } from "@/server/privacy/customer-email";
 import { maskCustomerEmail } from "@/lib/customer-email-mask";
+import { frozenRateText } from "@/lib/signed-amount";
 
 export const dynamic = "force-dynamic";
 
@@ -307,7 +309,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
                 {booking.statusHistory.map((h) => (
                   <li key={h.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                     <span>{h.fromStatus ? `${BOOKING_STATUS_META[h.fromStatus]?.label ?? h.fromStatus} → ` : ""}<span className="font-medium">{BOOKING_STATUS_META[h.toStatus]?.label ?? h.toStatus}</span></span>
-                    <span className="text-xs text-muted-foreground">{h.changedBy?.fullName ?? "System"} · {formatDistanceToNow(h.changedAt, { addSuffix: true })}</span>
+                    <span className="text-xs text-muted-foreground">{h.changedBy?.fullName ?? "System"} · {formatCrmDateTime(h.changedAt)}</span>
                   </li>
                 ))}
               </ul>
@@ -331,6 +333,13 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
             )}
             <div className="flex justify-between text-muted-foreground"><span>Gratuity</span><span>{formatMoney(priceSummary.gratuity, currency)}</span></div>
             <div className="flex justify-between font-semibold text-base pt-2 border-t"><span>Total</span><span>{formatMoney(priceSummary.total, currency)}</span></div>
+            {currency !== "USD" && (
+              <div className="space-y-1 border-t pt-2 text-muted-foreground" data-testid="booking-usd-equivalent">
+                <div className="flex justify-between gap-3"><span>Total in USD (equivalent)</span><span className="tabular-nums">{formatMoney(Number(booking.quote.total), "USD")}</span></div>
+                <div className="flex justify-between gap-3"><span>Gratuity in USD (equivalent)</span><span className="tabular-nums">{formatMoney(Number(booking.quote.gratuity), "USD")}</span></div>
+                {frozenRateText(currency, booking.quote.exchangeRate) && <p className="text-[11px]">{frozenRateText(currency, booking.quote.exchangeRate)}.</p>}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

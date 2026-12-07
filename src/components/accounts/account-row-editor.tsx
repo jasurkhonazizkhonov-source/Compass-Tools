@@ -138,7 +138,7 @@ export function AccountFullNameEditor({ accountId, fullName, canEdit }: { accoun
         toast.success("Name updated");
         setEditing(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update name");
+        toast.error(safeActionMessage(err, "Failed to update name"));
       }
     });
   }
@@ -274,7 +274,7 @@ export function AccountEmailEditor({
         toast.success("Email updated");
         setEditing(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update email");
+        toast.error(safeActionMessage(err, "Failed to update email"));
       }
     });
   }
@@ -388,7 +388,7 @@ export function AccountLocationEditor({ accountId, location, canEdit }: { accoun
         toast.success("Location updated");
         setEditing(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update location");
+        toast.error(safeActionMessage(err, "Failed to update location"));
       }
     });
   }
@@ -456,7 +456,7 @@ export function AccountCommissionPercentEditor({ accountId, commissionPercent, c
         toast.success("Commission % updated");
         setEditing(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update commission %");
+        toast.error(safeActionMessage(err, "Failed to update commission %"));
       }
     });
   }
@@ -529,7 +529,7 @@ export function AccountTipPercentEditor({ accountId, tipPercent, canEdit }: { ac
         toast.success("Tip % updated");
         setEditing(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update tip %");
+        toast.error(safeActionMessage(err, "Failed to update tip %"));
       }
     });
   }
@@ -603,7 +603,7 @@ export function AccountStatusSwitch({
                   await setAccountStatus(accountId, "ACTIVE");
                   toast.success("Account activated");
                 } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "Failed to update status");
+                  toast.error(safeActionMessage(err, "Failed to update status"));
                 }
               });
             } else {
@@ -646,7 +646,7 @@ export function AccountVisibilityToggle({ accountId, visible }: { accountId: str
         await setAccountsVisibility(accountId, checked);
         toast.success(checked ? "Account is visible to the team again" : "Account hidden from team lists");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update Accounts visibility");
+        toast.error(safeActionMessage(err, "Failed to update Accounts visibility"));
       }
     });
   }
@@ -772,7 +772,7 @@ export function AccountPaymentPermissionsEditor({
         toast.success("Payment permissions updated");
       } catch (err) {
         setCurrent(current);
-        toast.error(err instanceof Error ? err.message : "Failed to update payment permissions");
+        toast.error(safeActionMessage(err, "Failed to update payment permissions"));
       }
     });
   }
@@ -803,7 +803,7 @@ export function AccountPaymentPermissionsEditor({
         toast.success("Payment permissions updated");
       } catch (err) {
         setCurrent(current);
-        toast.error(err instanceof Error ? err.message : "Failed to update payment permissions");
+        toast.error(safeActionMessage(err, "Failed to update payment permissions"));
       }
     });
   }
@@ -916,7 +916,7 @@ export function AccountBookingPermissionsEditor({
         toast.success("Booking permissions updated");
       } catch (err) {
         setCurrent(current);
-        toast.error(err instanceof Error ? err.message : "Failed to update booking permissions");
+        toast.error(safeActionMessage(err, "Failed to update booking permissions"));
       }
     });
   }
@@ -1015,7 +1015,7 @@ export function AccountContactDetailEditToggle({ accountId, role, canEdit }: { a
         toast.success(checked ? "This user can now edit Lead/Contact phone numbers and emails" : "This user can no longer edit Lead/Contact phone numbers and emails");
       } catch (err) {
         setValue(previous);
-        toast.error(err instanceof Error ? err.message : "Failed to update this permission");
+        toast.error(safeActionMessage(err, "Failed to update this permission"));
       }
     });
   }
@@ -1055,7 +1055,7 @@ export function AccountCustomerEmailAccessToggle({ accountId, role, unlimited }:
         toast.success(checked ? "This user now sees complete customer emails" : "This user now sees masked customer emails (5 reveals per day)");
       } catch (err) {
         setValue(previous);
-        toast.error(err instanceof Error ? err.message : "Failed to update this permission");
+        toast.error(safeActionMessage(err, "Failed to update this permission"));
       }
     });
   }

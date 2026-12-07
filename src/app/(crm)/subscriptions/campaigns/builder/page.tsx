@@ -6,6 +6,7 @@ import { canViewSubscriptions } from "@/lib/permissions";
 import { getMarketingCampaignDetail } from "@/server/queries/marketing-campaigns";
 import { CampaignBuilder, type BuilderInitial } from "@/components/subscriptions/campaign-builder";
 import { emptyDesign, parseStoredDesign } from "@/lib/campaign-blocks";
+import { cleanSearchParams } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 /** The block-based campaign builder. `?id=` opens an existing DRAFT that was made with the builder; without it a new design starts. Admin / Marketing Agent only. */
 export default async function CampaignBuilderPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const current = await getCurrentAccount();
   if (!canViewSubscriptions(current?.role)) notFound();
 

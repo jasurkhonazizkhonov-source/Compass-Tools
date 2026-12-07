@@ -47,6 +47,11 @@ export async function establishSession(accountId: string, headerList?: Headers) 
         "lastSignInTimeZone" = ${ctx.timeZone},
         "lastSignInLocationSource" = ${ctx.locationSource},
         "lastSignInLocationAt" = ${ctx.locationResolvedAt},
+        "lastSignInPostalCode" = ${ctx.postalCode},
+        "lastSignInLatitude" = ${ctx.latitude},
+        "lastSignInLongitude" = ${ctx.longitude},
+        "lastSignInAccuracyKm" = ${ctx.accuracyRadiusKm},
+        "lastSignInGeoStatus" = ${ctx.geoStatus},
         "updatedAt" = ${now}
       FROM locked WHERE a."id" = locked."id"
       RETURNING locked."previous" AS "previous"

@@ -1,16 +1,15 @@
-import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { getQuoteByToken } from "@/server/queries/quotes";
-import { trackViewDealClicked } from "@/server/actions/booking";
 import { getCompanyForContactId } from "@/server/queries/company";
 import { FlightItineraryDisplay } from "@/components/quotes/flight-itinerary-display";
 import { CustomerHeader } from "@/components/customer/customer-header";
 import { CloseBookingButton } from "@/components/customer/close-booking-button";
-import { Button } from "@/components/ui/button";
+import { ViewDealButton } from "@/components/customer/view-deal-button";
 import { CancellationConfirmPanel } from "@/components/quotes/cancellation-confirm-panel";
 import { resolvePricingSnapshot, formatMoney } from "@/lib/currency";
+import { segmentsForQuotePage } from "@/lib/quote-page-segments";
 
 export const dynamic = "force-dynamic";
 
@@ -59,20 +58,22 @@ export default async function PublicQuotePage({ params }: { params: Promise<{ to
   // permanently resolvable (never deleted, for audit) but must never again
   // present itself as a live, actionable deal — see isQuoteBookable's own
   // doc comment for the matching server-side authorization boundary this
-  // mirrors. Checked before trackViewDealClicked below so a stale link
-  // being opened doesn't masquerade as a genuine "customer viewed the
-  // current deal" engagement event.
+  // mirrors. Nothing on this page records a "viewed" event: that happens only
+  // when the customer clicks View Deal, so a stale link being opened (or
+  // previewed) never masquerades as a genuine engagement event.
   const isSuperseded = quote.status === "EXCHANGE_SUPERSEDED";
 
-  // Landing on this page is "the customer viewed the deal" — whether they
-  // clicked the email's View Deal link or opened it directly — regardless
-  // of whether the open-tracking pixel fired first. READ (email opened) is
-  // tracked separately by the pixel in the SENT email, not here.
-  if (quote.status !== "CANCELED" && !isSuperseded) {
-    await trackViewDealClicked(token);
-  }
+  // Opening this page does NOT mark the quote VIEWED: an e-mail scanner or a link preview opens it too. VIEWED is recorded only when the customer deliberately clicks
+  // "View Deal" (components/customer/view-deal-button.tsx). READ (e-mail opened) is tracked separately by the pixel in the SENT e-mail, not here.
 
-  const segments = quote.itinerary?.segments ?? [];
+  // TWO STAGES, as before: this page shows the itinerary and the price with a "View Deal" button; the booking form is the next page (/book), which shows the itinerary
+  // again with everything needed to book. A link already sent keeps opening this page.
+  //
+  // A "bonus" flight (an extra leg included at no charge) is not part of what this first page shows, exactly as the quote e-mail leaves it out; the booking page shows
+  // it as "Bonus Flight" once the customer clicks View Deal. This only applies while the quote can still be booked: a booked quote (a cancellation or an exchange
+  // in progress) always shows its whole itinerary. Nothing is removed from the quote itself.
+  const allSegments = quote.itinerary?.segments ?? [];
+  const segments = segmentsForQuotePage(allSegments, { status: quote.status, hasBooking: !!quote.booking });
   const originalSegments = quote.originalQuote?.itinerary?.segments ?? [];
   const isExchange = !!quote.originalQuoteId;
   const cancelledSegmentIds = new Set(quote.cancellationRequests.flatMap((r) => r.segmentIds));
@@ -237,9 +238,7 @@ export default async function PublicQuotePage({ params }: { params: Promise<{ to
                   <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">{formatMoney(displayPricing.total, displayPricing.currency)}</span>
                 </div>
                 <div className="p-6 sm:p-8 pt-5">
-                  <Button asChild size="lg" className="w-full">
-                    <Link href={`/quote/${token}/book`}>View Deal</Link>
-                  </Button>
+                  <ViewDealButton token={token} />
                   <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground justify-center mt-3">
                     <ShieldCheck className="h-3 w-3" /> Secure, unique link — please don&apos;t forward this page
                   </p>

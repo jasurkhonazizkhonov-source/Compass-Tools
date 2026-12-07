@@ -118,7 +118,7 @@ export function SequenceEnrollmentsTable({
                   )}
                   {e.status === "ACTIVE" && !sequenceActive && <p className="mt-1 text-xs text-muted-foreground">Paused: the sequence is switched off.</p>}
                   {state.key === "waiting" && (
-                    <p className="mt-1 text-xs text-muted-foreground">{e.waitReason === "PROVIDER_BACKOFF" ? "Gmail asked this mailbox to slow down; it resumes automatically." : "Sending allowance used up; it resumes automatically."}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{e.waitReason === "SENDER_DEACTIVATED" ? "The sending account is deactivated; nothing is sent until the record has an active owner." : e.waitReason === "PROVIDER_BACKOFF" ? "Gmail asked this mailbox to slow down; it resumes automatically." : "Sending allowance used up; it resumes automatically."}</p>
                   )}
                   {e.status === "REPLIED" && <p className="mt-1 text-xs text-muted-foreground">The customer replied{e.stoppedAt ? ` ${stamp(e.stoppedAt)}` : ""}; the remaining steps were cancelled.</p>}
                   {state.key === "retry_scheduled" && lastError && <p className="mt-1 text-xs text-muted-foreground">Last attempt failed: {lastError}</p>}

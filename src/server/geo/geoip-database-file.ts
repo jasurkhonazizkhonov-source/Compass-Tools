@@ -76,6 +76,34 @@ async function acquireLock(target: string, now = Date.now()): Promise<() => Prom
   throw new Error("could not take the update lock");
 }
 
+/** Free space a download needs before it starts: room for the download, the staged copy and the kept previous database. */
+export const REQUIRED_FREE_BYTES = 512 * 1024 * 1024;
+
+/** Bytes free to an unprivileged process on the volume holding `dir` (or its nearest existing parent); null when the system will not say. */
+export async function freeBytes(dir: string): Promise<number | null> {
+  let current = path.resolve(dir);
+  for (;;) {
+    try {
+      const s = await fs.statfs(current);
+      return Number(s.bavail) * Number(s.bsize);
+    } catch (error) {
+      const parent = path.dirname(current);
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === current) return null;
+      current = parent;
+    }
+  }
+}
+
+/** Throws before anything is downloaded when a volume is visibly too full. A system that cannot report free space is not blocked. */
+export async function assertEnoughSpace(dirs: string[], required: number = REQUIRED_FREE_BYTES): Promise<void> {
+  for (const dir of dirs) {
+    const free = await freeBytes(dir);
+    if (free !== null && free < required) {
+      throw new Error(`not enough free disk space: ${Math.floor(free / 1048576)} MB free where the database or the download goes, ${Math.ceil(required / 1048576)} MB needed; nothing was downloaded`);
+    }
+  }
+}
+
 /**
  * Validates `candidate`, then atomically makes it the database at `target`. The previous file (if any) is kept beside it as
  * `<target>.previous` so an operator can roll back by renaming. Returns what was installed.

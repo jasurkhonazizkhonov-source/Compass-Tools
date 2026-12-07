@@ -27,6 +27,10 @@ import { ContactDocumentsPanel } from "@/components/contacts/contact-documents-p
 import { Card, CardContent } from "@/components/ui/card";
 import { buildContactEmailView } from "@/server/privacy/customer-email";
 import { maskEmailsInText } from "@/lib/customer-email-mask";
+import { SignedAmount } from "@/components/quotes/signed-amount";
+import { formatMoney } from "@/lib/currency";
+import { formatExactDate } from "@/lib/relative-time";
+import { getPassengerCount } from "@/lib/passengers";
 
 export const dynamic = "force-dynamic";
 
@@ -59,8 +63,8 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Contacts
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">{contact.firstName} {contact.lastName}</h1>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{contact.firstName} {contact.lastName}</h1>
             <p className="text-sm text-muted-foreground mt-1">
               Customer since {format(contact.createdAt, "MMM yyyy")} · {contact.leads.length} lead{contact.leads.length === 1 ? "" : "s"} · Owner:{" "}
               <span className={contact.owner ? "text-foreground font-medium" : ""}>{contact.owner?.fullName ?? "Unassigned"}</span>
@@ -106,7 +110,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
                 variant="full"
                 confirmTitle="Delete this contact?"
                 confirmLabel="Delete contact"
-                confirmMessage={`Deleting this contact will also delete all ${contact.leads.length} lead${contact.leads.length === 1 ? "" : "s"} associated with this customer, and any quotes or bookings under those leads. This action cannot be undone.`}
+                confirmMessage={`Deleting this contact will also delete all ${contact.leads.length} lead${contact.leads.length === 1 ? "" : "s"} associated with this customer, and their unsigned quotes. This action cannot be undone. A contact with bookings, payment records or signed forms cannot be deleted.`}
                 deleteAction={deleteContact.bind(null, contact.id)}
                 redirectTo="/contacts"
               />
@@ -150,18 +154,32 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
                   <ul className="space-y-2">
                     {contact.leads.map((l) => {
                       const meta = LEAD_STATUS_META[l.status];
+                      const passengers = getPassengerCount(l);
+                      // This lead's own quotes (matched by the quote's real lead id), newest first: the latest one tells the customer's current position.
+                      const leadQuotes = contact.quotes.filter((q) => q.leadId === l.id);
+                      const latest = leadQuotes[0];
                       return (
                         <li key={l.id}>
-                          <Link href={`/leads/${l.id}`} className="flex items-center justify-between rounded-md border px-3 py-2.5 hover:bg-muted/50">
-                            <div>
+                          <Link href={`/leads/${l.id}`} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 hover:bg-muted/50">
+                            <div className="min-w-0">
                               <p className="text-sm font-medium">
                                 {l.departureAirport?.iata ?? "?"} → {l.arrivalAirport?.iata ?? "?"}
                               </p>
                               <p className="text-xs text-muted-foreground">
-                                {l.assignedAgent?.fullName ?? "Unassigned"} · {format(l.createdAt, "MMM d, yyyy")}
+                                {contact.firstName} {contact.lastName} · {passengers} passenger{passengers === 1 ? "" : "s"} · {formatExactDate(l.createdAt)}
                               </p>
+                              <p className="text-xs text-muted-foreground">{l.assignedAgent?.fullName ?? "Unassigned"}</p>
                             </div>
-                            <StatusBadge label={meta.label} tone={meta.tone} />
+                            <div className="shrink-0 text-right space-y-1">
+                              <StatusBadge label={meta.label} tone={meta.tone} />
+                              {latest && (
+                                <p className="text-xs text-muted-foreground" data-testid="contact-lead-quote">
+                                  Quote {QUOTE_STATUS_META[latest.status].label} ·{" "}
+                                  {latest.booking ? <SignedAmount amount={{ currency: latest.currency, signed: latest.booking.totalAmount, usd: latest.total }} /> : formatMoney(Number(latest.total.toString()), "USD")}
+                                  {leadQuotes.length > 1 && <span> · {leadQuotes.length} quotes, latest shown</span>}
+                                </p>
+                              )}
+                            </div>
                           </Link>
                         </li>
                       );
@@ -182,7 +200,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
                           <Link href={`/quotes/${q.id}`} className="flex items-center justify-between rounded-md border px-3 py-2.5 hover:bg-muted/50">
                             <div>
                               <p className="text-sm font-medium">{q.quoteNumber}</p>
-                              <p className="text-xs text-muted-foreground">${Number(q.total).toLocaleString()}</p>
+                              <p className="text-xs text-muted-foreground">{q.booking ? <SignedAmount amount={{ currency: q.currency, signed: q.booking.totalAmount, usd: q.total }} /> : `$${Number(q.total).toLocaleString()}`}</p>
                             </div>
                             <StatusBadge label={meta.label} tone={meta.tone} />
                           </Link>

@@ -36,6 +36,10 @@ check_env_file() {
 check_compose() { dc config -q || die "docker compose config failed - see the message above (a required .env value is probably missing)."; }
 
 db_exec()  { dc exec -T db "$@"; }
+# True only when EVERY byte of a custom-format dump can be read back. `pg_restore --list` reads just the table of contents at the start of the file, so it
+# accepts a dump that was cut short (full disk, interrupted copy); converting the whole archive to SQL (and discarding it) does not. Reads the file on stdin;
+# touches no database.
+dump_is_complete() { db_exec pg_restore --file=/dev/null < "$1"; } # $1 = dump file
 # Run a SQL string against a database inside the db container. The database user comes from the container's own environment.
 # Both helpers take everything through arguments and must NEVER read the caller's standard input: `docker compose exec -T` attaches it, so a helper run before an interactive
 # `read` (restore-db.sh --replace asks for the database name) swallowed the confirmation when it was piped in, and the script then died silently on end-of-file. That is how the

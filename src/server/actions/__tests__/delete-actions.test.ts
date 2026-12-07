@@ -26,6 +26,9 @@ let quotes: Map<string, { id: string; quoteNumber: string; leadId: string; hasBo
 let bookings: Map<string, { id: string; bookingReference: string; quoteId: string; leadId: string }>;
 let auditLogs: Array<{ actorId: string | undefined; action: string; entityType: string; entityId: string; metadata: Record<string, unknown> }>;
 let deletedIds: { contact?: string; lead?: string; quote?: string; booking?: string };
+// The bookings the deletion guard finds beneath the lead / contact being deleted (none unless a test says so). The real database behaviour, with its
+// cascades and locks, is proven in __integration__/record-protection.integration.test.ts.
+let guardBookings: Array<{ bookingReference: string; status: string; signature: { id: string } | null; paymentMethods: Array<{ id: string; _count: { charges: number } }> }>;
 
 vi.mock("@/lib/dev-session", () => ({
   getCurrentAccount: vi.fn(async () => currentActor),
@@ -43,8 +46,12 @@ vi.mock("@/server/actions/lead-queue", () => ({
   distributeNewWebsiteLead: vi.fn(async () => ({ ok: true })),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma: Record<string, unknown> = {
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
+    $queryRaw: vi.fn(async () => []),
+    paymentMethod: { findMany: vi.fn(async () => []) },
+    sequenceEnrollment: { findMany: vi.fn(async () => []) },
     // Lead documents: deleting a lead / contact first collects the stored files' keys (none in these scenarios).
     attachment: { findMany: vi.fn(async () => []) },
     auditLog: {
@@ -78,6 +85,7 @@ vi.mock("@/lib/prisma", () => ({
       }),
     },
     quote: {
+      findMany: vi.fn(async () => []),
       findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
         const q = quotes.get(where.id);
         if (!q) return null;
@@ -90,6 +98,7 @@ vi.mock("@/lib/prisma", () => ({
       }),
     },
     booking: {
+      findMany: vi.fn(async () => guardBookings),
       findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
         const b = bookings.get(where.id);
         if (!b) return null;
@@ -101,8 +110,9 @@ vi.mock("@/lib/prisma", () => ({
         return {};
       }),
     },
-  },
-}));
+  };
+  return { prisma };
+});
 
 beforeEach(() => {
   contacts = new Map([["contact-1", { id: "contact-1", firstName: "Jane", lastName: "Traveler", leadCount: 2, quoteCount: 1, bookingCount: 0 }]]);
@@ -111,6 +121,7 @@ beforeEach(() => {
   bookings = new Map([["booking-1", { id: "booking-1", bookingReference: "BFT-XYZ", quoteId: "quote-1", leadId: "lead-1" }]]);
   auditLogs = [];
   deletedIds = {};
+  guardBookings = [];
   currentActor = { id: "admin-1", role: "ADMIN", status: "ACTIVE" };
   vi.clearAllMocks();
 });
@@ -192,6 +203,18 @@ describe("deleteLead", () => {
   it("rejects a lead that does not exist", async () => {
     const { deleteLead } = await import("../leads");
     await expect(deleteLead("does-not-exist")).rejects.toThrow(/not authorized/i);
+  });
+
+  it.each(["ADMIN", "MANAGER"])("%s cannot delete a lead or contact that has a booking: the reason is returned and nothing is deleted", async (role) => {
+    currentActor = { id: "actor-1", role, status: "ACTIVE" };
+    guardBookings = [{ bookingReference: "BFT-XYZ", status: "PENDING_TICKETING", signature: { id: "s-1" }, paymentMethods: [{ id: "pm-1", _count: { charges: 2 } }] }];
+    const { deleteLead } = await import("../leads");
+    const { deleteContact } = await import("../contacts");
+    for (const refused of [await deleteLead("lead-1"), await deleteContact("contact-1")]) {
+      expect(refused?.error).toMatch(/cannot be deleted[\s\S]*BFT-XYZ pending ticketing[\s\S]*1 signed booking form[\s\S]*1 payment card record[\s\S]*2 payment charge records[\s\S]*Nothing was deleted/);
+    }
+    expect(deletedIds).toEqual({});
+    expect(auditLogs.map((a) => a.action)).toEqual(["LEAD_DELETE_BLOCKED", "CONTACT_DELETE_BLOCKED"]);
   });
 
   it("does not delete or touch the parent Contact", async () => {

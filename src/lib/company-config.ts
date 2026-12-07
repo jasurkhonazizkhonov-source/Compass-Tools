@@ -102,6 +102,41 @@ export function resolveBaseUrl(): string {
   return "http://localhost:3000";
 }
 
+/**
+ * The address a customer's quote link starts with.
+ *
+ *   PUBLIC_QUOTE_BASE_URL unset (the default)  ->  `<APP_BASE_URL>/quote`   (the CRM's own address, which every link ever sent already uses)
+ *   PUBLIC_QUOTE_BASE_URL="https://example.com/quotes"  ->  that address: a link is that address, a slash and the token.
+ *
+ * Only the link handed to the customer (e-mails and the "Copy Quote Link" button) uses it. The CRM's own pages, its sign-in, the Gmail callback, the tracking pixel and
+ * every old link keep the CRM address, and the old `/quote/<token>` pages keep working whatever this is set to. The value must stay UNSET until the public address
+ * really reaches the CRM's quote pages (see docs/PUBLIC_QUOTE_URL.md): a link that points at an address that does not serve the quote is a broken link in a customer's inbox.
+ *
+ * Accepted: an https:// address (http:// only outside production) with no credentials, query or fragment. Anything else is ignored, loudly, and the default is used.
+ */
+export function resolvePublicQuoteBaseUrl(): string {
+  const configured = process.env.PUBLIC_QUOTE_BASE_URL?.trim();
+  if (configured) {
+    const text = configured.replace(/\/+$/, "");
+    let valid = false;
+    try {
+      const url = new URL(text);
+      const secure = url.protocol === "https:" || (url.protocol === "http:" && process.env.NODE_ENV !== "production");
+      valid = secure && !url.username && !url.password && !url.search && !url.hash && url.pathname.length > 0;
+    } catch {
+      valid = false;
+    }
+    if (valid) return text;
+    console.error("resolvePublicQuoteBaseUrl(): PUBLIC_QUOTE_BASE_URL is not an https:// address without credentials, query or fragment; the CRM's own quote address is used instead.");
+  }
+  return `${resolveBaseUrl()}/quote`;
+}
+
+/** The link to give a customer for one quote. The token is the quote's existing secure token, unchanged. */
+export function buildPublicQuoteUrl(token: string): string {
+  return `${resolvePublicQuoteBaseUrl()}/${encodeURIComponent(token)}`;
+}
+
 export function absoluteUrl(path: string): string {
   // Idempotent — a caller (e.g. a DB-configured logo URL already pointing
   // at an external CDN) may already hand us an absolute URL; never

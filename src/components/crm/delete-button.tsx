@@ -29,7 +29,8 @@ export function DeleteButton({
   confirmMessage: string;
   /** The confirm button's own text — say what it does ("Delete lead"), never "OK". */
   confirmLabel?: string;
-  deleteAction: () => Promise<void>;
+  /** Resolves with `{ error }` when the server refuses (for example a record with bookings): the dialog stays open and shows why. */
+  deleteAction: () => Promise<void | { error: string }>;
   /** Where to navigate after a successful delete — omit to stay on the
    * current page (the caller's own revalidatePath calls keep it fresh). */
   redirectTo?: string;
@@ -44,7 +45,8 @@ export function DeleteButton({
   // The ConfirmDialog owns the pending / error / double-click handling. A failed delete keeps the dialog open with the reason;
   // success closes it, confirms with a toast and (optionally) navigates away.
   async function runDelete() {
-    await deleteAction();
+    const refused = await deleteAction();
+    if (refused && refused.error) return refused;
     toast.success("Deleted");
     if (redirectTo) router.push(redirectTo);
   }

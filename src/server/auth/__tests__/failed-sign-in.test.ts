@@ -11,7 +11,7 @@ let lookupResult: unknown;
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    account: { findFirst: vi.fn(async ({ where }: { where: { email: { equals: string } } }) => accounts.find((a) => a.email.toLowerCase() === where.email.equals.toLowerCase()) ?? null) },
+    account: { findFirst: vi.fn(async ({ where }: { where: { email: { in: string[] } } }) => accounts.find((a) => a.email.toLowerCase() === where.email.in[0].toLowerCase()) ?? null) },
     failedSignInEvent: {
       findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
         const gte = (where.occurredAt as { gte: Date } | undefined)?.gte;

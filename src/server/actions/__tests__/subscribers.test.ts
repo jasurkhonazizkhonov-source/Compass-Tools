@@ -10,6 +10,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 type FakeAccount = { id: string; role: string; companyId: string };
 type FakeSubscriber = { id: string; companyId: string; status: "SUBSCRIBED" | "UNSUBSCRIBED" };
 
+type Where = { companyId?: string; status?: string; id?: string | { in?: string[]; notIn?: string[] } };
+function matches(s: FakeSubscriber, w: Where): boolean {
+  if (w.companyId !== undefined && s.companyId !== w.companyId) return false;
+  if (w.status && s.status !== w.status) return false;
+  if (typeof w.id === "string") return s.id === w.id;
+  if (w.id?.in && !w.id.in.includes(s.id)) return false;
+  return !w.id?.notIn?.includes(s.id);
+}
+
 let currentActor: FakeAccount | null;
 let subscribers: Map<string, FakeSubscriber>;
 let deleteManyCalls: Array<{ where: unknown }>;
@@ -22,20 +31,15 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     subscriber: {
-      deleteMany: vi.fn(async ({ where }: { where: { companyId: string; status?: string; id?: { in?: string[]; notIn?: string[] } } }) => {
+      deleteMany: vi.fn(async ({ where }: { where: Where & { AND?: Where[] } }) => {
         deleteManyCalls.push({ where });
-        let matched = [...subscribers.values()].filter((s) => s.companyId === where.companyId);
-        if (where.status) matched = matched.filter((s) => s.status === where.status);
-        if (where.id?.in) matched = matched.filter((s) => where.id!.in!.includes(s.id));
-        if (where.id?.notIn) matched = matched.filter((s) => !where.id!.notIn!.includes(s.id));
+        // Every part of an AND must hold, as the database would require.
+        const parts = where.AND ?? [where];
+        const matched = [...subscribers.values()].filter((s) => parts.every((w) => matches(s, w)));
         for (const s of matched) subscribers.delete(s.id);
         return { count: matched.length };
       }),
-      count: vi.fn(async ({ where }: { where: { companyId: string; status?: string } }) => {
-        let matched = [...subscribers.values()].filter((s) => s.companyId === where.companyId);
-        if (where.status) matched = matched.filter((s) => s.status === where.status);
-        return matched.length;
-      }),
+      count: vi.fn(async ({ where }: { where: Where }) => [...subscribers.values()].filter((s) => matches(s, where)).length),
     },
   },
 }));
@@ -89,12 +93,21 @@ describe("deleteSubscribersMatchingFilter — server-side reconstruction (Pass 8
     expect(subscribers.has("sub-2")).toBe(false);
   });
 
-  it("omitting status deletes every one of the caller's company's subscribers ('All' filter)", async () => {
+  it("omitting status ('All' filter) removes every active subscriber of the caller's company and keeps the opted-out one", async () => {
     const { deleteSubscribersMatchingFilter } = await import("../subscribers");
     const result = await deleteSubscribersMatchingFilter({ excludeIds: [] });
 
-    expect(result.deleted).toBe(3); // sub-1, sub-2, sub-3 — every company-1 row
+    expect(result).toEqual({ deleted: 2, kept: 1 });
+    expect(subscribers.has("sub-3")).toBe(true); // the unsubscribe record stays
     expect(subscribers.has("sub-other-co")).toBe(true);
+  });
+
+  it("a single or selected removal never erases an opt-out", async () => {
+    const { deleteSubscriber, deleteSubscribers } = await import("../subscribers");
+    expect(await deleteSubscriber("sub-3")).toEqual({ deleted: 0, kept: 1 });
+    expect(await deleteSubscribers(["sub-1", "sub-3", "sub-other-co"])).toEqual({ deleted: 1, kept: 1 });
+    expect(await deleteSubscriber("sub-2")).toEqual({ deleted: 1, kept: 0 });
+    expect([...subscribers.keys()]).toEqual(["sub-3", "sub-other-co"]);
   });
 
   it("the where clause the server actually sends never contains a client-supplied 'these are the ids to delete' list — only companyId, status, and exclusions", async () => {
@@ -102,9 +115,7 @@ describe("deleteSubscribersMatchingFilter — server-side reconstruction (Pass 8
     await deleteSubscribersMatchingFilter({ status: "SUBSCRIBED" as never, excludeIds: ["sub-1"] });
 
     expect(deleteManyCalls[0].where).toEqual({
-      companyId: "company-1",
-      status: "SUBSCRIBED",
-      id: { notIn: ["sub-1"] },
+      AND: [{ companyId: "company-1", status: "SUBSCRIBED", id: { notIn: ["sub-1"] } }, { status: "SUBSCRIBED" }],
     });
   });
 
@@ -132,7 +143,7 @@ describe("deleteSubscribersMatchingFilter — server-side reconstruction (Pass 8
   it("a MARKETING_AGENT (not just ADMIN) is authorized", async () => {
     currentActor = { id: "marketer-1", role: "MARKETING_AGENT", companyId: "company-1" };
     const { deleteSubscribersMatchingFilter } = await import("../subscribers");
-    await expect(deleteSubscribersMatchingFilter({ status: "UNSUBSCRIBED" as never, excludeIds: [] })).resolves.toEqual({ deleted: 1 });
+    await expect(deleteSubscribersMatchingFilter({ status: "UNSUBSCRIBED" as never, excludeIds: [] })).resolves.toEqual({ deleted: 0, kept: 1 });
   });
 });
 

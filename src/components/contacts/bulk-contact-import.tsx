@@ -24,8 +24,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { previewBulkContacts, bulkCreateContacts, type BulkContactRowResult } from "@/server/actions/bulk-contacts";
+import { previewBulkContacts, bulkCreateContacts, type BulkContactRowResult, type BulkCreateSummary } from "@/server/actions/bulk-contacts";
+import { SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED, SUBSCRIBE_BULK_LABEL, describeSubscribeOutcome } from "@/lib/subscriber-opt-in";
+import { MAX_BULK_CONTACT_ROWS, TOO_MANY_BULK_CONTACT_ROWS } from "@/lib/bulk-contact-validation";
 import { parsePasteGrid, classifyPasteRows, detectHeaderColumnMap, hasAnyRecognizedHeaderCell, mapPasteRowsByHeader, matchAssignedUser, type ParsedPasteRow } from "@/lib/bulk-contact-paste";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 type Agent = { id: string; fullName: string; email?: string };
 
@@ -72,7 +75,11 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
   const [bulkAssignId, setBulkAssignId] = useState<string>("");
   const [reviewing, setReviewing] = useState(false);
   const [results, setResults] = useState<BulkContactRowResult[] | null>(null);
-  const [creationResult, setCreationResult] = useState<{ created: number; assigned: number } | null>(null);
+  const [creationResult, setCreationResult] = useState<{ created: number; assigned: number; repeated?: boolean; subscribers?: BulkCreateSummary["subscribers"] } | null>(null);
+  // Starts ticked (lib/subscriber-opt-in.ts). Creating a contact is one thing, subscribing the address to marketing is another; an earlier unsubscribe is never undone.
+  const [addToSubscribers, setAddToSubscribers] = useState(SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED);
+  // One id per review screen: sending the same batch again (lost answer, double click, second tab) is answered, never created twice.
+  const [batchKey, setBatchKey] = useState(() => crypto.randomUUID());
   const [isPending, startTransition] = useTransition();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -343,13 +350,17 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
       toast.error("Add at least one contact first");
       return;
     }
+    if (nonEmptyRows.length > MAX_BULK_CONTACT_ROWS) {
+      toast.error(TOO_MANY_BULK_CONTACT_ROWS);
+      return;
+    }
     startTransition(async () => {
       try {
         const res = await previewBulkContacts(nonEmptyRows.map(toRowInput));
         setResults(res);
         setReviewing(true);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not validate the import");
+        toast.error(safeActionMessage(err, "Could not validate the import"));
       }
     });
   }
@@ -368,11 +379,11 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
     startTransition(async () => {
       try {
         const submittedRows = nonEmptyRows;
-        const summary = await bulkCreateContacts(submittedRows.map(toRowInput));
+        const summary = await bulkCreateContacts(submittedRows.map(toRowInput), { addToSubscribers, batchKey });
         const assignedCount = submittedRows.filter((r) => r.assignedAgentId).length;
-        setCreationResult({ created: summary.created, assigned: assignedCount });
+        setCreationResult({ created: summary.created, assigned: assignedCount, repeated: summary.repeated, subscribers: summary.subscribers });
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not create the contacts — nothing was saved");
+        toast.error(safeActionMessage(err, "Could not create the contacts — nothing was saved"));
       }
     });
   }
@@ -384,6 +395,8 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
     setSelected(new Set());
     setResults(null);
     setReviewing(false);
+    setBatchKey(crypto.randomUUID());
+    setAddToSubscribers(SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED);
     setCreationResult(null);
   }
 
@@ -395,13 +408,22 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
           <PartyPopper className="h-6 w-6" />
         </div>
         <div>
-          <h2 className="text-lg font-semibold">Contacts created successfully</h2>
+          <h2 className="text-lg font-semibold">{creationResult.repeated ? "These contacts were already created" : "Contacts created successfully"}</h2>
+          {creationResult.repeated && <p className="text-sm text-muted-foreground mt-1">An earlier attempt of this same import went through; nothing was created a second time.</p>}
           <p className="text-sm text-muted-foreground mt-1">
             {creationResult.created} contact{creationResult.created === 1 ? " was" : "s were"} created.
             <br />
             {creationResult.assigned} contact{creationResult.assigned === 1 ? " was" : "s were"} assigned successfully{unassigned > 0 ? ` · ${unassigned} left unassigned` : ""}.
             <br />
             0 rows failed.
+            {creationResult.subscribers && (
+              <>
+                <br />
+                <span data-testid="bulk-subscribers-result">
+                  {"error" in creationResult.subscribers ? creationResult.subscribers.error : `Subscribers list: ${describeSubscribeOutcome(creationResult.subscribers)}`}
+                </span>
+              </>
+            )}
           </p>
         </div>
         <div className="flex items-center justify-center gap-2">
@@ -436,6 +458,14 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
               {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {hasBlockingErrors ? `${errorRowCount} Row${errorRowCount === 1 ? " Needs" : "s Need"} Correction` : `Create ${validCount} Contact${validCount === 1 ? "" : "s"}`}
             </Button>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-2 rounded-lg border bg-card px-4 py-3">
+          <Checkbox id="bulk-add-to-subscribers" checked={addToSubscribers} onCheckedChange={(v) => setAddToSubscribers(v === true)} className="mt-0.5" disabled={isPending} />
+          <div className="space-y-0.5">
+            <label htmlFor="bulk-add-to-subscribers" className="text-sm font-medium cursor-pointer">{SUBSCRIBE_BULK_LABEL}</label>
+            <p className="text-xs text-muted-foreground">Creating a contact does not subscribe it by itself. Addresses that already unsubscribed, or are suppressed, are never added again, and nobody is added twice. Untick to create the contacts only.</p>
           </div>
         </div>
 
@@ -621,6 +651,7 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
                     onChange={(e) => updateField(row.clientId, "firstName", e.target.value)}
                     onPaste={(e) => handlePaste(e, rowIndex, "firstName")}
                     onKeyDown={(e) => handleCellKeyDown(e, rowIndex, "firstName")}
+                    aria-label={`First name, row ${rowIndex + 1}`}
                     data-row-index={rowIndex}
                     data-col-key="firstName"
                     className="h-8 text-sm"
@@ -632,6 +663,7 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
                     onChange={(e) => updateField(row.clientId, "lastName", e.target.value)}
                     onPaste={(e) => handlePaste(e, rowIndex, "lastName")}
                     onKeyDown={(e) => handleCellKeyDown(e, rowIndex, "lastName")}
+                    aria-label={`Last name, row ${rowIndex + 1}`}
                     data-row-index={rowIndex}
                     data-col-key="lastName"
                     className="h-8 text-sm"
@@ -644,6 +676,7 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
                       onChange={(e) => updateEmail(row.clientId, i, e.target.value)}
                       onPaste={(e) => handlePaste(e, rowIndex, "email")}
                       onKeyDown={(e) => handleCellKeyDown(e, rowIndex, `email-${i}`)}
+                      aria-label={`Email ${i + 1}, row ${rowIndex + 1}`}
                       data-row-index={rowIndex}
                       data-col-key={`email-${i}`}
                       className="h-8 text-sm"
@@ -657,6 +690,7 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
                       onChange={(e) => updatePhone(row.clientId, i, e.target.value)}
                       onPaste={(e) => handlePaste(e, rowIndex, "phone")}
                       onKeyDown={(e) => handleCellKeyDown(e, rowIndex, `phone-${i}`)}
+                      aria-label={`Phone ${i + 1}, row ${rowIndex + 1}`}
                       data-row-index={rowIndex}
                       data-col-key={`phone-${i}`}
                       className="h-8 text-sm"
@@ -668,6 +702,7 @@ export function BulkContactImport({ agents }: { agents: Agent[] }) {
                     value={row.notes}
                     onChange={(e) => updateField(row.clientId, "notes", e.target.value)}
                     onPaste={(e) => handlePaste(e, rowIndex, "notes")}
+                    aria-label={`Notes, row ${rowIndex + 1}`}
                     rows={1}
                     className="min-h-8 h-8 resize-none text-sm"
                   />

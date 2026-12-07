@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/crm/empty-state";
 import { PaginationControls } from "@/components/crm/pagination-controls";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +23,8 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function SequenceDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const { id } = await params;
-  const sp = await searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
 
   const currentAccount = await getCurrentAccount();
@@ -57,7 +58,7 @@ export default async function SequenceDetailPage({ params, searchParams }: { par
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">{sequence.name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{sequence.name}</h1>
             {sequence.description && <p className="text-sm text-muted-foreground mt-1">{sequence.description}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-3">

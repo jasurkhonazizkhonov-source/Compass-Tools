@@ -12,6 +12,8 @@ const created: Array<Record<string, unknown>> = [];
 const updated: Array<Record<string, unknown>> = [];
 const sentMail: Array<{ html: string }> = [];
 
+// No database here: the send limiter (its own tests cover it) allows every call.
+vi.mock("@/server/security/rate-limit", () => ({ checkAccountRateLimit: vi.fn(async () => ({ allowed: true })), describeWait: () => "", RATE_LIMITS: { STAFF_EMAIL_SEND: {} } }));
 vi.mock("@/lib/dev-session", () => ({ getCurrentAccount: vi.fn(async () => actor) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/email/service", () => ({

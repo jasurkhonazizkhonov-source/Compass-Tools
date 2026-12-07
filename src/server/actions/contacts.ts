@@ -11,9 +11,16 @@ import { touchContactLeads } from "@/server/record-touch";
 import { normalizePhoneNumberWithRecovery } from "@/lib/phone";
 import { performContactReassignment, recheckContactOwnershipMatch } from "@/server/contact-reassignment";
 import { sendCrmEmail } from "@/server/email/crm-email";
+import { isExpectedActionError } from "@/lib/expected-action-error";
+import type { EmailSendAnswer } from "@/lib/email-composer";
+import { assertAreaAccess } from "@/server/area-access";
+import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import { assertEmailRevealedForEdit, getEmailViewer, resolveSendRecipients } from "@/server/privacy/customer-email";
 import type { AccountRole } from "@/generated/prisma/client";
 import { storageKeysForLeads, purgeStorageObjects } from "@/server/attachments/cleanup";
+import { findProtectedRecords, hasProtectedRecords, lockForDeletion, protectedRecordsMessage } from "@/server/deletion-guard";
+import { preserveSequenceOptOuts } from "@/server/email-opt-out";
+import { optionalIdArgs, optionalTextArgs, requireIdArgs, requireTextArgs } from "@/server/action-args";
 
 const DELETE_DENIAL = "You are not authorized to delete this contact";
 
@@ -73,15 +80,16 @@ async function assertContactDetailEditAccess(contactId: string, leadId?: string)
 
 /**
  * Admin/Manager only. Deletes the Contact; the database's own FK cascade
- * (Contact -> Lead -> Quote -> Booking -> PaymentMethod/PaymentCharge/
- * Passenger/etc., all declared onDelete: Cascade in schema.prisma) removes
- * every dependent record beneath it — this action does not re-implement
- * that cascade, it only gates who may trigger it and records what was
- * removed. Counts are captured BEFORE deleting since the cascaded rows are
- * gone afterward and the audit record is the only place that information
- * survives.
+ * (declared onDelete: Cascade in schema.prisma) removes every dependent
+ * record beneath it. Because that cascade would also reach bookings, payment
+ * records and signed forms, a contact that has any of them is NOT deleted,
+ * whoever asks (server/deletion-guard.ts); the reason is returned. For any
+ * other contact this action gates who may delete and records what was
+ * removed, with counts captured BEFORE deleting since the cascaded rows are
+ * gone afterward.
  */
 export async function deleteContact(contactId: string) {
+  requireIdArgs(contactId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canDeleteContact(actor.role)) {
     await prisma.auditLog.create({
@@ -97,7 +105,7 @@ export async function deleteContact(contactId: string) {
       id: true,
       firstName: true,
       lastName: true,
-      _count: { select: { leads: true, quotes: true, bookings: true } },
+      _count: { select: { leads: true, quotes: true } },
     },
   });
   if (!contact) {
@@ -109,7 +117,26 @@ export async function deleteContact(contactId: string) {
 
   // Cascade deletes every Lead (and its attachment rows) of this Contact; collect the stored files' keys first and remove them after.
   const attachmentKeys = await storageKeysForLeads({ contactId: contact.id });
-  await prisma.contact.delete({ where: { id: contact.id } });
+  const kept = await prisma.$transaction(async (tx) => {
+    await lockForDeletion(tx, { contactId: contact.id });
+    const records = await findProtectedRecords(tx, { contactId: contact.id });
+    if (hasProtectedRecords(records)) return records;
+    await preserveSequenceOptOuts(tx, { contactId: contact.id }); // an unsubscribe request outlives the contact it arrived through
+    await tx.contact.delete({ where: { id: contact.id } });
+    return null;
+  });
+  if (kept) {
+    await prisma.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: "CONTACT_DELETE_BLOCKED",
+        entityType: "Contact",
+        entityId: contact.id,
+        metadata: { reason: "PROTECTED_RECORDS", bookings: kept.bookings.map((b) => b.reference), signedQuotes: kept.signedQuotes.map((q) => q.number), signedForms: kept.signedForms, paymentCards: kept.paymentCards, paymentCharges: kept.paymentCharges },
+      },
+    });
+    return { error: protectedRecordsMessage("contact", kept) };
+  }
   await purgeStorageObjects(attachmentKeys, { actorId: actor.id, reason: "CONTACT_DELETED", contactId: contact.id });
 
   await prisma.auditLog.create({
@@ -122,7 +149,6 @@ export async function deleteContact(contactId: string) {
         contactName: `${contact.firstName} ${contact.lastName}`,
         cascadedLeadCount: contact._count.leads,
         cascadedQuoteCount: contact._count.quotes,
-        cascadedBookingCount: contact._count.bookings,
       },
     },
   });
@@ -138,7 +164,11 @@ export async function updateContactField(
   patch: Partial<{ firstName: string; middleName: string | null; lastName: string }>,
   leadId?: string
 ) {
-  const actor = await assertContactAccess(await getCurrentAccount(), contactId, leadId);
+  requireIdArgs(contactId);
+  optionalIdArgs(leadId);
+  const caller = await getCurrentAccount();
+  assertAreaAccess(caller, "contacts");
+  const actor = await assertContactAccess(caller, contactId, leadId);
   // The TypeScript type is not a runtime guard: this is a public Server Action, so a direct caller could send { primaryEmail, primaryPhone, ownerId,
   // companyId ... } and have it written straight to the row - bypassing the phone/email permission and the ownership rules. Only the name fields pass.
   const data: Record<string, string | null> = {};
@@ -174,6 +204,8 @@ export async function updateContactField(
  * authorization/validation gate in front of it.
  */
 export async function reassignContact(contactId: string, newOwnerId: string, reason: string) {
+  requireIdArgs(contactId, newOwnerId);
+  optionalTextArgs(reason);
   const actor = await getCurrentAccount();
   if (!actor || !canReassignLeads(actor.role)) {
     throw new Error("You are not authorized to reassign this contact");
@@ -229,6 +261,9 @@ export async function reassignContact(contactId: string, newOwnerId: string, rea
 }
 
 export async function updatePrimaryPhoneNumber(contactId: string, number: string, leadId?: string) {
+  requireIdArgs(contactId);
+  optionalIdArgs(leadId);
+  requireTextArgs(number);
   const actor = await assertContactDetailEditAccess(contactId, leadId);
   const normalized = normalizePhoneNumberWithRecovery(number) ?? number;
   const primary = await prisma.contactPhone.findFirst({ where: { contactId, isPrimary: true } });
@@ -260,6 +295,9 @@ export async function updatePrimaryPhoneNumber(contactId: string, number: string
 /** Mirrors updatePrimaryPhoneNumber — the pencil-edit action for the
  * Primary Email field on the Lead/Contact detail page (Part 14). */
 export async function updatePrimaryEmailAddress(contactId: string, email: string, leadId?: string) {
+  requireIdArgs(contactId);
+  optionalIdArgs(leadId);
+  requireTextArgs(email);
   const actor = await assertContactDetailEditAccess(contactId, leadId);
   await assertEmailRevealedForEdit(actor, contactId); // a masked address cannot be edited (reveal it first)
   const trimmed = email.trim().toLowerCase();
@@ -359,6 +397,8 @@ export async function addContactPhone(input: z.infer<typeof phoneSchema>) {
 }
 
 export async function setPrimaryPhone(contactId: string, phoneId: string, leadId?: string) {
+  requireIdArgs(contactId, phoneId);
+  optionalIdArgs(leadId);
   await assertContactDetailEditAccess(contactId, leadId);
   await prisma.contactPhone.updateMany({ where: { contactId }, data: { isPrimary: false } });
   // Scoped by contactId, not just phoneId — a phoneId belonging to a
@@ -370,6 +410,8 @@ export async function setPrimaryPhone(contactId: string, phoneId: string, leadId
 }
 
 export async function deleteContactPhone(contactId: string, phoneId: string, leadId?: string) {
+  requireIdArgs(contactId, phoneId);
+  optionalIdArgs(leadId);
   await assertContactDetailEditAccess(contactId, leadId);
   // Scoped by contactId — previously deleted by phoneId alone, so a
   // phoneId for a DIFFERENT (even inaccessible) contact could be deleted by
@@ -414,6 +456,8 @@ export async function addContactEmail(input: z.infer<typeof emailSchema>) {
 }
 
 export async function setPrimaryEmail(contactId: string, emailId: string, leadId?: string) {
+  requireIdArgs(contactId, emailId);
+  optionalIdArgs(leadId);
   const actor = await assertContactDetailEditAccess(contactId, leadId);
   await assertEmailRevealedForEdit(actor, contactId);
   await prisma.contactEmail.updateMany({ where: { contactId }, data: { isPrimary: false } });
@@ -425,6 +469,8 @@ export async function setPrimaryEmail(contactId: string, emailId: string, leadId
 }
 
 export async function deleteContactEmail(contactId: string, emailId: string, leadId?: string) {
+  requireIdArgs(contactId, emailId);
+  optionalIdArgs(leadId);
   const actor = await assertContactDetailEditAccess(contactId, leadId);
   await assertEmailRevealedForEdit(actor, contactId);
   // Scoped by contactId — same reasoning as deleteContactPhone.
@@ -455,9 +501,13 @@ const contactEmailSchema = z.object({
   body: z.string().min(1).max(20000),
 });
 
-export async function sendContactEmail(contactId: string, input: z.infer<typeof contactEmailSchema>) {
+export async function sendContactEmail(contactId: string, input: z.infer<typeof contactEmailSchema>): Promise<EmailSendAnswer> {
+  requireIdArgs(contactId);
   const actor = await getCurrentAccount();
   if (!actor) throw new Error("Not authenticated");
+  assertAreaAccess(actor, "contacts");
+  const limit = await checkAccountRateLimit(actor.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
+  if (!limit.allowed) return { ok: false as const, error: `Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.` };
 
   const data = contactEmailSchema.parse(input);
 
@@ -472,16 +522,22 @@ export async function sendContactEmail(contactId: string, input: z.infer<typeof 
     [contact.primaryEmail, ...contact.emails.map((e) => e.email)].filter((e): e is string => !!e)
   );
 
-  const to = await resolveSendRecipients(await getEmailViewer(actor), contactId, data);
-  await sendCrmEmail({
-    actor,
-    to,
-    subject: data.subject,
-    body: data.body,
-    allowedRecipients,
-    contactId,
-    emailLogType: "CONTACT_EMAIL",
-  });
+  try {
+    const to = await resolveSendRecipients(await getEmailViewer(actor), contactId, data);
+    await sendCrmEmail({
+      actor,
+      to,
+      subject: data.subject,
+      body: data.body,
+      allowedRecipients,
+      contactId,
+      emailLogType: "CONTACT_EMAIL",
+    });
+  } catch (err) {
+    // A reason the sender can act on is returned (see lib/email-composer); anything else stays an error.
+    if (isExpectedActionError(err)) return { ok: false as const, error: (err as Error).message };
+    throw err;
+  }
 
   revalidatePath(`/contacts/${contactId}`);
   return { ok: true as const };

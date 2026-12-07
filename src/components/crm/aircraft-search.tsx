@@ -57,7 +57,7 @@ export function AircraftSearchField({
           variant="outline"
           role="combobox"
           aria-expanded={open}
-          aria-label={ariaLabelledBy ? undefined : ariaLabel}
+          aria-label={ariaLabelledBy ? undefined : (ariaLabel ?? placeholder)}
           aria-labelledby={ariaLabelledBy}
           className="w-full justify-between font-normal"
         >

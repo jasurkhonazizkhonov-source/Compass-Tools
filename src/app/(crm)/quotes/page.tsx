@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { FileText } from "lucide-react";
 import { formatShortTimestamp } from "@/lib/datetime-format";
 import { getQuotes } from "@/server/queries/quotes";
+import { linkableLeadIds } from "@/server/queries/lead-links";
+import { CustomerLeadLink } from "@/components/crm/customer-lead-link";
 import { listTaskEligibleAgents } from "@/server/queries/reference-data";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { EmptyState } from "@/components/crm/empty-state";
@@ -16,6 +18,8 @@ import { parseStatusListParam } from "@/lib/status-filter";
 import { canViewAllQuotesAndBookings, canViewQuotesPage } from "@/lib/permissions";
 import { getPassengerCount } from "@/lib/passengers";
 import type { QuoteStatus } from "@/generated/prisma/client";
+import { SignedAmount } from "@/components/quotes/signed-amount";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -29,10 +33,10 @@ const STATUSES = Object.keys(QUOTE_STATUS_META) as QuoteStatus[];
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function QuotesPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = typeof sp.pageSize === "string" ? Number(sp.pageSize) : undefined;
-  const status = parseStatusListParam<QuoteStatus>(typeof sp.status === "string" ? sp.status : undefined);
+  const status = parseStatusListParam<QuoteStatus>(typeof sp.status === "string" ? sp.status : undefined, STATUSES);
 
   const currentAccount = await getCurrentAccount();
   if (!canViewQuotesPage(currentAccount?.role)) notFound();
@@ -49,6 +53,8 @@ export default async function QuotesPage({ searchParams }: { searchParams: Searc
     canFilterByAgent && currentAccount ? listTaskEligibleAgents(currentAccount.companyId) : Promise.resolve([]),
   ]);
   redirectToValidPageIfNeeded(sp, "/quotes", page, pageCount);
+  // The customer's name opens the quote's own lead, when this viewer may open that lead.
+  const linkable = await linkableLeadIds(viewer, quotes.map((q) => q.leadId));
 
   return (
     <div className="space-y-4">
@@ -103,11 +109,16 @@ export default async function QuotesPage({ searchParams }: { searchParams: Searc
                         {q.quoteNumber}
                       </Link>
                     </TableCell>
-                    <TableCell className="text-sm">{q.contact.firstName} {q.contact.lastName}</TableCell>
+                    <TableCell className="text-sm">
+                      <CustomerLeadLink name={`${q.contact.firstName} ${q.contact.lastName}`} leadId={linkable.has(q.leadId) ? q.leadId : null} />
+                    </TableCell>
                     <TableCell className="text-sm text-muted-foreground">{q.agent?.fullName ?? "—"}</TableCell>
                     <TableCell className="text-sm">{seg ? `${seg.departureAirport.iata} → ${seg.arrivalAirport.iata}` : "—"}</TableCell>
                     <TableCell className="text-sm text-right tabular-nums">{getPassengerCount(q)}</TableCell>
-                    <TableCell className="text-sm">${Number(q.total).toLocaleString()}</TableCell>
+                    <TableCell className="text-sm">
+                      {/* Signed: what the customer signed, in their currency (and in USD). Not yet signed: the quote's USD total, as before. */}
+                      {q.booking ? <SignedAmount amount={{ currency: q.currency, signed: q.booking.totalAmount, usd: q.total }} /> : `$${Number(q.total).toLocaleString()}`}
+                    </TableCell>
                     <TableCell><StatusBadge label={meta.label} tone={meta.tone} /></TableCell>
                     <TableCell className="text-xs text-muted-foreground">{q.sentAt ? formatShortTimestamp(q.sentAt) : "—"}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">{q.viewedAt ? formatShortTimestamp(q.viewedAt) : "—"}</TableCell>

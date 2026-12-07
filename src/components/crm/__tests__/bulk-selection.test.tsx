@@ -212,7 +212,7 @@ describe("bulk delete (Administrator)", () => {
     await user.click(screen.getByRole("button", { name: /^Delete$/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("Delete 3 leads?")).toBeInTheDocument();
-    expect(dialog.textContent).toMatch(/also delete any quotes and bookings/);
+    expect(dialog.textContent).toMatch(/also delete their unsigned quotes.*with bookings, payment records or signed forms are skipped and kept/);
     expect(dialog.textContent).toMatch(/cannot be undone/);
     expect(bulkDelete).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -220,13 +220,13 @@ describe("bulk delete (Administrator)", () => {
     expect(count()).toBe("3 leads selected");
   });
 
-  it("for contacts the confirmation says leads, quotes and bookings go too", async () => {
+  it("for contacts the confirmation says what goes with them and that contacts with bookings or payments are kept", async () => {
     const user = userEvent.setup();
     render(<Harness pageIds={ids(2)} kind="contacts" canDelete />);
     await user.click(row("r1"));
     await user.click(screen.getByRole("button", { name: /^Delete$/ }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toMatch(/delete all of their leads, quotes, bookings/);
+    expect(dialog.textContent).toMatch(/delete their leads, unsigned quotes and activity history.*Contacts with bookings, payment records or signed forms are skipped and kept/);
   });
 
   it("sends the selected ids once, then drops the deleted ones from the selection and refreshes the list", async () => {

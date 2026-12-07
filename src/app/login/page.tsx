@@ -76,7 +76,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
       {/* Branded panel — hidden below lg, where the sign-in card alone
           carries the brand mark instead. Purely decorative/informational:
           no interactive or authentication logic lives here. */}
-      <div className="hidden lg:flex relative flex-col justify-between overflow-hidden bg-[#12233a] px-12 py-12 text-white">
+      <aside aria-label={`About ${PRODUCT_NAME}`} className="hidden lg:flex relative flex-col justify-between overflow-hidden bg-[#12233a] px-12 py-12 text-white">
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 opacity-40"
@@ -113,7 +113,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
         </div>
 
         <p className="relative text-xs text-white/50">{PRODUCT_NAME} · Internal CRM</p>
-      </div>
+      </aside>
 
       {/* Sign-in panel. Entrance motion is a single short fade/slide on the
           whole card (motion-safe only) — it never delays interaction: the

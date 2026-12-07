@@ -20,6 +20,7 @@
     "migrations:manifest": "node scripts/write-migration-manifest.mjs",
     "db:find-incomplete-bookings": "tsx scripts/find-incomplete-bookings.ts",
     "cards:rotate": "tsx scripts/rotate-card-keys.ts",
+    "contacts:anonymise": "tsx scripts/anonymise-contact.ts",
     "airlines:history": "tsx scripts/airline-history-audit.ts",
     "cards:purge": "tsx scripts/purge-card-data.ts",
     "test:fresh-db": "tsx scripts/fresh-database-check.ts",
@@ -27,11 +28,11 @@
     "geoip:verify": "tsx scripts/geoip-database.ts verify",
     "geoip:install": "tsx scripts/geoip-database.ts install",
     "geoip:status": "tsx scripts/geoip-database.ts status",
-    "geoip:download": "tsx scripts/geoip-database.ts download"
+    "geoip:download": "tsx scripts/geoip-database.ts download",
+    "geoip:download-maxmind": "tsx scripts/geoip-database.ts download-maxmind"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.0",
-    "@opennextjs/cloudflare": "1.20.18",
     "@prisma/adapter-pg": "^7.9.1",
     "@prisma/client": "^7.9.1",
     "@radix-ui/react-avatar": "^1.2.6",
@@ -85,6 +86,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "1.20.18",
     "@tailwindcss/postcss": "^4",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^7.0.1",
@@ -106,7 +108,7 @@
     "typescript": "^5",
     "vitest": "^4.1.10",
     "vitest-axe": "^0.1.0",
-    "wrangler": "4.166.0"
+    "wrangler": "4.171.0"
   },
   "allowScripts": {
     "@prisma/engines@7.10.1": true,

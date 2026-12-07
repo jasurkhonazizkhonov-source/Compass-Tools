@@ -15,6 +15,7 @@ import { SUPPORTED_CURRENCIES, convertToUsd, resolveExchangeRate } from "@/lib/c
 import { segmentSchema } from "@/server/actions/quote-segment-schema";
 import { REVISABLE_EXCHANGE_STATUSES } from "@/lib/exchange-proposal";
 import type { QuoteStatus } from "@/generated/prisma/client";
+import { requireIdArgs } from "@/server/action-args";
 
 const quoteNumberAlphabet = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 8);
 
@@ -273,9 +274,13 @@ export async function sendExchangeForApproval(input: SendExchangeForApprovalInpu
       // Direct write, not transitionQuoteStatus() — EXCHANGED is one of the
       // branch statuses deliberately excluded from that function's linear
       // DRAFT..CHARGED rank progression (see quote-status.ts's STATUS_RANK
-      // comment); this action's own CHARGED-only precondition above is the
-      // real guard, not a generic rank check.
-      await tx.quote.update({ where: { id: original.id }, data: { status: "EXCHANGED", lastActivityAt: new Date() } });
+      // comment). Conditional on CHARGED: a cancellation request (or another
+      // proposal) that got there first wins, and this transaction, including
+      // the quote created above, is rolled back.
+      const claim = await tx.quote.updateMany({ where: { id: original.id, status: "CHARGED" }, data: { status: "EXCHANGED", lastActivityAt: new Date() } });
+      if (claim.count !== 1) {
+        throw new ExpectedActionError("Only a charged quote can be exchanged.");
+      }
       await tx.quoteStatusHistory.create({
         data: { quoteId: original.id, fromStatus: "CHARGED", toStatus: "EXCHANGED", changedById: actor.id, note: `Exchange proposed: ${quoteNumber}` },
       });
@@ -332,6 +337,7 @@ export async function sendExchangeForApproval(input: SendExchangeForApprovalInpu
  * requirement.
  */
 export async function approveExchange(exchangeQuoteId: string) {
+  requireIdArgs(exchangeQuoteId);
   const actor = await getCurrentAccount();
   if (!actor || !canApproveExchangeOrCancellation(actor.role)) {
     throw new ExpectedActionError("Only an Admin or Manager can approve an exchange.");
@@ -406,6 +412,7 @@ export async function approveExchange(exchangeQuoteId: string) {
  * is ever sent for a disapproved exchange.
  */
 export async function disapproveExchange(exchangeQuoteId: string) {
+  requireIdArgs(exchangeQuoteId);
   const actor = await getCurrentAccount();
   if (!actor || !canApproveExchangeOrCancellation(actor.role)) {
     throw new ExpectedActionError("Only an Admin or Manager can reject an exchange.");

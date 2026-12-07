@@ -4,9 +4,9 @@
 // request body, a form field or JavaScript. Anything that cannot be determined is simply null — nothing is invented.
 import { getClientIp, trustedProxyMode } from "@/lib/request-ip";
 import { getRequestLocation, geoSourceOf } from "@/lib/request-geo";
-import { completeLocationFromDatabase } from "@/server/geo/complete-location";
+import { completeLocationFromDatabase, geoDetailOf, NO_GEO_DETAIL, type GeoDetail } from "@/server/geo/complete-location";
 
-export type SignInContext = {
+export type SignInContext = GeoDetail & {
   ip: string | null;
   city: string | null;
   region: string | null;
@@ -31,6 +31,7 @@ export function captureSignInContext(headerList: Headers): SignInContext {
     timeZone: location?.timeZone ?? null,
     locationSource: location ? geoSourceOf(location) : null,
     locationResolvedAt: location ? new Date() : null,
+    ...NO_GEO_DETAIL,
   };
 }
 
@@ -39,7 +40,8 @@ export function captureSignInContext(headerList: Headers): SignInContext {
  *   1. the platform's own geo headers (Vercel / Cloudflare; read only when the trusted-proxy rule says that platform set them) — unchanged behaviour;
  *   2. the LOCAL database, looked up by the trusted-path IP only — so a request with no trustworthy IP is never geolocated, and a
  *      forged forwarded-for header (which getClientIp refuses) can never pick someone else's location. It also COMPLETES a partial platform
- *      location (a country with no city) with the fields it knows, when its answer agrees with the platform's;
+ *      location (a country with no city) with the fields it knows, and adds postal code / estimated coordinates / radius, when its answer
+ *      agrees with the platform's. What it answered is recorded in `geoStatus` either way;
  *   3. when Cloudflare is the trusted proxy and nothing above found anything: the country Cloudflare itself attached (CF-IPCountry), country only.
  * Never throws: a failure anywhere leaves the location fields null (the Users page then says "Location unavailable") and the
  * sign-in itself is unaffected.
@@ -48,17 +50,19 @@ export async function resolveSignInContext(headerList: Headers): Promise<SignInC
   const base = captureSignInContext(headerList);
   if (!base.ip) return base;
   const hadPlatformLocation = !!(base.city || base.region || base.country || base.countryCode);
+  let looked: SignInContext = { ...base, geoStatus: "database-error" };
   try {
     const done = await completeLocationFromDatabase(base.ip, base, base.locationSource);
+    looked = { ...base, ...geoDetailOf(done) };
     if (done.completedFromDatabase) {
-      return { ...base, city: done.city, region: done.region, country: done.country, countryCode: done.countryCode, timeZone: done.timeZone, locationSource: done.source, locationResolvedAt: new Date() };
+      return { ...looked, city: done.city, region: done.region, country: done.country, countryCode: done.countryCode, timeZone: done.timeZone, locationSource: done.source, locationResolvedAt: new Date() };
     }
   } catch {
     // fall through to the edge-supplied country, if any
   }
-  if (hadPlatformLocation) return base;
+  if (hadPlatformLocation) return looked;
   const edgeCountry = cloudflareCountry(headerList);
-  return edgeCountry ? { ...base, ...edgeCountry } : base;
+  return edgeCountry ? { ...looked, ...edgeCountry } : looked;
 }
 
 const CLOUDFLARE_COUNTRY_SOURCE = "Cloudflare edge country (CF-IPCountry)";

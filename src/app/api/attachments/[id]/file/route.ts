@@ -29,7 +29,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const { id } = await context.params;
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE") return NextResponse.json({ error: "Sign in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-  if (!canViewLeads(actor.role) || typeof id !== "string" || id.length === 0 || id.length > 80) return NOT_FOUND();
+  if (!canViewLeads(actor.role) || typeof id !== "string" || id.length === 0 || id.length > 80 || id.includes("\u0000")) return NOT_FOUND();
 
   const limited = await checkAccountRateLimit(actor.id, "attachment-download", RATE_LIMITS.ATTACHMENT_DOWNLOAD);
   if (!limited.allowed) {

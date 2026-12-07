@@ -18,12 +18,17 @@ import { Prisma } from "@/generated/prisma/client";
 
 const findUnique = vi.fn();
 const activityFindFirst = vi.fn();
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
-    quote: { findUnique: (...args: unknown[]) => findUnique(...args) },
-    activity: { findFirst: (...args: unknown[]) => activityFindFirst(...args) },
-  },
-}));
+vi.mock("@/lib/prisma", () => {
+  const activity = { findFirst: (...args: unknown[]) => activityFindFirst(...args) };
+  const tx = { activity, $executeRaw: async () => 0 };
+  return {
+    prisma: {
+      quote: { findUnique: (...args: unknown[]) => findUnique(...args) },
+      activity,
+      $transaction: async (fn: (client: typeof tx) => unknown) => fn(tx),
+    },
+  };
+});
 
 const transitionQuoteStatus = vi.fn();
 vi.mock("@/server/quote-status", () => ({
@@ -110,7 +115,7 @@ describe("trackBookingFormStarted — quote vanishes between the lookup and the 
     const { trackBookingFormStarted } = await import("../booking");
 
     await expect(trackBookingFormStarted("tok-1")).resolves.toBeUndefined();
-    expect(logActivity).toHaveBeenCalledWith(expect.objectContaining({ quoteId: "quote-1" }));
+    expect(logActivity).toHaveBeenCalledWith(expect.objectContaining({ quoteId: "quote-1" }), expect.anything());
   });
 
   it("quote's lead/contact vanish before the activity write (foreign key violation): resolves silently instead of throwing", async () => {

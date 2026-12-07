@@ -8,6 +8,7 @@
 // lead intake, the post-response pickup). That engine therefore lives in a plain server module, exactly as the due-task and due-sequence sweeps do (see due-work-authorization.test.ts
 // and use-server-exports.test.ts), and ONLY the five functions below are registered as actions.
 import { acceptLeadOffer as acceptImpl, getMyLeadOffer as getOfferImpl, joinLeadQueue as joinImpl, leaveLeadQueue as leaveImpl, skipLeadOffer as skipImpl } from "@/server/actions/lead-queue";
+import { requireIdArgs } from "@/server/action-args";
 
 export async function joinLeadQueue() {
   return joinImpl();
@@ -22,9 +23,11 @@ export async function getMyLeadOffer() {
 }
 
 export async function acceptLeadOffer(leadId: string) {
+  requireIdArgs(leadId);
   return acceptImpl(leadId);
 }
 
 export async function skipLeadOffer(leadId: string) {
+  requireIdArgs(leadId);
   return skipImpl(leadId);
 }

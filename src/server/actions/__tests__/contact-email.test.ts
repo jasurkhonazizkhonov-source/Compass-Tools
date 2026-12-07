@@ -26,6 +26,8 @@ let sendEmailCalls: Array<{ to: string; accountId: string }>;
 vi.mock("@/lib/dev-session", () => ({
   getCurrentAccount: vi.fn(async () => currentActor),
 }));
+// The per-account send limit needs a database counter; here it always allows (the limit itself is tested in staff-email-rate-limit.test.ts).
+vi.mock("@/server/security/rate-limit", () => ({ checkAccountRateLimit: vi.fn(async () => ({ allowed: true })), describeWait: () => "a few minutes", RATE_LIMITS: { STAFF_EMAIL_SEND: {} } }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/queries/gmail-connection", () => ({
   getGmailConnectionState: vi.fn(async () => gmailStatus),
@@ -132,20 +134,20 @@ describe("sendContactEmail — recipient must belong to the contact (security)",
 
   it("REJECTS an arbitrary address not on file for the contact — the exact injection scenario", async () => {
     const { sendContactEmail } = await import("../contacts");
-    await expect(sendContactEmail("contact-1", { to: "attacker@evil.com", subject: "Hi", body: "Hello" })).rejects.toThrow(/not one of this contact's known email addresses/);
+    await expect(sendContactEmail("contact-1", { to: "attacker@evil.com", subject: "Hi", body: "Hello" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/not one of this contact's known email addresses/) });
     expect(sendEmailCalls).toHaveLength(0);
     expect(emailLogs).toHaveLength(0);
   });
 
   it("REJECTS a mix of one valid and one invalid recipient — the whole send is refused, not partially sent", async () => {
     const { sendContactEmail } = await import("../contacts");
-    await expect(sendContactEmail("contact-1", { to: "john@example.com, attacker@evil.com", subject: "Hi", body: "Hello" })).rejects.toThrow(/attacker@evil\.com/);
+    await expect(sendContactEmail("contact-1", { to: "john@example.com, attacker@evil.com", subject: "Hi", body: "Hello" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/attacker@evil\.com/) });
     expect(sendEmailCalls).toHaveLength(0);
   });
 
   it("REJECTS sending to a DIFFERENT real contact's email through this contact's id (cross-contact injection)", async () => {
     const { sendContactEmail } = await import("../contacts");
-    await expect(sendContactEmail("contact-1", { to: "jane@example.com", subject: "Hi", body: "Hello" })).rejects.toThrow(/not one of this contact's known email addresses/);
+    await expect(sendContactEmail("contact-1", { to: "jane@example.com", subject: "Hi", body: "Hello" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/not one of this contact's known email addresses/) });
   });
 
   it("REJECTS access to a contact the actor cannot see (IDOR)", async () => {
@@ -179,7 +181,7 @@ describe("sendContactEmail — recipient must belong to the contact (security)",
   it("rejects when Gmail is not connected, before ever attempting to send", async () => {
     gmailStatus = "NOT_CONNECTED";
     const { sendContactEmail } = await import("../contacts");
-    await expect(sendContactEmail("contact-1", { to: "john@example.com", subject: "Hi", body: "Hello" })).rejects.toThrow(/Connect your Gmail/);
+    await expect(sendContactEmail("contact-1", { to: "john@example.com", subject: "Hi", body: "Hello" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/Connect your Gmail/) });
     expect(sendEmailCalls).toHaveLength(0);
   });
 
@@ -200,7 +202,7 @@ describe("sendLeadEmail — same recipient-ownership check, now via the shared c
 
   it("REJECTS an arbitrary address not belonging to the lead's contact", async () => {
     const { sendLeadEmail } = await import("../leads");
-    await expect(sendLeadEmail("lead-1", { to: "attacker@evil.com", subject: "Hi", body: "Hello" })).rejects.toThrow(/not one of this contact's known email addresses/);
+    await expect(sendLeadEmail("lead-1", { to: "attacker@evil.com", subject: "Hi", body: "Hello" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/not one of this contact's known email addresses/) });
     expect(sendEmailCalls).toHaveLength(0);
   });
 

@@ -37,7 +37,7 @@ type EnrollmentLike = {
   nextSendAt: Date | null;
   /** Why it stopped (REPLIED | UNENROLLED | CUSTOMER_UNSUBSCRIBED); only used to word an UNSUBSCRIBED enrollment. */
   stopReason?: string | null;
-  /** Why a due step has not gone out yet (CAPACITY | PROVIDER_BACKOFF); only meaningful while ACTIVE. */
+  /** Why a due step has not gone out yet (CAPACITY | PROVIDER_BACKOFF | SENDER_DEACTIVATED); only meaningful while ACTIVE. */
   waitReason?: string | null;
 };
 

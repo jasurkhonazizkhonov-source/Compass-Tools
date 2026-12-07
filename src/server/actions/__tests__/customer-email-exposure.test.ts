@@ -22,6 +22,8 @@ const CONTACT_EMAILS = [
 let visibleContacts: Set<string>;
 
 vi.mock("@/lib/dev-session", () => ({ getCurrentAccount: vi.fn(async () => actor) }));
+// The per-account send limit needs a database counter; here it always allows (the limit itself is tested in staff-email-rate-limit.test.ts).
+vi.mock("@/server/security/rate-limit", () => ({ checkAccountRateLimit: vi.fn(async () => ({ allowed: true })), describeWait: () => "a few minutes", RATE_LIMITS: { STAFF_EMAIL_SEND: {} } }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/email/crm-email", () => ({
   sendCrmEmail: vi.fn(async (p: Record<string, unknown>) => {
@@ -162,15 +164,15 @@ describe("sending: recipients are named by id, never by raw address, for a restr
 
   it("a restricted user's raw `to` is refused - it would otherwise be a way to test whether an address is on file", async () => {
     const { sendContactEmail } = await import("../contacts");
-    await expect(sendContactEmail("c1", { to: "sarah.wilson@example.com", subject: "Hello", body: "Body" })).rejects.toThrow(/Choose the recipient/);
-    await expect(sendContactEmail("c1", { to: "guess@example.com", subject: "Hello", body: "Body" })).rejects.toThrow(/Choose the recipient/);
+    await expect(sendContactEmail("c1", { to: "sarah.wilson@example.com", subject: "Hello", body: "Body" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/Choose the recipient/) });
+    await expect(sendContactEmail("c1", { to: "guess@example.com", subject: "Hello", body: "Body" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/Choose the recipient/) });
     expect(sent).toHaveLength(0);
   });
 
   it("an id belonging to ANOTHER customer is refused, so ids cannot be used to read other customers' addresses", async () => {
     visibleContacts = new Set(["c1", "c2"]);
     const { sendContactEmail } = await import("../contacts");
-    await expect(sendContactEmail("c1", { recipientIds: ["ce2"], subject: "Hello", body: "Body" })).rejects.toThrow(/not available/);
+    await expect(sendContactEmail("c1", { recipientIds: ["ce2"], subject: "Hello", body: "Body" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/not available/) });
     expect(sent).toHaveLength(0);
   });
 
@@ -185,7 +187,7 @@ describe("sending: recipients are named by id, never by raw address, for a restr
 
   it("sendLeadEmail follows the same rules", async () => {
     const { sendLeadEmail } = await import("../leads");
-    await expect(sendLeadEmail("lead-1", { to: "sarah.wilson@example.com", subject: "S", body: "B" })).rejects.toThrow(/Choose the recipient/);
+    await expect(sendLeadEmail("lead-1", { to: "sarah.wilson@example.com", subject: "S", body: "B" })).resolves.toEqual({ ok: false, error: expect.stringMatching(/Choose the recipient/) });
     expect(sent).toHaveLength(0);
   });
 });

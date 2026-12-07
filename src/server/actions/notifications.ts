@@ -7,6 +7,7 @@ import { getRecentNotifications, getUnreadNotificationCount } from "@/server/que
 import { canViewGetInTouch, canViewSystemHealth } from "@/lib/permissions";
 import { ensureInquiryNotifications } from "@/server/admin-notifications";
 import { evaluateHealthThrottled } from "@/server/system/health-monitor";
+import { requireIdArgs } from "@/server/action-args";
 
 // All three actions below deliberately ignore any client-supplied account/
 // notification-ownership claim and re-derive the actor from the session
@@ -38,6 +39,7 @@ export async function fetchMyNotifications() {
 }
 
 export async function markNotificationRead(notificationId: string) {
+  requireIdArgs(notificationId);
   const actor = await getCurrentAccount();
   if (!actor) return;
   // updateMany (not update) so a notificationId belonging to another

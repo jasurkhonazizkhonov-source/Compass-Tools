@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { buildBaseCsp, buildNonceCsp, newNonce, SONNER_STYLE_HASH } from "@/lib/csp";
+import { buildBaseCsp, buildNonceCsp, newNonce, SONNER_STYLE_HASH, EMPTY_STYLE_HASH } from "@/lib/csp";
 
 // Card-handling pages (the customer's card entry under /quote/* and every
 // signed-in CRM page) get a strict per-request-nonce script policy; everything
@@ -47,8 +47,8 @@ describe("policies", () => {
     const directive = (csp: string, name: string) => csp.split("; ").find((d) => d.startsWith(name + " "));
     const base = buildBaseCsp();
     const nonce = buildNonceCsp("abc123==");
-    expect(directive(base, "style-src")).toBe(`style-src 'self' ${SONNER_STYLE_HASH} https://accounts.google.com`);
-    expect(directive(nonce, "style-src")).toBe(`style-src 'self' 'nonce-abc123==' ${SONNER_STYLE_HASH}`);
+    expect(directive(base, "style-src")).toBe(`style-src 'self' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH} https://accounts.google.com`);
+    expect(directive(nonce, "style-src")).toBe(`style-src 'self' 'nonce-abc123==' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH}`);
     for (const csp of [base, nonce]) {
       expect(directive(csp, "style-src")).not.toContain("unsafe-inline");
       expect(directive(csp, "style-src-attr")).toBe("style-src-attr 'unsafe-inline'");
@@ -125,6 +125,11 @@ describe("the one third-party stylesheet that is hash-pinned", () => {
     const hash = `'sha256-${createHash("sha256").update(css, "utf8").digest("base64")}'`;
     expect(hash).toBe(SONNER_STYLE_HASH);
   });
+
+  it("EMPTY_STYLE_HASH is the SHA-256 of nothing: it allows the still-empty element sonner appends, and no stylesheet with any content", () => {
+    expect(EMPTY_STYLE_HASH).toBe(`'sha256-${createHash("sha256").update("", "utf8").digest("base64")}'`);
+    expect(EMPTY_STYLE_HASH).not.toBe(SONNER_STYLE_HASH);
+  });
 });
 
 describe("the dynamic public pages get the strict policy too", () => {
@@ -171,12 +176,12 @@ describe("the sign-in page gets the strict policy too", () => {
     const nonceOf = (csp: string) => /'nonce-([^']+)'/.exec(csp)![1];
     const login = (await proxy(req("/login"))).headers.get("content-security-policy")!;
     // No 'unsafe-inline' even here: Google's script copies the nonce of its own tag onto the inline <style> it adds (the tag gets this request's nonce, see google-sign-in-button.test).
-    expect(styleSrc(login)).toBe(`style-src 'self' 'nonce-${nonceOf(login)}' ${SONNER_STYLE_HASH} https://accounts.google.com`);
+    expect(styleSrc(login)).toBe(`style-src 'self' 'nonce-${nonceOf(login)}' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH} https://accounts.google.com`);
     expect(styleSrc(login)).not.toContain("unsafe-inline");
     expect(login).toMatch(/script-src 'self' 'nonce-[^']+' 'strict-dynamic'/); // and the SCRIPT policy of that page is still strict
-    expect(styleSrc(buildNonceCsp("n"))).toBe(`style-src 'self' 'nonce-n' ${SONNER_STYLE_HASH}`);
+    expect(styleSrc(buildNonceCsp("n"))).toBe(`style-src 'self' 'nonce-n' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH}`);
     const quote = (await proxy(req("/quote/x/book"))).headers.get("content-security-policy")!;
-    expect(styleSrc(quote)).toBe(`style-src 'self' 'nonce-${nonceOf(quote)}' ${SONNER_STYLE_HASH}`);
+    expect(styleSrc(quote)).toBe(`style-src 'self' 'nonce-${nonceOf(quote)}' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH}`);
     expect(styleSrc(quote)).not.toContain("accounts.google.com"); // Google's stylesheet is for the sign-in page only
     // and the policy still loads nothing from anywhere unexpected
     const hosts = [...new Set(buildNonceCsp("n", false, { googleSignIn: true }).match(/https:\/\/[a-z0-9.-]+/g) ?? [])].sort();

@@ -28,13 +28,13 @@ const ctxFor = async (headers: Record<string, string>) => {
 const IP = { "cf-connecting-ip": "203.0.113.42" };
 
 describe("resolveSignInContext behind Cloudflare", () => {
-  it("full Cloudflare location: used as is, labelled as Cloudflare's, and the local database is not even asked", async () => {
+  it("full Cloudflare location: used as is and labelled as Cloudflare's; a database that names another city adds nothing", async () => {
     const asked = vi.fn(async () => LOCAL_DB);
     lookup = asked;
     const ctx = await ctxFor({ ...IP, "cf-ipcountry": "AU", "cf-ipcity": "Sydney", "cf-region": "New South Wales", "cf-region-code": "NSW", "cf-timezone": "Australia/Sydney" });
     expect(ctx).toMatchObject({ ip: "203.0.113.42", city: "Sydney", region: "New South Wales", country: "Australia", countryCode: "AU", timeZone: "Australia/Sydney", locationSource: "Cloudflare edge geolocation (approximate)" });
     expect(ctx.locationResolvedAt).toBeInstanceOf(Date);
-    expect(asked).not.toHaveBeenCalled();
+    expect(ctx).toMatchObject({ latitude: null, longitude: null, postalCode: null, geoStatus: "disagrees" });
   });
 
   it("partial Cloudflare location (city + country only): kept, the rest stays null - nothing is borrowed from elsewhere", async () => {
@@ -101,29 +101,25 @@ describe("resolveSignInContext behind Cloudflare", () => {
     expect(ctx).toMatchObject({ city: null, region: null, country: "Germany", countryCode: "DE", locationSource: "Vercel edge geolocation (approximate)" });
   });
 
-  it("a platform location that already names a city is kept exactly as supplied and the database is not asked", async () => {
+  it("a platform location that already names a city is kept exactly as supplied, whatever the database says", async () => {
     vi.stubEnv("TRUSTED_PROXY", "vercel");
     const asked = vi.fn(async () => LOCAL_DB);
     lookup = asked;
     const ctx = await ctxFor({ "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-country": "US", "x-vercel-ip-city": "Los%20Angeles" });
-    expect(ctx).toMatchObject({ city: "Los Angeles", countryCode: "US", locationSource: "Vercel edge geolocation (approximate)" });
-    expect(asked).not.toHaveBeenCalled();
+    expect(ctx).toMatchObject({ city: "Los Angeles", countryCode: "US", locationSource: "Vercel edge geolocation (approximate)", latitude: null, geoStatus: "disagrees" });
   });
 
-  it("coordinates are never part of what is returned or stored", async () => {
+  it("coordinates come only from the local database, never from a request header", async () => {
     lookup = async () => LOCAL_DB; // the database knows latitude/longitude
     const ctx = await ctxFor({ ...IP, "cf-iplatitude": "-33.9", "cf-iplongitude": "151.2" });
-    expect(Object.keys(ctx).join()).not.toMatch(/lat|lon/i);
-    // locationResolvedAt is `new Date()`: serialised, its seconds.milliseconds (e.g. "...:08.712Z") can contain "8.7", "50.1" or "33.9" by chance (roughly 1 run in 75, which is
-    // how this failed CI on 2026-11-23). A timestamp is not a coordinate, so it is left out of the text that is searched.
-    const { locationResolvedAt, ...withoutTimestamp } = ctx;
-    expect(locationResolvedAt === null || locationResolvedAt instanceof Date).toBe(true);
-    expect(JSON.stringify(withoutTimestamp)).not.toMatch(/50\.1|8\.7|33\.9|151\.2/);
+    expect(ctx).toMatchObject({ latitude: 50.1, longitude: 8.7, geoStatus: "resolved" });
+    lookup = async () => ({ status: "unresolved", reason: "not-found" });
+    expect(await ctxFor({ ...IP, "cf-iplatitude": "-33.9", "cf-iplongitude": "151.2" })).toMatchObject({ latitude: null, longitude: null });
   });
 });
 
 describe("resolveSignInContext - who is believed (every address below is a documentation range)", () => {
-  const NOTHING = { ip: null, city: null, region: null, country: null, countryCode: null, timeZone: null, locationSource: null, locationResolvedAt: null };
+  const NOTHING = { ip: null, city: null, region: null, country: null, countryCode: null, timeZone: null, locationSource: null, locationResolvedAt: null, postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null, geoStatus: null };
   const FORGED_EDGE = { "cf-connecting-ip": "203.0.113.42", "cf-ipcountry": "DE", "cf-ipcity": "Berlin", "cf-region": "Berlin", "x-forwarded-for": "198.51.100.9", "x-real-ip": "198.51.100.8", "x-vercel-forwarded-for": "198.51.100.7", "x-vercel-ip-city": "Paris", "x-vercel-ip-country": "FR" };
 
   it("no trusted proxy configured: NO header is believed - no address, no location, and the local database is never asked", async () => {

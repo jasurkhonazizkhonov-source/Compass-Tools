@@ -3,6 +3,7 @@ import { checkPublicRateLimit, RATE_LIMITS } from "@/server/security/rate-limit"
 import { maskEmail, unsubscribeResponse } from "@/server/unsubscribe-page";
 import { normalizeUnsubscribeReason } from "@/lib/unsubscribe-reasons";
 import { readLimitedForm } from "@/server/security/read-limited-form";
+import { isSameOriginPost } from "@/server/security/same-origin-post";
 
 // The public unsubscribe page for MARKETING email (see buildMarketingCampaignEmail).
 // The link in every marketing email is this URL with an opaque, unguessable
@@ -25,25 +26,6 @@ import { readLimitedForm } from "@/server/security/read-limited-form";
 
 const NO_TOKEN_FIELD = "token";
 
-/**
- * Same-origin check for the form POST. The page sets Referrer-Policy: no-referrer so the token
- * never leaves in a Referer header — and a browser then sends "Origin: null" even for a
- * same-origin form post, so Origin alone cannot be the test. The browser's own, unforgeable
- * Fetch-Metadata header is: Sec-Fetch-Site must be same-origin (or none). When a client sends
- * no Fetch-Metadata at all, fall back to Origin: absent is allowed, present must match the host.
- */
-function isSameOriginPost(req: Request): boolean {
-  const site = req.headers.get("sec-fetch-site");
-  if (site) return site === "same-origin" || site === "none";
-  const origin = req.headers.get("origin");
-  if (!origin) return true;
-  try {
-    return new URL(origin).host === (req.headers.get("host") ?? new URL(req.url).host);
-  } catch {
-    return false;
-  }
-}
-
 async function rateLimited(req: Request, endpoint: string) {
   const check = await checkPublicRateLimit(req.headers, endpoint, RATE_LIMITS.UNSUBSCRIBE);
   return check.allowed ? null : unsubscribeResponse({ kind: "rate-limited" }, { "Retry-After": String(check.retryAfterSeconds) });
@@ -56,6 +38,7 @@ export async function GET(req: Request) {
 
   const token = new URL(req.url).searchParams.get("token");
   if (!token) return unsubscribeResponse({ kind: "missing" });
+  if (token.includes("\u0000")) return unsubscribeResponse({ kind: "invalid" }); // no such token, and the database refuses a null byte
 
   try {
     const subscriber = await prisma.subscriber.findUnique({
@@ -110,7 +93,7 @@ export async function POST(req: Request) {
   const limitedForm = await readLimitedForm(req);
   // A mailbox provider's one-click request: the marker in the body AND the token in the URL (nothing else qualifies, so a form post is never mistaken for it).
   const queryToken = new URL(req.url).searchParams.get("token");
-  if (limitedForm.ok && queryToken && limitedForm.form.get("List-Unsubscribe") === "One-Click") return oneClickUnsubscribe(queryToken);
+  if (limitedForm.ok && queryToken && limitedForm.form.get("List-Unsubscribe") === "One-Click") return oneClickUnsubscribe(queryToken.replaceAll("\u0000", " "));
 
   // The form is only ever posted from this page. Refuse a request that did not come from it
   // (the token is a capability, this is defence in depth).
@@ -121,6 +104,7 @@ export async function POST(req: Request) {
   const form = limitedForm.form;
   const token = form.get(NO_TOKEN_FIELD);
   if (typeof token !== "string" || !token) return unsubscribeResponse({ kind: "missing" });
+  if (token.includes("\u0000")) return unsubscribeResponse({ kind: "invalid" });
 
   const reason = normalizeUnsubscribeReason({ category: form.get("reason"), text: form.get("comment") });
 

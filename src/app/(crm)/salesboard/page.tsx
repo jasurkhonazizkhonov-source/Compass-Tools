@@ -12,6 +12,7 @@ import { PeriodKpi } from "@/components/crm/period-kpi";
 import { formatMoney } from "@/lib/currency";
 import { resolveReportRange } from "@/lib/pay-period";
 import { toSalesRange } from "@/server/queries/sales-range";
+import { cleanSearchParams } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ export default async function SalesboardPage({ searchParams }: { searchParams: S
   const current = await getCurrentAccount();
   if (!canViewSalesboard(current?.role)) notFound();
 
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const range = resolveReportRange({ period: one(sp.period), from: one(sp.from), to: one(sp.to), payPeriod: one(sp.payPeriod) });
 
   const rows = await getSalesboard(current, toSalesRange(range));

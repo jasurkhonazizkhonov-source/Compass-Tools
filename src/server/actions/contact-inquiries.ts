@@ -11,7 +11,9 @@ import { sendEmail } from "@/server/email/service";
 import { buildSequenceEmail } from "@/server/email/templates";
 import type { InquirySource, InquiryStatus } from "@/generated/prisma/client";
 import { INQUIRY_SOURCE_META } from "@/lib/inquiry-source";
+import type { EmailSendAnswer } from "@/lib/email-composer";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
+import { optionalIdArgs, requireIdArgs, requireTextArgs } from "@/server/action-args";
 
 /** Admin-only, same assertAdmin() pattern as accounts.ts — Get in Touch is
  * explicitly admin-only per Part 9's spec (unlike most CRM resources, no
@@ -43,6 +45,7 @@ function revalidateInquiry(source: InquirySource, inquiryId?: string) {
 }
 
 export async function markInquiryRead(inquiryId: string, source: InquirySource) {
+  requireIdArgs(inquiryId);
   const admin = await assertAdmin();
   await assertInquiryAccess(admin.companyId, inquiryId, source);
   await prisma.contactInquiry.updateMany({
@@ -55,6 +58,7 @@ export async function markInquiryRead(inquiryId: string, source: InquirySource) 
 const STATUS_VALUES = ["NEW", "IN_PROGRESS", "REPLIED", "RESOLVED", "CLOSED"] as const;
 
 export async function updateInquiryStatus(inquiryId: string, status: InquiryStatus, source: InquirySource) {
+  requireIdArgs(inquiryId);
   const admin = await assertAdmin();
   z.enum(STATUS_VALUES).parse(status);
   await assertInquiryAccess(admin.companyId, inquiryId, source);
@@ -63,6 +67,8 @@ export async function updateInquiryStatus(inquiryId: string, status: InquiryStat
 }
 
 export async function assignInquiry(inquiryId: string, assignedAdminId: string | null, source: InquirySource) {
+  requireIdArgs(inquiryId);
+  optionalIdArgs(assignedAdminId);
   const admin = await assertAdmin();
   await assertInquiryAccess(admin.companyId, inquiryId, source);
   if (assignedAdminId) {
@@ -74,6 +80,8 @@ export async function assignInquiry(inquiryId: string, assignedAdminId: string |
 }
 
 export async function addInquiryNote(inquiryId: string, body: string, source: InquirySource) {
+  requireIdArgs(inquiryId);
+  requireTextArgs(body);
   const admin = await assertAdmin();
   const trimmed = body.trim();
   if (!trimmed) throw new Error("Note cannot be empty");
@@ -107,12 +115,13 @@ const inquiryEmailSchema = z.object({
  * always re-read from the inquiry row itself — but both paths are equally
  * safe against sending to an attacker-controlled address today.
  */
-export async function sendInquiryEmail(inquiryId: string, input: z.infer<typeof inquiryEmailSchema>, source: InquirySource) {
+export async function sendInquiryEmail(inquiryId: string, input: z.infer<typeof inquiryEmailSchema>, source: InquirySource): Promise<EmailSendAnswer> {
+  requireIdArgs(inquiryId);
   const admin = await assertAdmin();
   const data = inquiryEmailSchema.parse(input);
   z.enum(SOURCE_VALUES).parse(source);
   const limit = await checkAccountRateLimit(admin.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
-  if (!limit.allowed) throw new Error(`Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.`);
+  if (!limit.allowed) return { ok: false, error: `Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.` };
 
   const inquiry = await prisma.contactInquiry.findFirst({
     where: { id: inquiryId, companyId: admin.companyId, source },
@@ -122,10 +131,10 @@ export async function sendInquiryEmail(inquiryId: string, input: z.infer<typeof 
 
   const gmailStatus = await getGmailConnectionState(admin.id);
   if (gmailStatus === "REVOKED") {
-    throw new Error("Your Gmail connection needs to be reconnected before you can send email. Go to your account menu to reconnect.");
+    return { ok: false, error: "Your Gmail connection needs to be reconnected before you can send email. Go to your account menu to reconnect." };
   }
   if (gmailStatus !== "CONNECTED") {
-    throw new Error("Connect your Gmail account before sending email. Go to your account menu to connect Gmail.");
+    return { ok: false, error: "Connect your Gmail account before sending email. Go to your account menu to connect Gmail." };
   }
 
   const company = await getCompanyForAccountId(admin.id);
@@ -159,7 +168,7 @@ export async function sendInquiryEmail(inquiryId: string, input: z.infer<typeof 
   });
 
   if (!result.ok) {
-    throw new Error(result.error || "Failed to send email");
+    return { ok: false, error: result.error || "Failed to send email" };
   }
 
   revalidateInquiry(source, inquiryId);
@@ -171,6 +180,7 @@ export async function sendInquiryEmail(inquiryId: string, input: z.infer<typeof 
  * file. Cascades to the inquiry's own InquiryNote rows and any
  * Notification pointing at it (schema onDelete: Cascade). */
 export async function deleteInquiry(inquiryId: string, source: InquirySource) {
+  requireIdArgs(inquiryId);
   const admin = await assertAdmin();
   await assertInquiryAccess(admin.companyId, inquiryId, source);
   await prisma.contactInquiry.delete({ where: { id: inquiryId } });

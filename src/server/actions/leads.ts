@@ -5,25 +5,34 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { logActivity } from "@/server/activity-log";
+import { safeErrorTag } from "@/lib/safe-error-log";
+import { offerAddressesToSubscribers } from "@/server/subscriber-opt-in";
+import type { SubscribeOutcome } from "@/lib/subscriber-opt-in";
 import { flexibilityDaysAfterToggle } from "@/lib/date-flexibility";
 import { distributeNewWebsiteLead } from "@/server/actions/lead-queue";
 import { addContactPhone, addContactEmail } from "@/server/actions/contacts";
 import { searchContacts } from "@/server/queries/contacts";
-import { canReassignLeads, canDeleteLead, canChangeBookedLeadStatus, canEditContactDetails } from "@/lib/permissions";
+import { canReassignLeads, canDeleteLead, canChangeBookedLeadStatus, canEditContactDetails, canViewLeads, canViewContacts } from "@/lib/permissions";
 import { leadVisibilityWhere, contactVisibilityWhere } from "@/server/visibility";
 import { sendLeadReassignmentEmails } from "@/server/reassignment-email";
 import { applyLeadStatusChange } from "@/server/lead-status-change";
 import { runAfterResponse } from "@/lib/run-after-response";
 import { storageKeysForLeads, purgeStorageObjects } from "@/server/attachments/cleanup";
 import { sendCrmEmail } from "@/server/email/crm-email";
+import { isExpectedActionError } from "@/lib/expected-action-error";
+import type { EmailSendAnswer } from "@/lib/email-composer";
 import { getEmailViewer, resolveSendRecipients } from "@/server/privacy/customer-email";
-import { maskCustomerEmail } from "@/lib/customer-email-mask";
 import { normalizePhoneNumberWithRecovery, phoneCountryMismatch, isSupportedCountry, type CountryCode } from "@/lib/phone";
 import { duplicateContactWhere } from "@/lib/contact-matching";
 import { leadSegmentsSchema, mirrorFromSegments } from "@/lib/lead-itinerary";
 import { resolveContactForNewLead } from "@/server/contact-resolution";
 import { Prisma, type LeadStatus } from "@/generated/prisma/client";
 import { isSerializationConflict } from "@/server/serialization-conflict";
+import { findProtectedRecords, hasProtectedRecords, lockForDeletion, protectedRecordsMessage } from "@/server/deletion-guard";
+import { preserveSequenceOptOuts } from "@/server/email-opt-out";
+import { optionalIdArgs, optionalTextArgs, requireIdArgs, requireTextArgs } from "@/server/action-args";
+import { assertAreaAccess } from "@/server/area-access";
+import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 
 const createLeadSchema = z
   .object({
@@ -70,6 +79,8 @@ const createLeadSchema = z
     referredByContactId: z.string().optional(),
     priority: z.enum(["LOW", "MEDIUM", "HIGH"]),
     assignedAgentId: z.string().optional(),
+    // "Add this email address to the subscribers list": only a real true means yes (see offerAddressesToSubscribers for what is never overridden).
+    addToSubscribers: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (!data.contactId && !data.email.trim()) {
@@ -111,9 +122,12 @@ export type CreateLeadInput = z.infer<typeof createLeadSchema>;
 // NewLeadDialog — resolves the viewer server-side (never trust a
 // client-supplied viewer) and delegates to the visibility-scoped query.
 export async function searchContactsForReferralAction(query: string, excludeContactId?: string) {
+  requireTextArgs(query);
+  optionalIdArgs(excludeContactId);
   const actor = await getCurrentAccount();
-  const viewer = actor ? { id: actor.id, role: actor.role, companyId: actor.companyId } : null;
-  return searchContacts(query, viewer, excludeContactId);
+  // A network endpoint: the page that renders the search field being protected is not enough.
+  if (!actor || !(canViewContacts(actor.role) || canViewLeads(actor.role))) return [];
+  return searchContacts(query, { id: actor.id, role: actor.role, companyId: actor.companyId }, excludeContactId);
 }
 
 // Matches on BOTH the normalized (E.164) form of the incoming phone AND
@@ -129,26 +143,23 @@ export async function searchContactsForReferralAction(query: string, excludeCont
 // one's "possible duplicate" flow and (via resolveContactForNewLead below)
 // let a lead get silently attached to another company's Contact entirely.
 export async function findDuplicateContact(phone: string, email: string | undefined) {
+  requireTextArgs(phone);
+  optionalTextArgs(email);
   const orConditions = duplicateContactWhere(phone, email);
   if (orConditions.length === 0) return null;
   const actor = await getCurrentAccount();
-  if (!actor) return null;
+  if (!actor || !(canViewLeads(actor.role) || canViewContacts(actor.role))) return null;
 
-  const found = await prisma.contact.findFirst({
+  // The match is company-wide on purpose (a new lead for an existing customer attaches to that customer), so the caller may well not be allowed to see the
+  // record. Return ONLY what the New Lead dialog needs: who owns the customer (the new lead goes to them, see createLead's "ownerIsDifferentAgent" rule) and,
+  // only when this caller may see the customer, the name. This is a network-callable action: anything more would be readable by anyone who knows one number.
+  const match = await prisma.contact.findFirst({
     where: { companyId: actor.companyId, OR: orConditions },
-    include: {
-      leads: { include: { departureAirport: true, arrivalAirport: true } },
-      // Pass 7 — the New Lead dialog needs the owner's identity (not just
-      // that a match exists) to show an accurate, specific warning about
-      // what will actually happen to this new lead's ownership (see
-      // createLead's own "ownerIsDifferentAgent" comment for the exact
-      // rule this message must describe truthfully).
-      owner: { select: { id: true, fullName: true } },
-    },
+    select: { id: true, firstName: true, lastName: true, owner: { select: { id: true, fullName: true } } },
   });
-  // The match is shown to the agent only as "this customer already exists"; a restricted viewer never gets the stored address back.
-  if (found && (await getEmailViewer(actor)).restricted) return { ...found, primaryEmail: found.primaryEmail ? maskCustomerEmail(found.primaryEmail) : null };
-  return found;
+  if (!match) return null;
+  const mayView = !!(await prisma.contact.findFirst({ where: { id: match.id, ...contactVisibilityWhere(actor) }, select: { id: true } }));
+  return { firstName: mayView ? match.firstName : null, lastName: mayView ? match.lastName : null, owner: match.owner };
 }
 
 export async function createLead(input: CreateLeadInput) {
@@ -160,19 +171,32 @@ export async function createLead(input: CreateLeadInput) {
   // (proxy.ts gates every CRM route), so a missing actor here means the
   // session lapsed mid-request, not a legitimate anonymous submission.
   if (!actor) throw new Error("Not authenticated");
+  assertAreaAccess(actor, "leads");
 
   let contactId = parsed.contactId;
   let isNewContact = false;
 
   // A pre-selected contactId ("New Lead for Customer" from a Contact's own
-  // page) is still client-supplied — confirm it actually belongs to the
-  // actor's own company before reusing it, same as any other cross-company
-  // IDOR check in this codebase. Never trust that the UI would only ever
-  // have offered a same-company contact to select from.
+  // page) is still client-supplied — it must be a contact this user may open,
+  // the same rule that page applies (which also keeps it inside the actor's
+  // company). Being in the same company is not enough: a new lead is a write
+  // on that customer. An existing customer found by phone or email below is a
+  // different path: there the caller knows the customer's own details and the
+  // lead goes to the customer's owner.
   if (contactId) {
-    const targetContact = await prisma.contact.findUnique({ where: { id: contactId }, select: { companyId: true } });
-    if (!targetContact || targetContact.companyId !== actor.companyId) {
+    const targetContact = await prisma.contact.findFirst({ where: { id: contactId, ...contactVisibilityWhere(actor) }, select: { id: true } });
+    if (!targetContact) {
       throw new Error("Contact not found");
+    }
+  }
+
+  // The referrer's name is shown on the lead afterwards, so naming one is a
+  // read of that contact: only a contact the search field could have offered.
+  // Checked before anything is created.
+  if (parsed.source === "REFERRAL" && parsed.referredByContactId) {
+    const referrer = await prisma.contact.findFirst({ where: { id: parsed.referredByContactId, ...contactVisibilityWhere(actor) }, select: { id: true } });
+    if (!referrer) {
+      throw new Error("Referring contact not found");
     }
   }
 
@@ -367,6 +391,23 @@ export async function createLead(input: CreateLeadInput) {
     }
   }
 
+  // The lead is saved; offering the address to the subscribers list is a separate step that can fail or decline (an earlier unsubscribe is never undone) without touching it.
+  let subscription: SubscribeOutcome | { error: string } | undefined;
+  if (parsed.addToSubscribers === true) {
+    try {
+      const customer = await prisma.contact.findUnique({ where: { id: contactId }, select: { companyId: true, primaryEmail: true, emails: { select: { email: true }, orderBy: { isPrimary: "desc" }, take: 1 } } });
+      // The address typed on the form, or (for a lead on an existing customer) the customer's own primary address on file.
+      const address = parsed.email.trim() || customer?.primaryEmail || customer?.emails[0]?.email || null;
+      if (customer && actor) {
+        subscription = await offerAddressesToSubscribers({ companyId: customer.companyId, addresses: [address], source: "crm_new_lead", actorId: actor.id, entity: { type: "Lead", id: lead.id } });
+        revalidatePath("/subscriptions");
+      }
+    } catch (err) {
+      console.error(`createLead: subscribers step failed (${safeErrorTag(err)})`);
+      subscription = { error: "The lead was created, but the address could not be added to the subscribers list." };
+    }
+  }
+
   revalidatePath("/leads");
   revalidatePath("/dashboard");
   revalidatePath(`/contacts/${contactId}`);
@@ -374,6 +415,7 @@ export async function createLead(input: CreateLeadInput) {
   return {
     leadId: lead.id,
     contactId,
+    ...(subscription ? { subscription } : {}),
     autoAssignedToOwner: ownerIsDifferentAgent ? { id: matchedContact!.ownerId!, name: matchedContact!.owner!.fullName } : undefined,
   };
 }
@@ -388,6 +430,7 @@ const DELETE_LEAD_DENIAL = "You are not authorized to delete this lead";
  * other leads.
  */
 export async function deleteLead(leadId: string) {
+  requireIdArgs(leadId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canDeleteLead(actor.role)) {
     await logAuditDenial("LEAD_DELETE_DENIED", "Lead", leadId, actor?.id, "MISSING_PERMISSION");
@@ -409,7 +452,28 @@ export async function deleteLead(leadId: string) {
 
   // The database cascade removes the Lead's attachment rows; read their object keys first so the stored files are removed too.
   const attachmentKeys = await storageKeysForLeads({ leadId: lead.id });
-  await prisma.lead.delete({ where: { id: lead.id } });
+  // The check and the delete are one transaction with the affected rows locked: a booking signed at this very moment is either seen here or cannot be made.
+  const kept = await prisma.$transaction(async (tx) => {
+    await lockForDeletion(tx, { leadId: lead.id });
+    const records = await findProtectedRecords(tx, { leadId: lead.id });
+    if (hasProtectedRecords(records)) return records;
+    await preserveSequenceOptOuts(tx, { leadId: lead.id }); // an unsubscribe request outlives the lead it arrived through
+    await tx.lead.delete({ where: { id: lead.id } });
+    return null;
+  });
+  if (kept) {
+    await prisma.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action: "LEAD_DELETE_BLOCKED",
+        entityType: "Lead",
+        entityId: lead.id,
+        metadata: { reason: "PROTECTED_RECORDS", bookings: kept.bookings.map((b) => b.reference), signedQuotes: kept.signedQuotes.map((q) => q.number), signedForms: kept.signedForms, paymentCards: kept.paymentCards, paymentCharges: kept.paymentCharges },
+      },
+    });
+    // Returned, not thrown: production hides the text of a thrown action error, and the person must be told why.
+    return { error: protectedRecordsMessage("lead", kept) };
+  }
   await purgeStorageObjects(attachmentKeys, { actorId: actor.id, reason: "LEAD_DELETED", leadId: lead.id, contactId: lead.contactId });
 
   await prisma.auditLog.create({
@@ -432,7 +496,11 @@ async function logAuditDenial(action: string, entityType: string, entityId: stri
 }
 
 export async function updateLeadStatus(leadId: string, toStatus: LeadStatus, note?: string) {
+  requireIdArgs(leadId);
+  requireTextArgs(toStatus);
+  optionalTextArgs(note);
   const actor = await getCurrentAccount();
+  assertAreaAccess(actor, "leads");
   const visible = await prisma.lead.findFirst({ where: { id: leadId, ...leadVisibilityWhere(actor) }, select: { id: true } });
   if (!visible) throw new Error("Lead not found");
 
@@ -517,8 +585,10 @@ const updatableLeadFields = z.object({
 });
 
 export async function updateLeadField(leadId: string, patch: z.infer<typeof updatableLeadFields>) {
+  requireIdArgs(leadId);
   const data = updatableLeadFields.parse(patch);
   const actor = await getCurrentAccount();
+  assertAreaAccess(actor, "leads");
   const existing = await prisma.lead.findFirst({
     where: { id: leadId, ...leadVisibilityWhere(actor) },
     select: { id: true, assignedAgentId: true, dateFlexibilityDays: true },
@@ -596,8 +666,10 @@ export async function updateLeadField(leadId: string, patch: z.infer<typeof upda
  * other meaningful edit.
  */
 export async function setLeadSegments(leadId: string, segments: z.infer<typeof leadSegmentsSchema>) {
+  requireIdArgs(leadId);
   const data = leadSegmentsSchema.parse(segments);
   const actor = await getCurrentAccount();
+  assertAreaAccess(actor, "leads");
   const existing = await prisma.lead.findFirst({
     where: { id: leadId, ...leadVisibilityWhere(actor) },
     select: { id: true, contactId: true, tripType: true },
@@ -638,13 +710,15 @@ export async function setLeadSegments(leadId: string, segments: z.infer<typeof l
 }
 
 /**
- * Reassigns a single lead's owner. Claiming a currently-UNASSIGNED lead is
- * always allowed (that's normal lead-claiming, not reassignment). Moving a
- * lead AWAY from an existing owner to someone else requires
- * canReassignLeads — permission is verified here, server-side, regardless
- * of what the calling UI does or does not show.
+ * Reassigns a single lead's owner. Moving a lead AWAY from an existing owner
+ * to someone else requires canReassignLeads. Without that permission a user
+ * may only claim, for themselves, a currently-UNASSIGNED lead that they can
+ * already see in the Leads area. Permission is verified here, server-side,
+ * regardless of what the calling UI does or does not show.
  */
 export async function reassignLead(leadId: string, newOwnerId: string, reason?: string) {
+  requireIdArgs(leadId, newOwnerId);
+  optionalTextArgs(reason);
   const actor = await getCurrentAccount();
   if (!actor) throw new Error("Not authenticated");
   const lead = await prisma.lead.findUniqueOrThrow({
@@ -661,7 +735,7 @@ export async function reassignLead(leadId: string, newOwnerId: string, reason?: 
   }
   // A Manager works only within their own team: they cannot hand off (or even
   // address) a lead outside it by guessing an id. Admin keeps company-wide
-  // reach; other roles keep their existing rule (only claiming an unowned lead).
+  // reach; other roles are limited below.
   if (actor.role === "MANAGER") {
     const inScope = await prisma.lead.findFirst({ where: { id: leadId, ...leadVisibilityWhere(actor) }, select: { id: true } });
     if (!inScope) throw new Error("Lead not found");
@@ -670,6 +744,17 @@ export async function reassignLead(leadId: string, newOwnerId: string, reason?: 
   const previousOwner = lead.assignedAgent;
   if (previousOwner && previousOwner.id !== newOwnerId && !canReassignLeads(actor.role)) {
     throw new Error("You are not authorized to reassign this lead");
+  }
+  // An unowned lead is not free for the taking: owning it opens the customer
+  // to the new owner. Somebody without the reassign permission may claim it
+  // only for themselves and only if they can already see it - otherwise any
+  // signed-in user who knew a lead's id (a queue offer, say) could take it.
+  if (!previousOwner && !canReassignLeads(actor.role)) {
+    const claimable =
+      newOwnerId === actor.id &&
+      canViewLeads(actor.role) &&
+      !!(await prisma.lead.findFirst({ where: { id: leadId, ...leadVisibilityWhere(actor) }, select: { id: true } }));
+    if (!claimable) throw new Error("You are not authorized to reassign this lead");
   }
 
   const newOwner = await prisma.account.findUnique({ where: { id: newOwnerId }, select: { id: true, fullName: true, status: true, companyId: true, accountsVisible: true } });
@@ -856,6 +941,7 @@ export async function reassignLead(leadId: string, newOwnerId: string, reason?: 
 // verifying access against the note's ACTUAL lead/contact, looked up from
 // the database, never from a caller-supplied value.
 async function assertNoteTargetAccess(actor: Awaited<ReturnType<typeof getCurrentAccount>>, target: { contactId?: string | null; leadId?: string | null }) {
+  assertAreaAccess(actor, target.leadId ? "leads" : "contacts");
   if (target.leadId) {
     const visible = await prisma.lead.findFirst({ where: { id: target.leadId, ...leadVisibilityWhere(actor) }, select: { id: true } });
     if (!visible) throw new Error("Lead not found");
@@ -868,8 +954,16 @@ async function assertNoteTargetAccess(actor: Awaited<ReturnType<typeof getCurren
 }
 
 export async function addNote(params: { contactId?: string; leadId?: string; body: string }) {
+  optionalIdArgs(params?.contactId, params?.leadId);
+  requireTextArgs(params?.body);
   const actor = await getCurrentAccount();
   await assertNoteTargetAccess(actor, params);
+  // With both ids, the access check above covers only the lead: the contact must be that lead's own customer, or a note (and its timeline entry) could be written
+  // onto any other customer by naming a lead of one's own.
+  if (params.leadId && params.contactId) {
+    const own = await prisma.lead.findFirst({ where: { id: params.leadId, contactId: params.contactId }, select: { id: true } });
+    if (!own) throw new Error("Contact not found");
+  }
 
   const note = await prisma.note.create({
     data: {
@@ -894,6 +988,8 @@ export async function addNote(params: { contactId?: string; leadId?: string; bod
 }
 
 export async function deleteNote(noteId: string, path: { contactId?: string; leadId?: string }) {
+  requireIdArgs(noteId);
+  optionalIdArgs(path?.contactId, path?.leadId);
   const actor = await getCurrentAccount();
   const note = await prisma.note.findUniqueOrThrow({ where: { id: noteId }, select: { leadId: true, contactId: true } });
   await assertNoteTargetAccess(actor, note);
@@ -904,6 +1000,9 @@ export async function deleteNote(noteId: string, path: { contactId?: string; lea
 }
 
 export async function updateNote(noteId: string, body: string, path: { contactId?: string; leadId?: string }) {
+  requireIdArgs(noteId);
+  requireTextArgs(body);
+  optionalIdArgs(path?.contactId, path?.leadId);
   const actor = await getCurrentAccount();
   const note = await prisma.note.findUniqueOrThrow({ where: { id: noteId }, select: { leadId: true, contactId: true } });
   await assertNoteTargetAccess(actor, note);
@@ -946,9 +1045,13 @@ const leadEmailSchema = z.object({
  * sendCrmEmail — see that module's own comment for the recipient-ownership
  * security fix folded into the extraction.
  */
-export async function sendLeadEmail(leadId: string, input: z.infer<typeof leadEmailSchema>) {
+export async function sendLeadEmail(leadId: string, input: z.infer<typeof leadEmailSchema>): Promise<EmailSendAnswer> {
+  requireIdArgs(leadId);
   const actor = await getCurrentAccount();
+  assertAreaAccess(actor, "leads");
   if (!actor) throw new Error("Not authenticated");
+  const limit = await checkAccountRateLimit(actor.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
+  if (!limit.allowed) return { ok: false as const, error: `Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.` };
 
   const data = leadEmailSchema.parse(input);
 
@@ -967,17 +1070,23 @@ export async function sendLeadEmail(leadId: string, input: z.infer<typeof leadEm
     [lead.contact.primaryEmail, ...lead.contact.emails.map((e) => e.email)].filter((e): e is string => !!e)
   );
 
-  const to = await resolveSendRecipients(await getEmailViewer(actor), lead.contactId, data);
-  await sendCrmEmail({
-    actor,
-    to,
-    subject: data.subject,
-    body: data.body,
-    allowedRecipients,
-    leadId,
-    contactId: lead.contactId,
-    emailLogType: "LEAD_EMAIL",
-  });
+  try {
+    const to = await resolveSendRecipients(await getEmailViewer(actor), lead.contactId, data);
+    await sendCrmEmail({
+      actor,
+      to,
+      subject: data.subject,
+      body: data.body,
+      allowedRecipients,
+      leadId,
+      contactId: lead.contactId,
+      emailLogType: "LEAD_EMAIL",
+    });
+  } catch (err) {
+    // A reason the sender can act on is returned (see lib/email-composer); anything else stays an error.
+    if (isExpectedActionError(err)) return { ok: false as const, error: (err as Error).message };
+    throw err;
+  }
 
   revalidatePath(`/leads/${leadId}`);
   return { ok: true as const };

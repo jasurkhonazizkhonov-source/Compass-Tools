@@ -6,8 +6,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { logActivity } from "@/server/activity-log";
-import { calculatePricing } from "@/lib/pricing";
-import { resolveExchangeRate, convertBookingPricing, convertAmount } from "@/lib/currency";
+import { resolveExchangeRate, isExchangeRateMissing, computeBookingAmounts, convertAmount } from "@/lib/currency";
 import { type EmailPaymentMethod } from "@/server/email/templates";
 import { transitionQuoteStatus, notifyQuoteActivity } from "@/server/quote-status";
 import { getPaymentVault } from "@/server/security/payment-vault";
@@ -19,6 +18,7 @@ import { getClientIp } from "@/lib/request-ip";
 import { getRequestLocation } from "@/lib/request-geo";
 import { recordIpCapture } from "@/server/security/ip-capture";
 import { passengerSchema } from "@/server/actions/booking-schema";
+import { BOOKING_LIMITS as L } from "@/lib/booking-limits";
 import { sendBookingSignedNotification } from "@/server/booking-notification";
 import { resolveBaseUrl } from "@/lib/company-config";
 import { LEGAL_CONTENT_VERSION } from "@/lib/legal-content";
@@ -28,12 +28,15 @@ import { safeErrorTag } from "@/lib/safe-error-log";
 import { runAfterResponse } from "@/lib/run-after-response";
 import { generateBookingReference } from "@/lib/booking-reference";
 import { prepareCvvForStorage, type PreparedCvv } from "@/server/security/booking-cvv";
+import { requireIdArgs } from "@/server/action-args";
+import { activeQuoteLinkWhere, isPlausibleQuoteToken } from "@/lib/quote-link";
 
 /** Called when the customer opens the secure quote page. Advances SENT to
  * READ once — the `if` guard is what prevents a duplicate transition (and
  * duplicate agent notification) on every repeat page load/refresh. */
 export async function trackQuoteView(token: string) {
-  const quote = await prisma.quote.findUnique({ where: { secureToken: token } });
+  requireIdArgs(token);
+  const quote = await prisma.quote.findUnique({ where: activeQuoteLinkWhere(token) });
   if (!quote) return;
   if (quote.status === "SENT") {
     await transitionQuoteStatus(quote.id, "READ", { activityDescription: "Customer opened the quote" });
@@ -69,7 +72,11 @@ function isVanishedRecordError(err: unknown): boolean {
 }
 
 export async function trackViewDealClicked(token: string) {
-  const quote = await prisma.quote.findUnique({ where: { secureToken: token } });
+  requireIdArgs(token);
+  // Only a well-formed token ever reaches the database. Called only from the customer's "View Deal" click; anything else (an unknown, expired or replaced link, any other
+  // status) changes nothing, and a repeated click is a no-op once the quote is VIEWED.
+  if (!isPlausibleQuoteToken(token)) return;
+  const quote = await prisma.quote.findUnique({ where: activeQuoteLinkWhere(token) });
   if (!quote) return;
   if (quote.status === "SENT" || quote.status === "READ") {
     try {
@@ -80,23 +87,33 @@ export async function trackViewDealClicked(token: string) {
   }
 }
 
-/** Called when the customer loads the booking form page. Not a status
+/** Called from the booking form itself on the customer's FIRST interaction (focusing or pressing a field), never when the page is merely fetched: a mail scanner or link
+ * preview that downloads the page must not leave "customer started the booking form" on the timeline. Not a status
  * transition (booking-form entry isn't part of the linear quote-status
  * progression) — just an Activity-timeline record so agents can see the
  * customer got this far. Logged once per quote, not on every repeat visit
  * to the form (e.g. the customer navigating back to double-check details). */
 export async function trackBookingFormStarted(token: string) {
-  const quote = await prisma.quote.findUnique({ where: { secureToken: token }, select: { id: true, leadId: true, contactId: true } });
+  requireIdArgs(token);
+  const quote = await prisma.quote.findUnique({ where: activeQuoteLinkWhere(token), select: { id: true, leadId: true, contactId: true } });
   if (!quote) return;
   try {
-    const already = await prisma.activity.findFirst({ where: { quoteId: quote.id, type: "BOOKING_FORM_STARTED" }, select: { id: true } });
-    if (already) return;
-    await logActivity({
-      quoteId: quote.id,
-      leadId: quote.leadId,
-      contactId: quote.contactId,
-      type: "BOOKING_FORM_STARTED",
-      description: "Customer opened the booking form",
+    const seen = () => ({ where: { quoteId: quote.id, type: "BOOKING_FORM_STARTED" as const }, select: { id: true } });
+    if (await prisma.activity.findFirst(seen())) return;
+    await prisma.$transaction(async (tx) => {
+      // The page can be opened several times at once (the customer, a mail scanner, a link preview): they take turns here, and only the first writes.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`booking-form-started:${quote.id}`}, 0))`;
+      if (await tx.activity.findFirst(seen())) return;
+      await logActivity(
+        {
+          quoteId: quote.id,
+          leadId: quote.leadId,
+          contactId: quote.contactId,
+          type: "BOOKING_FORM_STARTED",
+          description: "Customer started the booking form",
+        },
+        tx
+      );
     });
   } catch (err) {
     if (!isVanishedRecordError(err)) throw err;
@@ -115,7 +132,7 @@ export async function trackBookingFormStarted(token: string) {
 // rejected mid-checkout; the form itself requires it, and when it IS sent it
 // must be well-formed.
 const cardEntrySchema = z.object({
-  cardholderName: z.string().min(1),
+  cardholderName: z.string().min(1).max(L.signedName),
   cardNumber: z.string().min(12).max(23), // allows spaces; stripped before validation
   cvv: z.string().max(8).optional(),
   expiryMonth: z.number().int().min(1).max(12),
@@ -125,15 +142,20 @@ const cardEntrySchema = z.object({
 
 const submitBookingSchema = z.object({
   token: z.string(),
-  passengers: z.array(passengerSchema).min(1),
-  contactPhone: z.string().min(1),
-  contactEmail: z.string().email(),
-  billingAddress: z.string().min(1),
-  billingApt: z.string().optional(),
-  billingCity: z.string().min(1),
-  billingState: z.string().min(1),
-  billingZip: z.string().min(1),
-  billingCountry: z.string().min(1),
+  // A quote prices a handful of travellers; the exact number is checked against the quote below. The ceiling only stops an enormous list from being parsed.
+  passengers: z.array(passengerSchema).min(1).max(100),
+  // The customer may type a contact number or address, or leave it blank to keep the one on file (the page only ever receives a masked copy): the server then fills it in from
+  // the quote's own contact. One or the other is required; the final values are validated below exactly as before.
+  contactPhone: z.string().max(L.phone).optional(),
+  contactEmail: z.string().max(L.email).optional(),
+  useContactPhoneOnFile: z.boolean().optional(),
+  useContactEmailOnFile: z.boolean().optional(),
+  billingAddress: z.string().min(1).max(L.addressLine),
+  billingApt: z.string().max(L.addressPart).optional(),
+  billingCity: z.string().min(1).max(L.addressPart),
+  billingState: z.string().min(1).max(L.addressPart),
+  billingZip: z.string().min(1).max(L.postalCode),
+  billingCountry: z.string().min(1).max(L.addressPart),
   // Card collection — native CRM fields, no external processor. One or
   // more payment methods, each with its own allocated amount (a booking
   // may split payment across multiple cards) — the server independently
@@ -144,7 +166,7 @@ const submitBookingSchema = z.object({
   paymentConsent: z.literal(true),
   gratuityAmount: z.number().min(0),
   termsAccepted: z.literal(true),
-  signedName: z.string().min(1),
+  signedName: z.string().min(1).max(L.signedName),
 });
 
 export type SubmitBookingInput = z.infer<typeof submitBookingSchema>;
@@ -215,14 +237,22 @@ export async function submitBooking(input: SubmitBookingInput): Promise<SubmitBo
   if (!validated.success) {
     return { ok: false, error: "Some of the information provided is missing or invalid. Please review the form and try again." };
   }
-  const parsed = validated.data;
+  const submitted = validated.data;
 
   const quote = await prisma.quote.findUnique({
-    where: { secureToken: parsed.token },
+    where: activeQuoteLinkWhere(submitted.token),
     include: { lead: true, contact: true, agent: true, sentByAgent: true, booking: { include: { signature: true } } },
   });
   if (!quote) return { ok: false, error: "Quote not found" };
   if (quote.status === "CANCELED") return { ok: false, error: "This quote has been canceled" };
+
+  // Contact details: what the customer typed, or (only when they asked for it) what this quote's own contact already has on file. Never a value from anywhere else.
+  const contactPhone = submitted.contactPhone?.trim() || (submitted.useContactPhoneOnFile ? quote.contact.primaryPhone?.trim() : "") || "";
+  const contactEmail = submitted.contactEmail?.trim() || (submitted.useContactEmailOnFile ? quote.contact.primaryEmail?.trim() : "") || "";
+  if (!contactPhone || !z.string().email().max(L.email).safeParse(contactEmail).success) {
+    return { ok: false, error: "Some of the information provided is missing or invalid. Please review the form and try again." };
+  }
+  const parsed = { ...submitted, contactPhone, contactEmail };
   if (quote.booking) {
     // Idempotent replay: the SAME signer re-submitting after a lost
     // response, a timeout, a refresh, or a browser retry gets the original
@@ -241,6 +271,17 @@ export async function submitBooking(input: SubmitBookingInput): Promise<SubmitBo
   // customer and not yet acted on may be booked.
   if (!isQuoteBookable(quote.status)) {
     return { ok: false, error: "This link is no longer active. Please contact your travel agent for your current quote." };
+  }
+
+  if (isExchangeRateMissing(quote.currency, quote.exchangeRate ? Number(quote.exchangeRate) : null)) {
+    return { ok: false, error: "This quote can't be booked online because its price needs to be corrected. Please contact your travel agent for an updated quote." };
+  }
+
+  // The travellers must be exactly the ones that were quoted and priced (the form offers one fixed slot per quoted adult, child and infant). The total comes from the
+  // quote, so a request with more, fewer or differently-typed passengers would put travellers on the booking that nobody quoted or paid for.
+  const travellers = (type: "ADULT" | "CHILD" | "INFANT") => parsed.passengers.filter((p) => p.type === type).length;
+  if (travellers("ADULT") !== quote.adults || travellers("CHILD") !== quote.children || travellers("INFANT") !== quote.infants) {
+    return { ok: false, error: "The passengers don't match this quote. Please reload the page and try again, or contact your travel agent." };
   }
 
   // Server-side payment validation — the authoritative check, independent
@@ -317,25 +358,28 @@ export async function submitBooking(input: SubmitBookingInput): Promise<SubmitBo
 
   // Server recomputes the total from the quote's own stored USD pricing —
   // never trusts a client-submitted total.
-  const usdPricing = calculatePricing({
-    adults: quote.adults,
-    children: quote.children,
-    infants: quote.infants,
-    adultPrice: Number(quote.adultPrice),
-    childPrice: Number(quote.childPrice),
-    infantPrice: Number(quote.infantPrice),
-    taxes: Number(quote.taxes),
-    serviceFee: Number(quote.serviceFee),
-    gratuity: parsed.gratuityAmount,
-  });
-
   // Booking currency always inherits the quote's own currency — the same
   // frozen exchange rate captured on Quote.exchangeRate when the quote was
-  // sent (never a freshly-looked-up rate). This is the authoritative total
-  // that payment allocation is validated against and that gets persisted
-  // below — a USD quote keeps rate 1 and this is a no-op.
+  // sent (never a freshly-looked-up rate). `pricing` (customer currency) is the
+  // authoritative total that payment allocation is validated against and that
+  // gets persisted below; `usdPricing` is the quote's USD ledger. The gratuity
+  // arrives in the quote's own currency, exactly as the customer chose it (see
+  // computeBookingAmounts). A USD quote keeps rate 1.
   const rate = resolveExchangeRate(quote.currency, quote.exchangeRate ? Number(quote.exchangeRate) : null);
-  const pricing = convertBookingPricing(usdPricing, rate);
+  const { customer: pricing, usd: usdPricing } = computeBookingAmounts(
+    {
+      adults: quote.adults,
+      children: quote.children,
+      infants: quote.infants,
+      adultPrice: Number(quote.adultPrice),
+      childPrice: Number(quote.childPrice),
+      infantPrice: Number(quote.infantPrice),
+      taxes: Number(quote.taxes),
+      serviceFee: Number(quote.serviceFee),
+    },
+    parsed.gratuityAmount,
+    rate
+  );
 
   // Payment allocation must exactly cover the booking total — see
   // isPaymentAllocationValid's own comment for why.
@@ -650,6 +694,7 @@ export async function submitBooking(input: SubmitBookingInput): Promise<SubmitBo
           firstName: p.firstName,
           middleName: p.middleName ?? null,
           lastName: p.lastName,
+          gender: p.gender,
           dateOfBirth: p.dateOfBirth ? new Date(`${p.dateOfBirth}T00:00:00.000Z`) : null,
           type: p.type,
         })),

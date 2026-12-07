@@ -1,3 +1,4 @@
+import { sameText } from "@/lib/same-text";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -9,6 +10,7 @@ import { normalizePhoneNumber, isSupportedCountry, type CountryCode } from "@/li
 import { notifyNewInquiry } from "@/server/admin-notifications";
 import { deriveInquiryId } from "@/server/inquiry-id";
 import { buildInquirySubmissionInfo } from "@/server/inquiry-submission-info";
+import { withoutPrecisePosition } from "@/server/geo/complete-location";
 import { checkPublicRateLimit, type RateLimitConfig } from "@/server/security/rate-limit";
 import { readLimitedJson } from "@/server/security/read-limited-json";
 import { guardWebsiteRequest, websiteGuardResponse } from "@/server/website-signature-guard";
@@ -160,7 +162,9 @@ export async function handlePublicInquiryPost(req: Request, options: HandlePubli
   // guarded block.
   // Full IP + approximate location of whoever submitted, from the server's own trusted view of the request - never from the body. Best effort:
   // it returns undefined (and never throws) when nothing trustworthy is known, so it can never cost the business an inquiry.
-  const submissionInfo = await buildInquirySubmissionInfo(req.headers, { serverToServer: options.serverToServer === true, verifiedVisitor });
+  const captured = await buildInquirySubmissionInfo(req.headers, { serverToServer: options.serverToServer === true, verifiedVisitor });
+  // The company website's own contact form keeps no postal code or map position; the CRM's own inquiry page is unchanged.
+  const submissionInfo = captured && options.source === "BUSINESS_FLIGHTS_WEBSITE" ? withoutPrecisePosition(captured) : captured;
 
   let inquiryId = "";
   let isDuplicate = false;
@@ -228,7 +232,7 @@ export async function handlePublicInquiryPost(req: Request, options: HandlePubli
             where: {
               companyId: data.companyId,
               source: options.source,
-              email: { equals: data.email.trim(), mode: "insensitive" },
+              email: sameText(data.email.trim()),
               message: data.message,
               createdAt: { gte: new Date(Date.now() - windowMs) },
             },

@@ -53,6 +53,8 @@ export type GmailSendResult =
        * request was made, or Gmail answered with a definite refusal such as 401/403/429/other 4xx).
        */
       ambiguous?: boolean;
+      /** true = refused before anything was asked of Google because the sending account is deactivated. */
+      senderDeactivated?: boolean;
     };
 
 /** How long the Gmail send request may take before it is abandoned as an UNKNOWN outcome. */
@@ -182,15 +184,19 @@ export type GmailReadiness =
   | { ready: true; verified: boolean }
   | { ready: false; code: GmailReadinessFailure; error: string };
 
-const MISSING_PERMISSION_MESSAGE = "Gmail is connected, but permission to send email was not granted. Reconnect Gmail and allow sending.";
+const SENDER_DEACTIVATED_MESSAGE = "The sending account has been deactivated, so nothing can be sent from it. Give the lead or contact to an active user.";
+const DEACTIVATED_SEND_MESSAGE = "The account this email would be sent from has been deactivated, so nothing was sent. An Administrator can reactivate that account.";
+const MISSING_PERMISSION_MESSAGE ="Gmail is connected, but permission to send email was not granted. Reconnect Gmail and allow sending.";
 const UNAVAILABLE_MESSAGE = "Gmail could not be checked right now. This is usually temporary - try again in a moment.";
 
 export async function checkGmailSendReadiness(accountId: string, options: { verifyToken?: boolean } = {}): Promise<GmailReadiness> {
   const connection = await prisma.gmailConnection.findUnique({
     where: { accountId },
-    select: { status: true, scopes: true, encryptedRefreshToken: true },
+    select: { status: true, scopes: true, encryptedRefreshToken: true, account: { select: { status: true } } },
   });
   if (!connection) return { ready: false, code: "NOT_CONNECTED", error: NOT_CONNECTED_MESSAGE };
+  // A deactivated account cannot be given new automated mail to send (the stored connection is left as it is, so reactivating the account restores it).
+  if (connection.account?.status === "INACTIVE") return { ready: false, code: "NOT_CONNECTED", error: SENDER_DEACTIVATED_MESSAGE };
   if (connection.status === "REVOKED") return { ready: false, code: "REAUTH_REQUIRED", error: REAUTH_MESSAGE };
   if (!connection.scopes.includes(GMAIL_SEND_SCOPE)) return { ready: false, code: "MISSING_PERMISSION", error: MISSING_PERMISSION_MESSAGE };
 
@@ -219,7 +225,12 @@ export async function checkGmailSendReadiness(accountId: string, options: { veri
 }
 
 export async function sendViaGmail(input: GmailSendInput): Promise<GmailSendResult> {
-  const connection = await prisma.gmailConnection.findUnique({ where: { accountId: input.accountId } });
+  const connection = await prisma.gmailConnection.findUnique({ where: { accountId: input.accountId }, include: { account: { select: { status: true } } } });
+  // The one place every email leaves from: nothing is sent from a deactivated person's mailbox, whoever or whatever asked for it. The stored connection is left alone, so
+  // reactivating the account restores sending. There is no authorised stand-in sender; adding one is a business decision, not a fallback to take silently.
+  if (connection?.account?.status === "INACTIVE") {
+    return { ok: false, code: "NOT_CONNECTED", error: DEACTIVATED_SEND_MESSAGE, senderDeactivated: true };
+  }
   if (!connection) {
     return { ok: false, code: "NOT_CONNECTED", error: NOT_CONNECTED_MESSAGE };
   }

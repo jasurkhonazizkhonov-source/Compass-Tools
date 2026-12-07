@@ -36,7 +36,7 @@ describe("captureSignInContext", () => {
   it("with no trusted proxy it records NOTHING from forwarded-for / geo headers a client could have forged", () => {
     process.env.TRUSTED_PROXY = "none";
     const ctx = captureSignInContext(headers({ ...VERCEL_HEADERS, "x-forwarded-for": "198.51.100.77" }));
-    expect(ctx).toEqual({ ip: null, city: null, region: null, country: null, countryCode: null, timeZone: null, locationSource: null, locationResolvedAt: null });
+    expect(ctx).toEqual({ ip: null, city: null, region: null, country: null, countryCode: null, timeZone: null, locationSource: null, locationResolvedAt: null, postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null, geoStatus: null });
   });
 
   it("an unconfigured, non-Vercel server trusts nothing either", () => {

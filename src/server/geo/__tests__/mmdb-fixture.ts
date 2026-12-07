@@ -78,6 +78,7 @@ export type CityRecord = {
   subdivision?: { name: string; iso?: string };
   country?: { name: string; iso: string };
   location?: { latitude?: number; longitude?: number; time_zone?: string; accuracy_radius?: number };
+  postal?: string;
 };
 
 export function buildCityDatabase(opts: { databaseType?: string; buildEpochSec?: number; entries: { cidr: string; record: CityRecord }[] }): Buffer {
@@ -94,6 +95,7 @@ export function buildCityDatabase(opts: { databaseType?: string; buildEpochSec?:
     if (record.subdivision) value.subdivisions = [{ ...(record.subdivision.iso ? { iso_code: record.subdivision.iso } : {}), names: { en: record.subdivision.name } }];
     if (record.country) value.country = { iso_code: record.country.iso, names: { en: record.country.name } };
     if (record.location) value.location = record.location as Value;
+    if (record.postal) value.postal = { code: record.postal };
     const chunk = encode(value);
     offsets.push(dataLen);
     dataChunks.push(chunk);

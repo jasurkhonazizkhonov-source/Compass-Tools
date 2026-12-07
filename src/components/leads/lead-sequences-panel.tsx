@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { formatDistanceToNow, format } from "date-fns";
+import { format } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { Mail } from "lucide-react";
 import { EmptyState } from "@/components/crm/empty-state";
 import { StatusBadge } from "@/components/crm/status-badge";
@@ -77,7 +78,7 @@ export function LeadSequencesPanel({
                         <StatusBadge label={state.label} tone={state.tone} />
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Applied {formatDistanceToNow(e.enrolledAt, { addSuffix: true })} by {e.enrolledBy?.fullName ?? "System"}
+                        Applied {formatCrmDateTime(e.enrolledAt)} by {e.enrolledBy?.fullName ?? "System"}
                       </p>
                       <p className="text-xs text-muted-foreground">{historyDetail(e)}</p>
                       {e.status === "FAILED" && <EnrollmentRecoveryActions enrollmentId={e.id} leadId={leadId} state={state.key} sequenceName={e.sequence.name} />}

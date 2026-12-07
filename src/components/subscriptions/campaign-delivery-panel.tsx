@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/crm/confirm-dialog";
 import { cancelCampaignDelivery, getCampaignAnalytics, pauseCampaignDelivery, queueCampaign, resumeCampaignDelivery, type CampaignAnalytics } from "@/server/actions/campaign-delivery";
+import { isStaleDeploymentError, markAppStale } from "@/lib/stale-app";
 
 const ACTIVE = new Set(["QUEUED", "SCHEDULED", "SENDING"]);
 const POLL_MS = 10_000;
@@ -35,8 +36,12 @@ export function CampaignDeliveryPanel({ campaignId, initial, canQueue }: { campa
           setStatus(next.status);
           router.refresh();
         }
-      } catch {
-        /* the next tick tries again */
+      } catch (error) {
+        if (isStaleDeploymentError(error)) {
+          clearInterval(id); // this tab is older than the server: only a reload helps (lib/stale-app.ts)
+          markAppStale();
+        }
+        /* otherwise the next tick tries again */
       }
     }, POLL_MS);
     return () => clearInterval(id);

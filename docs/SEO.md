@@ -13,7 +13,7 @@ indexable and are never described in metadata, structured data or the sitemap.
 | Sitemap | `src/app/sitemap.ts` → `/sitemap.xml` |
 | robots.txt | `src/app/robots.ts` → `/robots.txt`; private prefixes in `src/lib/marketing/crawl-rules.ts` |
 | Origin used in canonicals / sitemap / JSON-LD | `resolveBaseUrl()` in `src/lib/company-config.ts` (`APP_BASE_URL` → `VERCEL_PROJECT_PRODUCTION_URL` → `VERCEL_URL` → `http://localhost:3000`) |
-| Regression tests | `src/app/__tests__/seo.test.ts`, `src/app/__tests__/sitemap.test.ts` |
+| Regression tests | `src/app/__tests__/seo.test.ts`, `src/app/__tests__/sitemap.test.ts`, `src/app/__tests__/feature-pages.test.ts`, `src/lib/__tests__/canonical-host.test.ts` |
 
 ## Canonical / indexability strategy
 
@@ -31,6 +31,33 @@ indexable and are never described in metadata, structured data or the sitemap.
 * Public pages: `index, follow`. `/login`: `noindex, follow` — it stays crawlable (not in robots.txt) so crawlers can read the directive, and
   it is absent from the sitemap.
 * Preview deployments (`VERCEL_ENV=preview`): `robots.txt` is `Disallow: /` with no sitemap.
+
+## One preferred host (and why Search Console lists the other spellings)
+
+The preferred address is the origin the pages announce in their canonical tag, i.e. `APP_BASE_URL` at build time (today `https://compass-tools.com`, no `www`). Every
+other spelling (`http://`, `www.`) used to answer `200` with the same page, so Search Console reported them as "Alternate page with proper canonical". That
+status is **expected and harmless** when the canonical tag is right; it is not an error, but a redirect is cleaner:
+
+* `src/lib/canonical-host.ts` + `next.config.ts` `redirects()`: the other `www` spelling of the host is sent to the canonical origin with a **permanent redirect**, for the public
+  marketing pages, `robots.txt` and `sitemap.xml` only. Never `/login`, the CRM, `/api`, `/quote/` or server actions. It is a no-op unless `APP_BASE_URL` is a real
+  `https://` host name (not localhost, an IP address or a preview URL) and it can never loop (the destination is the canonical host, which the rule never matches).
+  It is listed before the HTTPS upgrade so `http://www.…` is one hop. The origin is read at **build** time, like the canonical tags: build with the real `APP_BASE_URL`.
+* `http://` → `https://` for the bare host is `src/lib/https-redirect.ts` (driven by Cloudflare's `CF-Visitor` header) plus the Cloudflare **Always Use HTTPS** setting
+  (dashboard, not changed by this code).
+* Verified on a production build (7 Dec 2026, Host header set to the public names): `https://www.…/features/leads` → one `308` to `https://compass-tools.com/features/leads`; query strings
+  are kept (`?utm_source=x&a=1`); `/login` and `/api/health` on the `www` host are untouched (200). **Known limitation:** `https://www.…/features/leads/` (with a trailing slash) takes two hops
+  (Next.js removes the slash first, then the host rule applies), because Next.js runs its own trailing-slash redirect before `redirects()`. No such URL is in the sitemap or linked from the site, and the
+  bare-host form (`https://compass-tools.com/features/leads/`) is a single hop. Removing it would need `skipTrailingSlashRedirect` plus custom handling, which was judged more risky than the cosmetic gain.
+* If the preferred host is ever changed (for example to `www`), change `APP_BASE_URL` and rebuild: the redirect direction, canonicals, sitemap, Open Graph and JSON-LD all follow.
+
+## Technical URLs that Search Console may list (all expected)
+
+| URL | What it is | Why it is not a page to index |
+| --- | --- | --- |
+| `/_next/static/media/*.woff2` | self-hosted font files, `font/woff2`, `Cache-Control: public, max-age=31536000, immutable` | a resource, not a document. "Crawled — currently not indexed" is normal. Not in the sitemap and not linked as pages. robots.txt must **not** block `/_next/` (Google needs it to render) |
+| `/icon?<hash>`, `/apple-icon?<hash>` | generated PNG favicon / touch icon (`src/app/icon.tsx`, `apple-icon.tsx`); the query string is Next.js's content hash for cache busting | image resources linked from `<head>`; not pages. Removing them would break the tab icon and the Organization logo in JSON-LD |
+| `/cdn-cgi/l/email-protection` | **Cloudflare's** e-mail obfuscation endpoint, not an application route | Cloudflare rewrites any e-mail-shaped text in a page into `<a href="/cdn-cgi/l/email-protection#…">`; fetched without the `#…` it answers 404. The cause was the sample "sent mail" panel on `/features/email` printing fake `…@example.com` addresses. The panel now shows names, and a test (`src/app/__tests__/feature-pages.test.ts`) fails if public markup contains e-mail-shaped text. Do **not** create a page for this path and do not switch obfuscation off to hide the report |
+| `/login` | the sign-in page: `noindex, follow` in the HTML metadata, canonical to itself, not in the sitemap, **not** in robots.txt (a crawler must be able to fetch it to read the `noindex`) | "Excluded by noindex" is the intended result. A `404` on it in the report is stale: the route exists and answers `200` on every host spelling |
 
 ## Sitemap
 

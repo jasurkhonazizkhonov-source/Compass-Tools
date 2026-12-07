@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Mail, Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,10 @@ import { sendLeadEmail } from "@/server/actions/leads";
 import { sendContactEmail } from "@/server/actions/contacts";
 import { respondToUnsubscribedSubscriber } from "@/server/actions/subscribers";
 import type { RecipientOption } from "@/lib/customer-email-mask";
+import { COMPOSER_CONTEXT, COMPOSER_DIALOG, COMPOSER_FIELDS, COMPOSER_FOOTER, COMPOSER_RECIPIENTS, COMPOSER_TITLE, COMPOSER_FIXED_FIELD, COMPOSER_MESSAGE, COMPOSER_MESSAGE_FIELD } from "@/components/crm/composer-layout";
+import { isStaleDeploymentError, markAppStale } from "@/lib/stale-app";
+import { composerProblem, EMAIL_SUBJECT_LIMIT } from "@/lib/email-composer";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 /**
  * Part 2's original Leads-page Email button, generalized (Pass 6) so the
@@ -82,6 +86,8 @@ export function EmailComposerButton({
   const [body, setBody] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set(options[0] ? [options[0].id] : []));
   const [isPending, startTransition] = useTransition();
+  /** Prefix for the ids that connect each visible label to its field. */
+  const fieldId = useId();
 
   if (options.length === 0) return null;
 
@@ -101,8 +107,9 @@ export function EmailComposerButton({
   }
 
   function send() {
-    if (!subject.trim() || !body.trim()) {
-      toast.error("Subject and message are both required");
+    const problem = composerProblem(subject, body);
+    if (problem) {
+      toast.error(problem);
       return;
     }
     if (selected.size === 0) {
@@ -114,22 +121,29 @@ export function EmailComposerButton({
         const common = { subject: subject.trim(), body: body.trim() };
         // Lead/contact sends name the recipients by id (the server resolves the addresses); the subscriber reply never carries a recipient at all.
         const payload = recipients ? { ...common, recipientIds: [...selected] } : { ...common, to: [...selected].join(", ") };
-        if (leadId) {
-          await sendLeadEmail(leadId, payload);
-        } else if (contactId) {
-          await sendContactEmail(contactId, payload);
-        } else if (subscriberId) {
-          // Returns (rather than throws) an actionable failure, since a thrown message is masked in production.
-          const result = await respondToUnsubscribedSubscriber(subscriberId, { subject: payload.subject, body: payload.body });
-          if (!result.ok) throw new Error(result.error);
-        } else {
-          throw new Error("No lead or contact to send this email against");
+        // All three return (rather than throw) a refusal the sender can act on, since a thrown message is hidden in production.
+        const answer = leadId
+          ? await sendLeadEmail(leadId, payload)
+          : contactId
+            ? await sendContactEmail(contactId, payload)
+            : subscriberId
+              ? await respondToUnsubscribedSubscriber(subscriberId, { subject: payload.subject, body: payload.body })
+              : { ok: false as const, error: "No lead or contact to send this email against" };
+        if (!answer.ok) {
+          toast.error(answer.error); // the dialog and the text stay
+          return;
         }
         toast.success(selected.size > 1 ? "Email sent to both addresses" : "Email sent");
         setOpen(false);
         reset();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to send email");
+        // A tab left open across a deployment cannot send: say so and keep the dialog, with the text, open so it can be copied.
+        if (isStaleDeploymentError(err)) {
+          markAppStale();
+          toast.error("The email was not sent because Compass Tools has been updated. Copy your message, then reload this tab.");
+          return;
+        }
+        toast.error(safeActionMessage(err, "Failed to send email"));
       }
     });
   }
@@ -153,17 +167,22 @@ export function EmailComposerButton({
       </Button>
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) reset(); }}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className={COMPOSER_DIALOG}>
           <DialogHeader>
-            <DialogTitle>{subscriberId ? `Respond to ${contactName}` : `Email ${contactName}`}</DialogTitle>
+            <DialogTitle className={COMPOSER_TITLE}>{subscriberId ? `Respond to ${contactName}` : `Email ${contactName}`}</DialogTitle>
             <DialogDescription>Sent from your connected Gmail account.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            {context}
-            <div className="space-y-1.5">
-              <Label>To</Label>
+          <div className={COMPOSER_FIELDS} data-slot="composer-fields">
+            {context && (
+              // Focusable because it can scroll: the keyboard must be able to reach all of it.
+              <div role="region" aria-label="Background for this reply" tabIndex={0} className={COMPOSER_CONTEXT}>
+                {context}
+              </div>
+            )}
+            <div className={COMPOSER_FIXED_FIELD}>
+              <Label id={`${fieldId}-to-label`} htmlFor={options.length > 1 ? undefined : `${fieldId}-to`}>To</Label>
               {options.length > 1 ? (
-                <div className="space-y-1 rounded-md border p-2">
+                <div role="group" aria-labelledby={`${fieldId}-to-label`} className={COMPOSER_RECIPIENTS}>
                   {options.map((o) => (
                     <label key={o.id} className="flex items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted/50 cursor-pointer">
                       <Checkbox checked={selected.has(o.id)} onCheckedChange={() => toggleRecipient(o.id)} />
@@ -172,19 +191,19 @@ export function EmailComposerButton({
                   ))}
                 </div>
               ) : (
-                <Input value={options[0].display} disabled />
+                <Input id={`${fieldId}-to`} value={options[0].display} disabled />
               )}
             </div>
-            <div className="space-y-1.5">
-              <Label>Subject *</Label>
-              <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" disabled={isPending} autoFocus />
+            <div className={COMPOSER_FIXED_FIELD}>
+              <Label htmlFor={`${fieldId}-subject`}>Subject *</Label>
+              <Input id={`${fieldId}-subject`} aria-required value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" maxLength={EMAIL_SUBJECT_LIMIT} disabled={isPending} autoFocus />
             </div>
-            <div className="space-y-1.5">
-              <Label>Message *</Label>
-              <Textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message..." rows={8} disabled={isPending} />
+            <div className={COMPOSER_MESSAGE_FIELD}>
+              <Label htmlFor={`${fieldId}-message`}>Message *</Label>
+              <Textarea id={`${fieldId}-message`} aria-required className={COMPOSER_MESSAGE} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message..." rows={8} disabled={isPending} />
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className={COMPOSER_FOOTER}>
             <Button variant="outline" onClick={() => setOpen(false)} disabled={isPending}>
               Cancel
             </Button>

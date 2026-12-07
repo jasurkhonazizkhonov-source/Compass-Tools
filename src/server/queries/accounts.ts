@@ -37,6 +37,13 @@ export type AccountSignInDetails = {
   country: string | null;
   countryCode: string | null;
   timeZone: string | null;
+  /** Finer detail from the local database, when it supplied it. */
+  postalCode: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyRadiusKm: number | null;
+  /** What the local database lookup answered; null when no lookup was recorded. */
+  geoStatus: string | null;
 };
 
 /**
@@ -51,7 +58,7 @@ export async function getAccountSignInDetails(viewer: { role: AccountRole; compa
   if (!viewer || !canManageAccounts(viewer.role)) return out;
   const rows = await prisma.account.findMany({
     where: { companyId: viewer.companyId },
-    select: { id: true, lastSignInAt: true, lastSignInIp: true, lastSignInCity: true, lastSignInRegion: true, lastSignInCountry: true, lastSignInCountryCode: true, lastSignInTimeZone: true, lastSignInLocationSource: true, lastSignInLocationAt: true },
+    select: { id: true, lastSignInAt: true, lastSignInIp: true, lastSignInCity: true, lastSignInRegion: true, lastSignInCountry: true, lastSignInCountryCode: true, lastSignInTimeZone: true, lastSignInLocationSource: true, lastSignInLocationAt: true, lastSignInPostalCode: true, lastSignInLatitude: true, lastSignInLongitude: true, lastSignInAccuracyKm: true, lastSignInGeoStatus: true },
   });
   for (const r of rows) {
     const location = formatSignInLocation({ city: r.lastSignInCity, region: r.lastSignInRegion, country: r.lastSignInCountry, countryCode: r.lastSignInCountryCode });
@@ -66,6 +73,11 @@ export async function getAccountSignInDetails(viewer: { role: AccountRole; compa
       country: r.lastSignInCountry,
       countryCode: r.lastSignInCountryCode,
       timeZone: r.lastSignInTimeZone,
+      postalCode: r.lastSignInPostalCode,
+      latitude: r.lastSignInLatitude,
+      longitude: r.lastSignInLongitude,
+      accuracyRadiusKm: r.lastSignInAccuracyKm,
+      geoStatus: r.lastSignInGeoStatus,
     });
   }
   return out;

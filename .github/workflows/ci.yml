@@ -52,6 +52,11 @@ jobs:
         run: npm run lint
       - name: Shell scripts (shellcheck)
         run: shellcheck -x -S warning deploy/*.sh
+      - name: Backup retention, alert and upload restore tests (no Docker, no database)
+        run: |
+          set -euo pipefail
+          bash deploy/rehearsal/backup-retention-test.sh
+          bash deploy/rehearsal/uploads-restore-test.sh
       - name: No secrets or environment files are tracked
         run: |
           set -euo pipefail

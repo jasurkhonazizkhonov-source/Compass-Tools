@@ -43,10 +43,15 @@ vi.mock("@/lib/dev-session", () => ({ getCurrentAccount: vi.fn(async () => curre
 // Deferred tasks are collected so each test can await them (production runs
 // them after the response; nothing in the request path depends on them).
 const deferred: Promise<unknown>[] = [];
+// The Prisma pool registers one `after` task of its own (src/lib/prisma.ts holdInstanceUntilIdleConnectionsClose): a serverless instance is kept alive for
+// idleTimeout + 500 ms (4.5 s by default) so the pool can close its idle connections. That is housekeeping, not part of the booking, and awaiting it made every
+// flushDeferred() cost 4.5 s (8 rounds of the signing-vs-cancel test = 36 s of its 60 s budget). It is started but not awaited here; everything else is awaited.
+const isPoolHold = (task: () => Promise<void>) => String(task).includes("holdUntil");
 vi.mock("next/server", async (orig) => ({
   ...(await orig<typeof import("next/server")>()),
   after: (task: () => Promise<void>) => {
-    deferred.push(task());
+    if (isPoolHold(task)) void task().catch(() => undefined);
+    else deferred.push(task());
   },
 }));
 async function flushDeferred() {
@@ -187,6 +192,103 @@ describe.skipIf(!enabled)("submitBooking against a real PostgreSQL database", ()
       ...overrides,
     };
   }
+
+  const traveller = (type: "ADULT" | "CHILD" | "INFANT", firstName = "Jane") => ({ type, firstName, lastName: "Traveler", dateOfBirth: "1990-01-01", gender: "FEMALE" });
+  it.each([
+    ["an extra passenger", [traveller("ADULT"), traveller("ADULT", "Extra")]],
+    ["an extra child nobody quoted", [traveller("ADULT"), traveller("CHILD", "Extra")]],
+    ["a different passenger type", [traveller("CHILD")]],
+  ])("refuses %s: the travellers must be the ones that were quoted, and nothing is written", async (_label, passengers) => {
+    const { quote } = await makeQuote(); // quoted for exactly one adult
+    const result = await submitBooking(input(quote.secureToken, { passengers }));
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/passengers don't match this quote/) });
+    expect(await prisma.booking.count({ where: { quoteId: quote.id } })).toBe(0);
+    expect((await prisma.quote.findUniqueOrThrow({ where: { id: quote.id } })).status).toBe("SENT");
+    // Passengers, signatures and card records can only exist under a booking; nothing else is written either.
+    expect(await prisma.activity.count({ where: { quoteId: quote.id } })).toBe(0);
+    expect(await prisma.quoteStatusHistory.count({ where: { quoteId: quote.id } })).toBe(0);
+    expect(sendStaffEmail).not.toHaveBeenCalled();
+  });
+
+  it("SIGNING against CANCEL QUOTE, many times: never a live booking under a cancelled quote, and nothing signed is lost", async () => {
+    const { cancelQuote } = await import("../quotes");
+    const { prisma: db } = await import("@/lib/prisma");
+    const admin = await db.account.create({ data: { fullName: `Canceller ${TAG}`, email: `canceller-${TAG}@example.test`, role: "ADMIN", status: "ACTIVE", companyId: "default-company" } });
+    currentActor = { id: admin.id, role: "ADMIN", status: "ACTIVE", companyId: "default-company", fullName: admin.fullName, email: admin.email, paymentPermissions: [], bookingPermissions: [] };
+    const outcomes = new Set<string>();
+    try {
+      for (let round = 0; round < 8; round++) {
+        const { quote } = await makeQuote();
+        requestHeaders.set("x-forwarded-for", `198.51.${ipBlock}.${200 + round}`);
+        const sign = () => submitBooking(input(quote.secureToken));
+        const cancel = () => cancelQuote(quote.id).then(() => "cancelled", (e: Error) => e.message);
+        // Alternate which one starts first, with a short head start, so both orders happen.
+        const [signed] = await Promise.all(
+          round % 2 === 0
+            ? [sign(), new Promise((r) => setTimeout(r, round * 15)).then(cancel)]
+            : [new Promise((r) => setTimeout(r, round * 15)).then(sign), cancel()]
+        );
+        await flushDeferred();
+        const after = await db.quote.findUniqueOrThrow({ where: { id: quote.id }, select: { status: true, booking: { select: { status: true, signature: { select: { id: true } } } } } });
+        if (after.status === "CANCELED") expect(after.booking === null || after.booking.status === "CANCELED").toBe(true);
+        if ((signed as { ok: boolean }).ok) expect(after.booking?.signature).toBeTruthy();
+        else expect(after.booking).toBeNull();
+        outcomes.add(`${after.status}/${after.booking?.status ?? "none"}`);
+      }
+    } finally {
+      currentActor = null;
+    }
+    expect([...outcomes].every((o) => ["CANCELED/none", "CANCELED/CANCELED", "SIGNED/PENDING_TICKETING"].includes(o))).toBe(true);
+    console.info(`signing vs cancel outcomes: ${[...outcomes].sort().join(", ")}`);
+  }, 60_000);
+
+  it.each([null, 0])("refuses a non-dollar quote whose exchange rate is %s instead of charging the dollar figures as that currency; nothing is written", async (rate) => {
+    const { quote } = await makeQuote("CAD", rate);
+    const result = await submitBooking(input(quote.secureToken));
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/needs to be corrected/) });
+    expect(await prisma.booking.count({ where: { quoteId: quote.id } })).toBe(0);
+    expect((await prisma.quote.findUniqueOrThrow({ where: { id: quote.id } })).status).toBe("SENT");
+  });
+
+  describe("contact details the page only ever received in masked form", () => {
+    const onFile = { contactPhone: undefined, contactEmail: undefined, useContactPhoneOnFile: true, useContactEmailOnFile: true };
+
+    it("'use the one on file' fills phone and e-mail from THIS quote's own contact, and nothing else", async () => {
+      const { quote, contact } = await makeQuote();
+      await prisma.contact.update({ where: { id: contact.id }, data: { primaryPhone: "+14155550123" } });
+      const result = await submitBooking(input(quote.secureToken, onFile));
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      const booking = await prisma.booking.findUniqueOrThrow({ where: { quoteId: quote.id }, select: { contactPhone: true, contactEmail: true } });
+      expect(booking).toEqual({ contactPhone: "+14155550123", contactEmail: contact.primaryEmail });
+    });
+
+    it("blank fields WITHOUT the request to use the one on file are refused, and nothing is written", async () => {
+      const { quote, contact } = await makeQuote();
+      await prisma.contact.update({ where: { id: contact.id }, data: { primaryPhone: "+14155550123" } });
+      for (const overrides of [{ contactPhone: undefined }, { contactEmail: undefined }, { contactPhone: "  " }, { contactEmail: "" }]) {
+        const result = await submitBooking(input(quote.secureToken, overrides));
+        expect(result.ok, JSON.stringify(overrides)).toBe(false);
+      }
+      expect(await prisma.booking.count({ where: { quoteId: quote.id } })).toBe(0);
+    });
+
+    it("a value the customer typed wins over the request, and the contact on file is not changed by booking", async () => {
+      const { quote, contact } = await makeQuote();
+      await prisma.contact.update({ where: { id: contact.id }, data: { primaryPhone: "+14155550123" } });
+      const result = await submitBooking(input(quote.secureToken, { ...onFile, contactPhone: "+12125550199" }));
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      const booking = await prisma.booking.findUniqueOrThrow({ where: { quoteId: quote.id }, select: { contactPhone: true, contactEmail: true } });
+      expect(booking).toEqual({ contactPhone: "+12125550199", contactEmail: contact.primaryEmail });
+      expect((await prisma.contact.findUniqueOrThrow({ where: { id: contact.id }, select: { primaryPhone: true } })).primaryPhone).toBe("+14155550123");
+    });
+
+    it("the request is refused when the contact has nothing on file to use", async () => {
+      const { quote } = await makeQuote(); // this contact has an e-mail address but no phone number
+      const result = await submitBooking(input(quote.secureToken, onFile));
+      expect(result.ok).toBe(false);
+      expect(await prisma.booking.count({ where: { quoteId: quote.id } })).toBe(0);
+    });
+  });
 
   it("completes a booking end to end: booking, passengers, signature with the full IP, payment method, quote SIGNED, lead BOOKED, histories, IP vault, activity", async () => {
     const { quote, lead, contact } = await makeQuote();

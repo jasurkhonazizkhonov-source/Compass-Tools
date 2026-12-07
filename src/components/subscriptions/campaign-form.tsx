@@ -18,6 +18,7 @@ import {
   previewCampaignHtml,
 } from "@/server/actions/marketing-campaigns";
 import { queueCampaign, sendCampaignTest } from "@/server/actions/campaign-delivery";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 // What the preview iframe itself may load: its own inline styles and images only. No scripts, frames, forms or connections.
 const PREVIEW_CSP = "default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; font-src https: data:";
@@ -112,7 +113,7 @@ export function CampaignForm({
           router.push(`/subscriptions/campaigns/${result.campaignId}`);
         }
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to save campaign");
+        toast.error(safeActionMessage(err, "Failed to save campaign"));
       }
     });
   }
@@ -139,7 +140,7 @@ export function CampaignForm({
         }
         toast.success("Test email sent to your own address");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to send test");
+        toast.error(safeActionMessage(err, "Failed to send test"));
       }
     });
   }
@@ -169,7 +170,7 @@ export function CampaignForm({
         else toast.success(`Queued for delivery to up to ${result.audience.toLocaleString("en-US")} subscriber${result.audience === 1 ? "" : "s"}. Sending continues in the background.`);
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to queue campaign");
+        toast.error(safeActionMessage(err, "Failed to queue campaign"));
       }
     });
   }
@@ -186,10 +187,13 @@ export function CampaignForm({
         // subscribers" is never mistaken for "campaign fully sent" when
         // more recipients remain.
         const base = `Sent to ${result.sent} subscriber${result.sent === 1 ? "" : "s"}${result.failed ? ` (${result.failed} failed)` : ""}${result.skipped ? ` · ${result.skipped} unsubscribed excluded` : ""}`;
-        toast.success(result.done ? base : `${base}. ${result.remaining} more remaining — click Continue Sending to reach them.`);
+        if (result.busy) toast.warning("A batch from your mailbox is already being sent. Wait for it to finish, then continue.");
+        else if (result.dailyLimitReached) toast.warning(`${base}. Your mailbox's sending limit for the last 24 hours is reached; ${result.remaining} remaining. Continue later.`);
+        else if (result.paceLimitReached) toast.warning(`${base}. Sending is paced per minute; ${result.remaining} remaining. Click Continue Sending again in a minute.`);
+        else toast.success(result.done ? base : `${base}. ${result.remaining} more remaining — click Continue Sending to reach them.`);
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to send campaign");
+        toast.error(safeActionMessage(err, "Failed to send campaign"));
       }
     });
   }
@@ -202,7 +206,7 @@ export function CampaignForm({
         toast.success("Campaign deleted");
         router.push("/subscriptions");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to delete campaign");
+        toast.error(safeActionMessage(err, "Failed to delete campaign"));
       }
     });
   }

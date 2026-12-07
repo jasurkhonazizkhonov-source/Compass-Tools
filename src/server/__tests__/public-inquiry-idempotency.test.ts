@@ -25,7 +25,7 @@ vi.mock("@/lib/prisma", () => {
   const contactInquiry = {
     findUnique: vi.fn(async ({ where }: { where: { id: string } }) => rows.find((r) => r.id === where.id) ?? null),
     findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
-      const email = (where.email as { equals: string }).equals.toLowerCase();
+      const email = (where.email as { in: string[] }).in[0].toLowerCase();
       return rows.find((r) => r.companyId === where.companyId && r.source === where.source && String(r.email).toLowerCase() === email && r.message === where.message) ?? null;
     }),
     create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {

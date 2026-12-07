@@ -45,10 +45,12 @@ const fakeClient: any = {
       // call.
       return { ...q };
     }),
-    update: vi.fn(async ({ where: { id }, data }: { where: { id: string }; data: Record<string, unknown> }) => {
-      const q = quotes.get(id)!;
+    // Conditional write, as the database does it: nothing matches when the status is no longer the one named.
+    updateMany: vi.fn(async ({ where: { id, status }, data }: { where: { id: string; status: string }; data: Record<string, unknown> }) => {
+      const q = quotes.get(id);
+      if (!q || q.status !== status) return { count: 0 };
       if (typeof data.status === "string") q.status = data.status;
-      return q;
+      return { count: 1 };
     }),
   },
   booking: {

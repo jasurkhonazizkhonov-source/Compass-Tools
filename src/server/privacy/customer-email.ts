@@ -17,6 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { REVEAL_RESET_LABEL, emailRevealPeriod } from "@/lib/business-time";
+import { ExpectedActionError } from "@/lib/expected-action-error";
 import { DAILY_EMAIL_REVEAL_LIMIT, maskCustomerEmail, type RecipientOption } from "@/lib/customer-email-mask";
 
 export type EmailViewerActor = { id: string; role: string; companyId: string };
@@ -280,11 +281,11 @@ export async function resolveSendRecipients(
 ): Promise<string> {
   if (input.recipientIds && input.recipientIds.length > 0) {
     const addresses = await resolveRecipientIds(contactId, input.recipientIds);
-    if (!addresses || addresses.length === 0) throw new Error("That recipient is not available for this customer.");
+    if (!addresses || addresses.length === 0) throw new ExpectedActionError("That recipient is not available for this customer.");
     return addresses.join(", ");
   }
-  if (viewer.restricted) throw new Error(REFUSED_RAW_ADDRESS);
-  if (!input.to) throw new Error("Select at least one recipient");
+  if (viewer.restricted) throw new ExpectedActionError(REFUSED_RAW_ADDRESS);
+  if (!input.to) throw new ExpectedActionError("Select at least one recipient");
   return input.to;
 }
 

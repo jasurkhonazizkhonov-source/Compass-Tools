@@ -5,6 +5,7 @@ import {
   isSupportedCurrency,
   SUPPORTED_CURRENCIES,
   resolveExchangeRate,
+  isExchangeRateMissing,
   convertAmount,
   convertBookingPricing,
   convertToUsd,
@@ -279,5 +280,17 @@ describe("computeBookingProfitUsd — Total Selling Price minus Ticket Cost minu
     });
     expect(sellingPrice).toBe(2 * 500 + 1 * 300 + 1 * 50); // 1350
     expect(computeBookingProfitUsd({ totalSellingPrice: sellingPrice, fareAmount: 1000, taxAmount: 0, serviceFeeAmount: 0 })).toBe(350);
+  });
+});
+
+describe("isExchangeRateMissing", () => {
+  it("a dollar quote never needs a rate", () => {
+    expect(isExchangeRateMissing("USD", null)).toBe(false);
+  });
+  it.each([null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])("a CAD quote with rate %s has none", (rate) => {
+    expect(isExchangeRateMissing("CAD", rate)).toBe(true);
+  });
+  it("a CAD quote with a positive rate has one", () => {
+    expect(isExchangeRateMissing("CAD", 1.37)).toBe(false);
   });
 });

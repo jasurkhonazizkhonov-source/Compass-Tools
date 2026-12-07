@@ -8,7 +8,7 @@ import path from "path";
 const ROOT = path.resolve(__dirname, "..", "..");
 const read = (...p: string[]) => readFileSync(path.join(ROOT, ...p), "utf-8");
 const pkg = JSON.parse(read("package.json")) as { scripts: Record<string, string>; dependencies: Record<string, string>; devDependencies: Record<string, string> };
-const lock = JSON.parse(read("package-lock.json")) as { packages: Record<string, { version?: string }> };
+const lock = JSON.parse(read("package-lock.json")) as { packages: Record<string, { version?: string; dev?: boolean }> };
 const wrangler = read("wrangler.jsonc");
 // wrangler.jsonc is JSONC: drop // comments, keeping string literals (the https URL contains "//") intact.
 const wranglerJson = JSON.parse(wrangler.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*/g, (_m, str: string | undefined) => str ?? "")) as {
@@ -25,12 +25,20 @@ describe("dependency pins", () => {
   it("the adapter, Wrangler and Next are exact versions, and the lockfile resolves exactly those", () => {
     for (const [name, spec] of [
       ["next", pkg.dependencies.next],
-      ["@opennextjs/cloudflare", pkg.dependencies["@opennextjs/cloudflare"]],
+      ["@opennextjs/cloudflare", pkg.devDependencies["@opennextjs/cloudflare"]],
       ["wrangler", pkg.devDependencies.wrangler],
     ] as const) {
       expect(spec, name).toMatch(/^\d+\.\d+\.\d+$/);
       expect(lock.packages[`node_modules/${name}`]?.version, name).toBe(spec);
     }
+  });
+
+  it("the Cloudflare adapter and Wrangler are build-time tools only: neither is a runtime dependency (the Docker image does not ship them)", () => {
+    const runtime = pkg.dependencies as Record<string, string>;
+    expect(runtime["@opennextjs/cloudflare"]).toBeUndefined();
+    expect(runtime["wrangler"]).toBeUndefined();
+    expect(lock.packages["node_modules/@opennextjs/cloudflare"]?.dev).toBe(true);
+    expect(lock.packages["node_modules/wrangler"]?.dev).toBe(true);
   });
 
   it("the installed Next satisfies the adapter's peer range (its minimum moves with Next security releases)", () => {

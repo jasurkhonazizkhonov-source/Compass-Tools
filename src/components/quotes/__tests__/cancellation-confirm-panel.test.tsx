@@ -37,20 +37,17 @@ describe("CancellationConfirmPanel — passenger prefill (Pass 13 §32-§35)", (
         middleName: null,
         lastName: "Mehaffey",
         type: "ADULT",
-        dateOfBirth: new Date("1985-03-15T00:00:00Z"),
-        gender: "MALE",
-        tsaKnownTravelerNumber: "12345678",
-        globalEntryNumber: "98765432",
       },
     ]);
     expect(screen.getByDisplayValue("Larry")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Mehaffey")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("12345678")).toBeInTheDocument();
+    // Traveller numbers on file are never sent to this page.
+    expect(screen.getByLabelText("TSA PreCheck / Known Traveler #")).toHaveValue("");
   });
 
   it("prefilled fields remain fully editable", () => {
     renderPanel([
-      { id: "passenger-1", firstName: "Larry", middleName: null, lastName: "Mehaffey", type: "ADULT", dateOfBirth: null, gender: null, tsaKnownTravelerNumber: null, globalEntryNumber: null },
+      { id: "passenger-1", firstName: "Larry", middleName: null, lastName: "Mehaffey", type: "ADULT" },
     ]);
     const firstNameInput = screen.getByDisplayValue("Larry") as HTMLInputElement;
     expect(firstNameInput.disabled).toBe(false);
@@ -64,8 +61,8 @@ describe("CancellationConfirmPanel — passenger prefill (Pass 13 §32-§35)", (
 
   it("handles multiple passengers, each shown as its own labeled card", () => {
     renderPanel([
-      { id: "p1", firstName: "Larry", middleName: null, lastName: "Mehaffey", type: "ADULT", dateOfBirth: null, gender: null, tsaKnownTravelerNumber: null, globalEntryNumber: null },
-      { id: "p2", firstName: "Junior", middleName: null, lastName: "Mehaffey", type: "CHILD", dateOfBirth: null, gender: null, tsaKnownTravelerNumber: null, globalEntryNumber: null },
+      { id: "p1", firstName: "Larry", middleName: null, lastName: "Mehaffey", type: "ADULT" },
+      { id: "p2", firstName: "Junior", middleName: null, lastName: "Mehaffey", type: "CHILD" },
     ]);
     expect(screen.getByDisplayValue("Larry")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Junior")).toBeInTheDocument();

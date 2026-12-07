@@ -46,3 +46,34 @@ describe("passengerSchema — DOB and gender required", () => {
     expect(passengerSchema.safeParse(VALID_PASSENGER).success).toBe(true);
   });
 });
+
+// R-14: no unbounded text and no impossible birth date reaches the database. (Whether an age suits "adult", "child" or "infant" is an undecided ticketing rule.)
+describe("passengerSchema — lengths and the date of birth", () => {
+  const accepts = (over: Record<string, unknown>) => passengerSchema.safeParse({ ...VALID_PASSENGER, ...over }).success;
+
+  it("accepts long but real values", () => {
+    expect(accepts({ firstName: "A".repeat(100), middleName: "", lastName: "B".repeat(100), tsaKnownTravelerNumber: "1".repeat(50), frequentFlyerAirline: "C".repeat(100) })).toBe(true);
+  });
+
+  it.each([
+    ["firstName", "A".repeat(101)],
+    ["middleName", "A".repeat(101)],
+    ["lastName", "A".repeat(101)],
+    ["gender", "A".repeat(31)],
+    ["tsaKnownTravelerNumber", "1".repeat(51)],
+    ["globalEntryNumber", "1".repeat(51)],
+    ["frequentFlyerAirline", "C".repeat(101)],
+    ["frequentFlyerNumber", "1".repeat(51)],
+  ])("refuses an over-long %s", (field, value) => {
+    expect(accepts({ [field]: value })).toBe(false);
+  });
+
+  it.each(["yesterday", "1990/01/01", "1990-1-1", "1990-13-01", "1990-02-30", "1899-12-31", "2999-01-01", "1990-01-01T00:00:00Z"])("refuses %s as a date of birth", (dateOfBirth) => {
+    expect(accepts({ dateOfBirth })).toBe(false);
+  });
+
+  it("accepts a leap day and a baby born today", () => {
+    expect(accepts({ dateOfBirth: "2024-02-29" })).toBe(true);
+    expect(accepts({ dateOfBirth: new Date().toISOString().slice(0, 10) })).toBe(true);
+  });
+});

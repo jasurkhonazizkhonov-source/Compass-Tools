@@ -95,7 +95,7 @@ export function PaymentMethodCard({
   function setWorkflowStatus(next: PaymentWorkflowStatus) {
     updatePaymentMethodWorkflowStatus({ paymentMethodId: paymentMethod.id, bookingId, workflowStatus: next })
       .then(() => toast.success("Status updated"))
-      .catch((err) => toast.error(err instanceof Error ? err.message : "Failed to update status"));
+      .catch((err) => toast.error(safeActionMessage(err, "Failed to update status")));
   }
 
   return (

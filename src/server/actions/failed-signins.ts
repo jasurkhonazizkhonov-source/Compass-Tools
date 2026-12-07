@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { canViewFailedSignIns } from "@/lib/permissions";
 import { getFailedSignInEvent, type FailedSignInRow } from "@/server/queries/failed-signins";
+import { requireIdArgs } from "@/server/action-args";
 
 // Administrator-only actions on the failed sign-in log. Every action re-checks the role itself: the page, the sidebar and proxy.ts are additional layers, never
 // the control. A non-admin gets the same generic refusal for everything, so nothing is revealed about the log.
@@ -19,6 +20,7 @@ async function assertAdmin() {
 }
 
 export async function inspectFailedSignIn(id: string): Promise<FailedSignInRow | null> {
+  requireIdArgs(id);
   const actor = await assertAdmin();
   return getFailedSignInEvent(actor.companyId, id);
 }

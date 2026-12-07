@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { Prisma } from "@/generated/prisma/client";
+import { doNotEmail } from "@/server/sequence-recipients";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { canViewSubscriptions } from "@/lib/permissions";
 import { sendEmail } from "@/server/email/service";
@@ -12,6 +12,9 @@ import { sanitizeCampaignHtml } from "@/server/email/sanitize-campaign-html";
 import { getCompanyForAccountId } from "@/server/queries/company";
 import { resolveBaseUrl } from "@/lib/company-config";
 import { firstUnfilledPlaceholder } from "@/lib/campaign-starters";
+import { requireIdArgs } from "@/server/action-args";
+import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
+import { claimManualRecipient, manualSendBlock, withManualBatchLease } from "@/server/marketing/manual-batch";
 
 /** Admin or Marketing Agent — the two roles Part 11 grants Subscriptions
  * access to. Every action below re-asserts this independently of the page
@@ -51,6 +54,7 @@ export async function createMarketingCampaign(input: z.infer<typeof campaignSche
 }
 
 export async function updateMarketingCampaign(campaignId: string, input: z.infer<typeof campaignSchema>) {
+  requireIdArgs(campaignId);
   const admin = await assertMarketingAccess();
   const parsed = campaignSchema.parse(input);
   const data = { ...parsed, htmlContent: sanitizeCampaignHtml(parsed.htmlContent) };
@@ -75,6 +79,7 @@ export async function previewCampaignHtml(html: string): Promise<{ html: string 
 }
 
 export async function deleteMarketingCampaign(campaignId: string) {
+  requireIdArgs(campaignId);
   const admin = await assertMarketingAccess();
   const campaign = await assertCampaignAccess(admin.companyId, campaignId);
   if (campaign.status !== "DRAFT") {
@@ -88,8 +93,11 @@ export async function deleteMarketingCampaign(campaignId: string) {
  * never touches campaign status/recipientCount/sends, so it can be used
  * freely while iterating on a draft. */
 export async function sendTestMarketingCampaign(campaignId: string) {
+  requireIdArgs(campaignId);
   const admin = await assertMarketingAccess();
   const campaign = await assertCampaignAccess(admin.companyId, campaignId);
+  const limit = await checkAccountRateLimit(admin.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
+  if (!limit.allowed) throw new Error(`Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.`);
   const company = await getCompanyForAccountId(admin.id);
   const { subject, html } = buildMarketingCampaignEmail({
     subject: `[TEST] ${campaign.subject}`,
@@ -142,6 +150,7 @@ const MAX_RECIPIENTS_PER_BATCH = 100;
  * in the return value tells the UI another "Continue Sending" is needed.
  */
 export async function sendMarketingCampaign(campaignId: string) {
+  requireIdArgs(campaignId);
   const admin = await assertMarketingAccess();
   const campaign = await assertCampaignAccess(admin.companyId, campaignId);
 
@@ -153,6 +162,19 @@ export async function sendMarketingCampaign(campaignId: string) {
   if (campaign.queuedAt || campaign.status === "QUEUED" || campaign.status === "SCHEDULED" || campaign.status === "PAUSED" || campaign.status === "CANCELLED") {
     throw new Error("This campaign is managed by background delivery. Use Pause, Resume or Cancel on the campaign page.");
   }
+
+  // A recipient skipped as unsubscribed or suppressed for THIS campaign is settled, like one already sent.
+  const stillNeedsAttempt = { companyId: admin.companyId, status: "SUBSCRIBED" as const, sends: { none: { campaignId, status: { in: ["SENT", "SKIPPED_UNSUBSCRIBED", "SKIPPED_SUPPRESSED"] satisfies Array<"SENT" | "SKIPPED_UNSUBSCRIBED" | "SKIPPED_SUPPRESSED"> } } } };
+  const nothingSent = async (reason: { dailyLimitReached?: boolean; paceLimitReached?: boolean; busy?: boolean }) => ({
+    sent: 0, failed: 0, skipped: 0, remaining: await prisma.subscriber.count({ where: stillNeedsAttempt }), done: false, dailyLimitReached: false, paceLimitReached: false, busy: false, ...reason,
+  });
+
+  // One batch per sending mailbox at a time (two tabs or two clicks cannot each use the same allowance).
+  const run = await withManualBatchLease(admin.id, async () => {
+  // The mailbox's limits apply to this manual path too (shared with background campaigns and sequences). Looked at before anything is claimed, so a draft stays a draft;
+  // each recipient is then claimed only if there is still capacity.
+  const blocked = await manualSendBlock(prisma, admin, new Date());
+  if (blocked) return nothingSent({ dailyLimitReached: blocked === "day", paceLimitReached: blocked === "minute" });
 
   if (campaign.status === "DRAFT") {
     // A starter's [[placeholder]] left in the subject or body must never reach
@@ -188,7 +210,6 @@ export async function sendMarketingCampaign(campaignId: string) {
   }
   // Else campaign.status is already SENDING — this call continues it.
 
-  const stillNeedsAttempt = { companyId: admin.companyId, status: "SUBSCRIBED" as const, sends: { none: { campaignId, status: "SENT" as const } } };
   const batch = await prisma.subscriber.findMany({
     where: stillNeedsAttempt,
     take: MAX_RECIPIENTS_PER_BATCH,
@@ -199,45 +220,36 @@ export async function sendMarketingCampaign(campaignId: string) {
   const baseUrl = resolveBaseUrl();
   let sent = 0;
   let failed = 0;
+  let stoppedBy: "day" | "minute" | null = null;
 
   for (const subscriber of batch) {
-    // Pass 22 fix — CONFIRMED duplicate-send bug: this used to send the
-    // email FIRST and only record the attempt via `upsert` AFTERWARD.
-    // `upsert` never fails on the `@@unique([campaignId, subscriberId])`
-    // constraint — it just creates-or-updates either way — so the
-    // constraint's own doc comment claiming it "makes that safe under
-    // real concurrency" was false: two overlapping "Continue Sending"
-    // batches (or a retried request) could both `findMany` the same
-    // not-yet-attempted subscribers and both call sendEmail for each one
-    // before either upsert landed. The claim below makes the constraint's
-    // claim actually true: `create` is the atomic single-use gate for a
-    // subscriber's first-ever attempt (a concurrent loser gets a real
-    // P2002 and is skipped); a previous FAILED attempt is re-claimed via
-    // a conditional `updateMany` so a genuine retry still works, but a
-    // row currently PENDING (another invocation actively sending to this
-    // subscriber right now) is correctly left alone rather than retried.
-    let claimed = true;
-    try {
-      await prisma.marketingCampaignSend.create({
-        data: { campaignId, subscriberId: subscriber.id, status: "PENDING" },
-      });
-    } catch (err) {
-      if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")) throw err;
-      const retryClaim = await prisma.marketingCampaignSend.updateMany({
-        where: { campaignId, subscriberId: subscriber.id, status: "FAILED" },
-        data: { status: "PENDING" },
-      });
-      claimed = retryClaim.count === 1;
+    // Claimed BEFORE sending (a duplicate-send bug was fixed that way), and only while the mailbox has capacity - see claimManualRecipient.
+    const claim = await claimManualRecipient(admin, campaignId, subscriber.id, new Date());
+    if (claim === "day" || claim === "minute") {
+      stoppedBy = claim;
+      break;
     }
-    if (!claimed) continue; // already claimed by a concurrent invocation, or already sent
+    if (claim === "lost") continue; // already claimed by a concurrent invocation, or already sent
 
+    // The batch was read a while ago: the person may have unsubscribed (or been suppressed) since, or hold an opt-out under another letter case.
+    const current = (await prisma.subscriber.findUnique({ where: { id: subscriber.id }, select: { status: true } }))?.status ?? "UNSUBSCRIBED";
+    if (current !== "SUBSCRIBED" || (await doNotEmail(admin.companyId, [subscriber.email])).size > 0) {
+      await prisma.marketingCampaignSend.update({
+        where: { campaignId_subscriberId: { campaignId, subscriberId: subscriber.id } },
+        data: { status: current === "SUPPRESSED" ? "SKIPPED_SUPPRESSED" : "SKIPPED_UNSUBSCRIBED" },
+      });
+      continue;
+    }
+
+    const unsubscribeUrl = `${baseUrl}/api/public/unsubscribe?token=${subscriber.unsubscribeToken}`;
     const { subject, html } = buildMarketingCampaignEmail({
       subject: campaign.subject,
       htmlContent: campaign.htmlContent,
-      unsubscribeUrl: `${baseUrl}/api/public/unsubscribe?token=${subscriber.unsubscribeToken}`,
+      unsubscribeUrl,
       company,
     });
-    const result = await sendEmail({ accountId: admin.id, to: subscriber.email, subject, html, senderName: admin.fullName });
+    // The same one-click unsubscribe headers the background delivery worker sends (RFC 8058): this older batch path must not be the one without them.
+    const result = await sendEmail({ accountId: admin.id, to: subscriber.email, subject, html, senderName: admin.fullName, listUnsubscribeUrl: unsubscribeUrl });
 
     await Promise.all([
       prisma.marketingCampaignSend.update({
@@ -304,5 +316,7 @@ export async function sendMarketingCampaign(campaignId: string) {
 
   revalidatePath("/subscriptions");
   revalidatePath(`/subscriptions/campaigns/${campaignId}`);
-  return { sent, failed, skipped: totalUnsubscribedSkipped, remaining, done };
+  return { sent, failed, skipped: totalUnsubscribedSkipped, remaining, done, dailyLimitReached: !done && stoppedBy === "day", paceLimitReached: !done && stoppedBy === "minute", busy: false };
+  });
+  return run.busy ? nothingSent({ busy: true }) : run.result;
 }

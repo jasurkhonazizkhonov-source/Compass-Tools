@@ -38,7 +38,7 @@ export async function InquiryDetailView({ source, id }: { source: InquirySource;
 
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">{inquiry.firstName} {inquiry.lastName}</h1>
+          <h1 className="min-w-0 text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{inquiry.firstName} {inquiry.lastName}</h1>
           <Badge variant="secondary" className="text-[10px] font-normal">{meta.label}</Badge>
           {inquiry.matchedContact && (
             <Link href={`/contacts/${inquiry.matchedContact.id}`}>

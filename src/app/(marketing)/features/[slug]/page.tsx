@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { slug } = await params;
   const feature = getFeatureBySlug(slug);
   if (!feature) return {};
-  return marketingMetadata({ title: `${feature.navLabel} — ${PRODUCT_NAME}`, description: feature.summary, path: `/features/${feature.slug}` });
+  return marketingMetadata({ title: `${feature.seoTitle} — ${PRODUCT_NAME}`, description: feature.summary, path: `/features/${feature.slug}` });
 }
 
 const MOCK_PANEL_BY_SLUG: Record<string, React.ComponentType> = {
@@ -89,20 +89,62 @@ export default async function FeatureDetailPage({ params }: { params: Promise<{ 
         </ul>
       </Reveal>
 
-      <div className="mt-14 flex flex-wrap gap-3 border-t pt-8">
-        <span className="text-sm text-muted-foreground">Explore more:</span>
-        {MARKETING_FEATURES.filter((f) => f.slug !== feature.slug)
-          .slice(0, 3)
-          .map((f) => (
-            <Link
-              key={f.slug}
-              href={`/features/${f.slug}`}
-              className="text-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-[#1c3a5e] dark:hover:text-[#d4a24e]"
-            >
-              {f.navLabel}
-            </Link>
+      <section aria-labelledby="how-it-works" className="mt-16">
+        <h2 id="how-it-works" className="text-xl font-semibold tracking-tight text-foreground">How it works</h2>
+        <ol className="mt-6 grid gap-6 md:grid-cols-3">
+          {feature.steps.map((step, index) => (
+            <li key={step.title} className="rounded-xl border bg-background p-6 shadow-sm">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#12233a] text-xs font-semibold text-white" aria-hidden>
+                {index + 1}
+              </span>
+              <h3 className="mt-4 text-base font-semibold text-foreground">{step.title}</h3>
+              <p className="mt-2 text-sm text-muted-foreground">{step.body}</p>
+            </li>
           ))}
-      </div>
+        </ol>
+      </section>
+
+      <section aria-labelledby="in-your-hands" className="mt-16 rounded-2xl border bg-muted/20 p-8">
+        <h2 id="in-your-hands" className="text-lg font-semibold text-foreground">What stays in your hands</h2>
+        <ul className="mt-5 space-y-3">
+          {feature.inControl.map((item) => (
+            <li key={item} className="flex items-start gap-2 text-sm text-foreground">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+              {item}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-6 text-sm text-muted-foreground">
+          How access and customer data are protected is described on the{" "}
+          <Link href="/security" className="font-medium text-foreground underline underline-offset-4">Security</Link> and{" "}
+          <Link href="/privacy" className="font-medium text-foreground underline underline-offset-4">Privacy Policy</Link> pages.
+        </p>
+      </section>
+
+      <section aria-labelledby="related-features" className="mt-16 border-t pt-10">
+        <h2 id="related-features" className="text-lg font-semibold text-foreground">Related features</h2>
+        <ul className="mt-5 grid gap-4 md:grid-cols-3">
+          {feature.related
+            .map((slug) => getFeatureBySlug(slug))
+            .filter((f): f is NonNullable<typeof f> => !!f)
+            .map((f) => (
+              <li key={f.slug}>
+                <Link href={`/features/${f.slug}`} className="group flex h-full flex-col rounded-xl border bg-background p-5 transition-colors hover:border-foreground/20">
+                  <span className="text-sm font-semibold text-foreground">{f.navLabel}</span>
+                  <span className="mt-1 flex-1 text-sm text-muted-foreground">{f.summary}</span>
+                  <span className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-foreground">
+                    Read more <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
+                  </span>
+                </Link>
+              </li>
+            ))}
+        </ul>
+        <p className="mt-8 text-sm text-muted-foreground">
+          See every capability on the <Link href="/features" className="font-medium text-foreground underline underline-offset-4">features overview</Link>, learn{" "}
+          <Link href="/about" className="font-medium text-foreground underline underline-offset-4">about {PRODUCT_NAME}</Link>, or{" "}
+          <Link href="/contact" className="font-medium text-foreground underline underline-offset-4">get in touch</Link> with a question.
+        </p>
+      </section>
     </div>
   );
 }

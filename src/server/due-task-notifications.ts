@@ -98,7 +98,8 @@ export async function runDueTaskNotifications() {
     // CRM user "acting" here (this runs from an unauthenticated cron
     // route). Silently skipped (not logged as an error) when this agent
     // hasn't connected Gmail — an expected, common state, not a bug.
-    if (task.assignee.email && (await getGmailConnectionState(task.assignee.id)) === "CONNECTED") {
+    // Nothing is sent from a deactivated account's mailbox (the in-app notification above is still recorded).
+    if (task.assignee.status !== "INACTIVE" && task.assignee.email && (await getGmailConnectionState(task.assignee.id)) === "CONNECTED") {
       const booking = task.lead?.bookings[0];
       const quote = task.lead?.quotes[0];
       const company = await getCompanyForAccountId(task.assignee.id);

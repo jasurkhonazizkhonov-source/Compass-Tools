@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { updateCompanyInfo } from "@/server/actions/company";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export function CompanyInfoForm({
   initialName,
@@ -31,7 +32,7 @@ export function CompanyInfoForm({
         await updateCompanyInfo({ name, website, phone, brandColor });
         toast.success("Company information saved");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to save company information");
+        toast.error(safeActionMessage(err, "Failed to save company information"));
       }
     });
   };

@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 let companies: Map<string, { id: string }>;
 let subscribers: Map<string, { id: string; status: string }>;
+let audits: Array<{ action: string; entityId: string; metadata: Record<string, unknown> }>;
 let findUniqueShouldThrow: boolean;
 let upsertShouldThrow: boolean;
 
@@ -19,14 +20,29 @@ vi.mock("@/server/admin-notifications", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: vi.fn(async (writes: Promise<unknown>[]) => Promise.all(writes)),
+    auditLog: {
+      create: vi.fn(async ({ data }: { data: { action: string; entityId: string; metadata: Record<string, unknown> } }) => audits.push(data)),
+    },
     company: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => companies.get(where.id) ?? null),
     },
     subscriber: {
-      findUnique: vi.fn(async ({ where }: { where: { companyId_email: { companyId: string; email: string } } }) => {
+      // The existence check: any letter case.
+      findMany: vi.fn(async ({ where }: { where: { companyId: string; email: { in: string[] } } }) => {
         if (findUniqueShouldThrow) throw new Error("connection terminated");
-        const key = `${where.companyId_email.companyId}|${where.companyId_email.email}`;
-        return subscribers.get(key) ?? null;
+        const key = `${where.companyId}|${where.email.in[0]}`.toLowerCase();
+        return [...subscribers.entries()].filter(([k]) => k.toLowerCase() === key).map(([, v]) => ({ ...v, unsubscribedAt: v.status === "UNSUBSCRIBED" ? new Date("2026-01-01T00:00:00Z") : null, unsubscribeSource: "EMAIL_LINK", unsubscribeReasonCategory: null }));
+      }),
+      updateMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => {
+        if (upsertShouldThrow) throw new Error("connection terminated");
+        let count = 0;
+        for (const row of subscribers.values()) {
+          if (!where.id.in.includes(row.id) || row.status === "SUPPRESSED") continue;
+          row.status = "SUBSCRIBED";
+          count++;
+        }
+        return { count };
       }),
       upsert: vi.fn(async ({ where }: { where: { companyId_email: { companyId: string; email: string } } }) => {
         if (upsertShouldThrow) throw new Error("connection terminated");
@@ -52,6 +68,7 @@ const BASE_BODY = { companyId: "company-1", email: "jane@example.com" };
 beforeEach(() => {
   companies = new Map([["company-1", { id: "company-1" }]]);
   subscribers = new Map();
+  audits = [];
   findUniqueShouldThrow = false;
   upsertShouldThrow = false;
   vi.clearAllMocks();
@@ -75,6 +92,25 @@ describe("POST /api/public/subscribe", () => {
     const res = await POST(makeRequest(BASE_BODY));
 
     expect(res.status).toBe(200);
+    expect(notifyNewSubscriber).not.toHaveBeenCalled();
+  });
+
+  it("an intentional re-subscription is applied and the lifted opt-out is written to the audit log", async () => {
+    subscribers.set("company-1|Jane@Example.com", { id: "sub-1", status: "UNSUBSCRIBED" });
+    const { POST } = await import("../route");
+    expect((await POST(makeRequest(BASE_BODY))).status).toBe(200);
+    expect(subscribers.get("company-1|Jane@Example.com")!.status).toBe("SUBSCRIBED");
+    expect(subscribers.size).toBe(1); // no second row for another letter case
+    expect(audits).toEqual([expect.objectContaining({ action: "SUBSCRIBER_RESUBSCRIBED", entityId: "sub-1", metadata: expect.objectContaining({ previouslyUnsubscribedAt: "2026-01-01T00:00:00.000Z", previousUnsubscribeSource: "EMAIL_LINK" }) })]);
+  });
+
+  it("never re-activates a suppressed address, answers the same way, and records the attempt", async () => {
+    subscribers.set("company-1|jane@example.com", { id: "sub-1", status: "SUPPRESSED" });
+    const { POST } = await import("../route");
+    const res = await POST(makeRequest(BASE_BODY));
+    expect(await res.json()).toEqual({ ok: true });
+    expect(subscribers.get("company-1|jane@example.com")!.status).toBe("SUPPRESSED");
+    expect(audits.map((a) => a.action)).toEqual(["SUBSCRIBER_RESUBSCRIBE_BLOCKED"]);
     expect(notifyNewSubscriber).not.toHaveBeenCalled();
   });
 

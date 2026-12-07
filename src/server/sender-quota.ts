@@ -48,6 +48,24 @@ export function countCampaignSends(db: Pick<Db, "marketingCampaignSend">, sender
   });
 }
 
+/**
+ * How many more campaign emails this mailbox may send in the rolling 24 hours. For the manual batch send, which sends from the signed-in user's mailbox whoever
+ * wrote the campaign: campaign mail is counted both from the mailbox's send log and from its own campaigns (whichever is higher), plus its sequence emails.
+ */
+export async function remainingDailyAllowance(
+  db: Pick<Db, "sequenceStepLog" | "marketingCampaignSend"> & { emailLog: Pick<typeof prisma.emailLog, "count"> },
+  sender: { id: string; email: string },
+  now: Date,
+): Promise<number> {
+  const since = new Date(now.getTime() - DAY_MS);
+  const [ownCampaigns, fromMailbox, sequences] = await Promise.all([
+    countCampaignSends(db, sender.id, since),
+    db.emailLog.count({ where: { type: "MARKETING_CAMPAIGN", status: "SENT", fromEmail: sender.email, createdAt: { gte: since } } }),
+    countSequenceSends(db, sender.id, since),
+  ]);
+  return Math.max(0, dailyLimit() - Math.max(ownCampaigns, fromMailbox) - sequences);
+}
+
 export type CapacityVerdict =
   | { ok: true }
   | { ok: false; reason: "PROVIDER_BACKOFF"; until: Date }

@@ -86,10 +86,11 @@ export async function getContacts(params: {
 // from contacts they can already see.
 export async function searchContacts(query: string, viewer: Viewer, excludeContactId?: string) {
   const emailRestricted = await isEmailRestricted(viewer);
+  const terms = searchTerms(query, emailRestricted);
+  // Combined with AND, never merged into one object: the visibility filter itself uses `OR` (a manager's team) or `id` (nobody signed in), and a sibling key of the
+  // same name would silently replace it.
   const where: Prisma.ContactWhereInput = {
-    ...contactVisibilityWhere(viewer),
-    ...(excludeContactId ? { id: { not: excludeContactId } } : {}),
-    ...(searchTerms(query, emailRestricted).length > 0 ? { OR: searchTerms(query, emailRestricted) } : {}),
+    AND: [contactVisibilityWhere(viewer), excludeContactId ? { id: { not: excludeContactId } } : {}, terms.length > 0 ? { OR: terms } : {}],
   };
 
   const rows = await prisma.contact.findMany({
@@ -135,7 +136,7 @@ export async function getContactDetail(contactId: string, viewer: Viewer) {
       // the ability to verify against real data (see notes/tasks below,
       // which have no such count badge and can be safely bounded the same
       // way activities/emailLogs already are further down).
-      quotes: { orderBy: { createdAt: "desc" } },
+      quotes: { orderBy: { createdAt: "desc" }, include: { booking: { select: { totalAmount: true } } } },
       bookings: { orderBy: { createdAt: "desc" } },
       notes: { orderBy: { createdAt: "desc" }, take: 50, include: { author: { select: ACCOUNT_NAME_SELECT } } },
       tasks: { orderBy: { dueAt: "asc" }, take: 50, include: { assignee: { select: ACCOUNT_NAME_SELECT } } },

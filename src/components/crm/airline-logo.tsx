@@ -47,6 +47,7 @@ export function AirlineLogo({
     <div
       className={cn("flex items-center justify-center rounded bg-muted text-muted-foreground shrink-0", className)}
       style={{ width: size, height: size, fontSize: Math.max(9, size * 0.32) }}
+      role="img"
       title={name}
       aria-label={name}
     >

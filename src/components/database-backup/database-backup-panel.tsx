@@ -63,8 +63,8 @@ export function DatabaseBackupPanel({ initial }: { initial: BackupStatus }) {
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            Creates a complete, restorable PostgreSQL backup on the server, checks that it can be read back, then downloads it to this computer. It does not change or lock the live database, and
-            normal CRM use continues while it runs. A large database can take several minutes.
+            Creates a backup of the whole CRM database on the server, reads the file back from start to end to check it, then downloads it to this computer. It does not change the live database,
+            and normal CRM use continues while it runs (a database upgrade would wait until it finishes). A large database can take several minutes.
           </p>
           {!capability.available && (
             <div role="alert" className="flex gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="backup-unavailable">
@@ -123,22 +123,43 @@ export function DatabaseBackupPanel({ initial }: { initial: BackupStatus }) {
         </CardHeader>
         <CardContent className="space-y-2 text-sm text-muted-foreground">
           <p>
-            <strong className="text-foreground">Format:</strong> {initial.format}. Restore it with <code>pg_restore</code> into a NEW database (steps below).
+            <strong className="text-foreground">Format:</strong> {initial.format}. It is restored with PostgreSQL&apos;s <code>pg_restore</code> (see &quot;Restoring a backup&quot; below).
           </p>
           <p>
             <strong className="text-foreground">Included:</strong> every table in the CRM&apos;s PostgreSQL database - leads, contacts, users, companies, quotes, bookings, sequences and enrollments, activities, notes, tasks,
             campaigns and subscribers, the audit log and the migration history - with their indexes, constraints and sequences.
           </p>
           <p>
-            <strong className="text-foreground">Left out on purpose:</strong> the stored security codes (<code>{initial.excludedData}</code>), which the CRM deletes after 24 hours and which must never be kept in a backup.
+            <strong className="text-foreground">Left out on purpose:</strong> the contents of the stored security codes table (<code>{initial.excludedData}</code>). The CRM deletes those codes after 24 hours, so they
+            must never be kept in a backup.
           </p>
           <p>
-            <strong className="text-foreground">Not in this file:</strong> uploaded lead documents, the <code>.env</code> file and its encryption keys (without the card and Gmail keys, encrypted card numbers and Gmail
-            connections in the backup cannot be used), TLS certificates, Cloudflare and Google settings, and PostgreSQL roles. Back those up separately.
+            <strong className="text-foreground">Not in this file:</strong> uploaded lead documents and company logo images (they are files, not database records), the <code>.env</code> file and its encryption
+            keys, TLS certificates, Cloudflare and Google settings, and PostgreSQL roles. Without the same keys, the encrypted card numbers, stored IP records and Gmail connections in the backup cannot be read.
+            Keep each of these safely, separately from the backup.
           </p>
           <p>
-            <strong className="text-foreground">Keep it safe:</strong> the file holds customer and encrypted payment data. Store it encrypted, outside this server, and delete old copies. This page cannot restore a backup;
-            a restore is a deliberate, separate procedure on the server, so nothing here can overwrite the live database.
+            <strong className="text-foreground">Keep it safe:</strong> the file holds customer and encrypted payment data. Store it encrypted, outside this server, and delete old copies.
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card className="shadow-none">
+        <CardHeader>
+          <CardTitle className="text-base">Restoring a backup</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm text-muted-foreground">
+          <p>
+            This page cannot restore a backup, so nothing here can overwrite the live database. A restore is done on the server by the person who manages it, following &quot;PostgreSQL backup and restore&quot; in the
+            deployment guide.
+          </p>
+          <p>
+            <strong className="text-foreground">Test first:</strong> <code className="break-all">bash deploy/restore-db.sh &lt;backup file&gt;</code> restores into a temporary database, shows record counts and removes it again.
+            Only a test restore proves that a backup works, so do one regularly.
+          </p>
+          <p>
+            <strong className="text-foreground">Real recovery:</strong> the same command with <code>--replace</code> stops the CRM, saves a safety copy of the current data and replaces the database after you type its
+            name. Restore the uploaded files and the <code>.env</code> keys too.
           </p>
         </CardContent>
       </Card>

@@ -14,6 +14,8 @@ const logActivity = vi.fn(async (_args: unknown) => undefined);
 /* eslint-enable @typescript-eslint/no-unused-vars */
 
 vi.mock("@/lib/dev-session", () => ({ getCurrentAccount: vi.fn(async () => currentActor) }));
+// The per-account send limit needs a database counter; here it always allows (the limit itself is tested in staff-email-rate-limit.test.ts).
+vi.mock("@/server/security/rate-limit", () => ({ checkAccountRateLimit: vi.fn(async () => ({ allowed: true })), describeWait: () => "a few minutes", RATE_LIMITS: { STAFF_EMAIL_SEND: {} } }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/email/service", () => ({ sendEmail: (...a: unknown[]) => sendEmail(...a) }));
 vi.mock("@/server/activity-log", () => ({ logActivity: (a: unknown) => logActivity(a) }));

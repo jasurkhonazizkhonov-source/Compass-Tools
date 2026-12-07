@@ -59,8 +59,12 @@ vi.mock("@/server/activity-log", () => ({
   logActivity: vi.fn(async () => {}),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma: Record<string, unknown> = {
+    // The charge is written inside one transaction with the card's row locked; the concurrency behaviour itself is proven against a real database in
+    // __integration__/record-protection.integration.test.ts.
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
+    $queryRaw: vi.fn(async () => []),
     auditLog: {
       create: vi.fn(async ({ data }: { data: { actorId: string | undefined; action: string; entityType: string; entityId: string; metadata: Record<string, unknown> } }) => {
         auditLogs.push(data);
@@ -74,6 +78,7 @@ vi.mock("@/lib/prisma", () => ({
         return pm && pm.bookingId === where.bookingId ? { id: pm.id } : null;
       }),
       update: vi.fn(async ({ where: { id } }: { where: { id: string } }) => paymentMethods.get(id) ?? null),
+      updateMany: vi.fn(async () => ({ count: 1 })),
     },
     booking: {
       findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
@@ -104,14 +109,21 @@ vi.mock("@/lib/prisma", () => ({
       }),
     },
     paymentCharge: {
+      findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null),
+      count: vi.fn(async ({ where }: { where: { paymentMethodId: string; status: string } }) => paymentCharges.filter((c) => c.paymentMethodId === where.paymentMethodId && c.status === where.status).length),
+      aggregate: vi.fn(async ({ where }: { where: { paymentMethodId: string; status: string } }) => ({
+        _sum: { amount: paymentCharges.filter((c) => c.paymentMethodId === where.paymentMethodId && c.status === where.status).reduce((t, c) => t + Number(c.amount), 0) },
+      })),
       create: vi.fn(async ({ data }: { data: { paymentMethodId: string; amount: number; status: string } }) => {
         const charge = { id: `charge-${paymentCharges.length + 1}`, ...data };
         paymentCharges.push(charge);
         return charge;
       }),
     },
-  },
-}));
+  };
+  return { prisma };
+});
 
 beforeEach(() => {
   bookings = new Map();
@@ -321,23 +333,40 @@ describe("confirmPaymentReceived — permission gate", () => {
     seedBookingAndCard();
     currentActor = { id: "ticketing-1", role: "TICKETING_AGENT", status: "ACTIVE", paymentPermissions: [] };
     const { confirmPaymentReceived } = await import("../payment-methods");
-    await expect(confirmPaymentReceived({ bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not authorized/i);
+    await expect(confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not authorized/i);
   });
 
   it("rejects a role outside the charge ceiling (e.g. TRAVEL_AGENT) even with the permission granted", async () => {
     seedBookingAndCard();
     currentActor = { id: "agent-1", role: "TRAVEL_AGENT", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
     const { confirmPaymentReceived } = await import("../payment-methods");
-    await expect(confirmPaymentReceived({ bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not authorized/i);
+    await expect(confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not authorized/i);
   });
 
   it("allows an authorized Ticketing Agent to record a successful payment", async () => {
     seedBookingAndCard();
     currentActor = { id: "ticketing-1", role: "TICKETING_AGENT", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
     const { confirmPaymentReceived } = await import("../payment-methods");
-    const result = await confirmPaymentReceived({ bookingId: "booking-1", paymentMethodId: "pm-1", amount: 250, status: "SUCCEEDED" });
-    expect(result.status).toBe("SUCCEEDED");
+    const result = await confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 250, status: "SUCCEEDED" });
+    expect(result).toMatchObject({ status: "SUCCEEDED" });
     expect(paymentCharges).toHaveLength(1);
+  });
+
+  it("a FAILED attempt marks a card FAILED only while no successful payment is recorded on it", async () => {
+    seedBookingAndCard();
+    currentActor = { id: "admin-1", role: "ADMIN", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
+    const { prisma } = await import("@/lib/prisma");
+    const update = prisma.paymentMethod.update as unknown as ReturnType<typeof vi.fn>;
+    const { confirmPaymentReceived } = await import("../payment-methods");
+    await confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "FAILED" });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { workflowStatus: "FAILED" } }));
+    await confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { workflowStatus: "CONFIRMED" } }));
+    update.mockClear();
+    // A later failed attempt is still recorded in the history, but it does not relabel the card that already has a successful payment.
+    await confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 50, status: "FAILED" });
+    expect(update).not.toHaveBeenCalled();
+    expect(paymentCharges.map((c) => c.status)).toEqual(["FAILED", "SUCCEEDED", "FAILED"]);
   });
 
   it("rejects an amount outside the allowed range for this specific payment method's own allocation", async () => {
@@ -345,7 +374,7 @@ describe("confirmPaymentReceived — permission gate", () => {
     currentActor = { id: "admin-1", role: "ADMIN", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
     const { confirmPaymentReceived } = await import("../payment-methods");
     // pm-1's amountAllocated is mocked at 250 -> max reasonable is 250*5+5000 = 6250
-    await expect(confirmPaymentReceived({ bookingId: "booking-1", paymentMethodId: "pm-1", amount: 999999, status: "SUCCEEDED" })).rejects.toThrow(/outside the allowed range/);
+    await expect(confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 999999, status: "SUCCEEDED" })).rejects.toThrow(/outside the allowed range/);
   });
 
   it("refuses a free-text note that contains a card number (spaced, dashed or plain) and records nothing", async () => {
@@ -354,7 +383,7 @@ describe("confirmPaymentReceived — permission gate", () => {
     const { confirmPaymentReceived } = await import("../payment-methods");
     for (const note of ["card 4242 4242 4242 4242 ok", "4242-4242-4242-4242", "paid with 4242424242424242"]) {
       await expect(
-        confirmPaymentReceived({ bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED", referenceNote: note })
+        confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED", referenceNote: note })
       ).rejects.toThrow(/never put card numbers in a note/i);
     }
     expect(paymentCharges).toHaveLength(0);
@@ -364,15 +393,15 @@ describe("confirmPaymentReceived — permission gate", () => {
     seedBookingAndCard();
     currentActor = { id: "admin-1", role: "ADMIN", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
     const { confirmPaymentReceived } = await import("../payment-methods");
-    const result = await confirmPaymentReceived({ bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED", referenceNote: "Airline ref ABC123, txn 88123" });
-    expect(result.status).toBe("SUCCEEDED");
+    const result = await confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED", referenceNote: "Airline ref ABC123, txn 88123" });
+    expect(result).toMatchObject({ status: "SUCCEEDED" });
   });
 
   it("rejects a payment method not on file for the given booking", async () => {
     bookings.set("booking-2", { id: "booking-2" });
     currentActor = { id: "admin-1", role: "ADMIN", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
     const { confirmPaymentReceived } = await import("../payment-methods");
-    await expect(confirmPaymentReceived({ bookingId: "booking-2", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not on file/i);
+    await expect(confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-2", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not on file/i);
   });
 
   it("rejects an attempt to charge a payment method that belongs to a DIFFERENT booking (IDOR)", async () => {
@@ -380,14 +409,14 @@ describe("confirmPaymentReceived — permission gate", () => {
     bookings.set("booking-2", { id: "booking-2" });
     currentActor = { id: "admin-1", role: "ADMIN", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
     const { confirmPaymentReceived } = await import("../payment-methods");
-    await expect(confirmPaymentReceived({ bookingId: "booking-2", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not on file/i);
+    await expect(confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-2", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })).rejects.toThrow(/not on file/i);
   });
 
   it("rejects a booking id that does not exist at all — a raw id alone is never sufficient", async () => {
     currentActor = { id: "admin-1", role: "ADMIN", status: "ACTIVE", paymentPermissions: ["payments.charge"] };
     const { confirmPaymentReceived } = await import("../payment-methods");
     await expect(
-      confirmPaymentReceived({ bookingId: "does-not-exist", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })
+      confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "does-not-exist", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })
     ).rejects.toThrow(/not accessible/i);
   });
 
@@ -396,7 +425,7 @@ describe("confirmPaymentReceived — permission gate", () => {
     currentActor = null;
     const { confirmPaymentReceived } = await import("../payment-methods");
     await expect(
-      confirmPaymentReceived({ bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })
+      confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId: "booking-1", paymentMethodId: "pm-1", amount: 100, status: "SUCCEEDED" })
     ).rejects.toThrow(/not authorized/i);
   });
 });

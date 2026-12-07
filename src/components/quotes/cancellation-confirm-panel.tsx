@@ -10,6 +10,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { LegalSectionList } from "@/components/booking/legal-section-list";
 import { getCancellationPolicySections, type LegalCompanyInfo } from "@/lib/legal-content";
 import { confirmCancellationByCustomer } from "@/server/actions/cancellation";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export type PrefillPassenger = {
   id: string;
@@ -17,10 +18,6 @@ export type PrefillPassenger = {
   middleName: string | null;
   lastName: string;
   type: "ADULT" | "CHILD" | "INFANT";
-  dateOfBirth: Date | null;
-  gender: string | null;
-  tsaKnownTravelerNumber: string | null;
-  globalEntryNumber: string | null;
 };
 
 function toFormState(p: PrefillPassenger): PassengerFormState {
@@ -30,10 +27,11 @@ function toFormState(p: PrefillPassenger): PassengerFormState {
     firstName: p.firstName,
     middleName: p.middleName ?? "",
     lastName: p.lastName,
-    dateOfBirth: p.dateOfBirth ? p.dateOfBirth.toISOString().slice(0, 10) : "",
-    gender: p.gender ?? "",
-    tsaKnownTravelerNumber: p.tsaKnownTravelerNumber ?? "",
-    globalEntryNumber: p.globalEntryNumber ?? "",
+    // Date of birth, gender and the numbers on file are not sent to this page; leaving them blank keeps them.
+    dateOfBirth: "",
+    gender: "",
+    tsaKnownTravelerNumber: "",
+    globalEntryNumber: "",
     // Not prefilled (frequent-flyer info isn't part of this pass's
     // prefill scope — see the final report) — still fully editable like
     // every other field, just starts blank.
@@ -101,7 +99,7 @@ export function CancellationConfirmPanel({
         toast.success("Cancellation confirmed");
         router.refresh();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Could not confirm the cancellation — please try again or contact your agent");
+        toast.error(safeActionMessage(err, "Could not confirm the cancellation — please try again or contact your agent"));
       }
     });
   }
@@ -112,7 +110,7 @@ export function CancellationConfirmPanel({
         <div className="space-y-3">
           <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">Passenger Information</h3>
           <p className="text-xs text-muted-foreground">
-            Please review the information below and make any needed corrections before confirming.
+            Please review the information below and make any needed corrections before confirming. Date of birth, gender and traveller numbers we already hold are not shown; leave them blank to keep them, or enter a value to correct it.
           </p>
           {passengers.map((p, i) => (
             <PassengerForm key={p.clientId} passenger={p} index={i} onChange={(next) => updatePassenger(p.clientId, next)} />

@@ -279,16 +279,35 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
     // Contact-only enrollments are sent from the contact's owner, else from the account that enrolled them (see server/sequence-sender.ts): those mailboxes are watched too.
     const contactOnly = await prisma.sequenceEnrollment.findMany({ where: { leadId: null, status: { in: ["ACTIVE", "FAILED"] } }, distinct: ["contactId"], take: 5000, select: { enrolledById: true, contact: { select: { ownerId: true } } } });
     const senderIds = [...new Set([...watched.map((l) => l.assignedAgentId), ...contactOnly.map((e) => e.contact.ownerId ?? e.enrolledById)].filter((id): id is string => !!id))];
-    const connections = senderIds.length ? await prisma.gmailConnection.findMany({ where: { accountId: { in: senderIds }, status: "CONNECTED" }, select: { scopes: true, inboundError: true, inboundCheckedAt: true } }) : [];
-    const without = connections.filter((c) => !hasReplyDetectionScope(c.scopes)).length;
+    const connections = senderIds.length ? await prisma.gmailConnection.findMany({ where: { accountId: { in: senderIds }, status: "CONNECTED" }, select: { scopes: true, inboundError: true, inboundCheckedAt: true, account: { select: { fullName: true } } } }) : [];
+    const missing = connections.filter((c) => !hasReplyDetectionScope(c.scopes));
+    const without = missing.length;
+    // Who must reconnect (staff names only: this page is for Administrators, and a name is what makes the instruction actionable), and how many connected mailboxes in total lack the
+    // permission, including ones that are not sending a sequence yet: they will start without reply detection unless they reconnect first. Read-only; no mailbox is contacted.
+    const { GMAIL_METADATA_SCOPE } = await import("@/server/auth/gmail-oauth-config");
+    const allWithout = await prisma.gmailConnection.count({ where: { status: "CONNECTED", NOT: { scopes: { has: GMAIL_METADATA_SCOPE } } } });
+    const names = [...new Set(missing.map((c) => c.account.fullName))].sort();
+    const mustReconnect = names.length === 0 ? "None" : names.length > 10 ? `${names.slice(0, 10).join(", ")} and ${names.length - 10} more` : names.join(", ");
+    const failing = connections.filter((c) => hasReplyDetectionScope(c.scopes) && c.inboundError);
     const erroring = connections.filter((c) => c.inboundError).length;
+    // AUTH (Google no longer accepts the saved sign-in) and SCOPE (the permission was withdrawn) cannot recover by themselves: the person must reconnect Gmail. Other categories
+    // (RATE, UNAVAILABLE...) are temporary. Staff names and the category only.
+    const needReconnect = [...new Set(failing.filter((c) => /^(AUTH|SCOPE)/i.test(c.inboundError ?? "")).map((c) => c.account.fullName))].sort();
+    // A mailbox that has the permission and reports no error, but whose last SUCCESSFUL check is old, is not being checked even though nothing says why.
+    const STALE_MS = 30 * 60_000;
+    const stale = connections.filter((c) => hasReplyDetectionScope(c.scopes) && !c.inboundError && c.inboundCheckedAt && now - c.inboundCheckedAt.getTime() > STALE_MS);
     const lastChecked = connections.map((c) => c.inboundCheckedAt?.getTime() ?? 0).reduce((a, b) => Math.max(a, b), 0);
     const job = backgroundJobReport("replies", inProcessPollerDisabled(), now);
     const facts = [
       { label: "Mailboxes sending active sequences", value: String(senderIds.length) },
       { label: "Mailboxes that can detect replies", value: String(connections.length - without) },
       { label: "Mailboxes without the permission", value: String(without) },
+      { label: "Who must reconnect Gmail", value: mustReconnect },
+      { label: "All connected mailboxes without the permission", value: String(allWithout) },
       { label: "Mailboxes whose last check failed", value: String(erroring) },
+      { label: "Failure categories", value: [...new Set(failing.map((c) => String(c.inboundError)))].sort().join(", ") || "None" },
+      { label: "Must reconnect (sign-in refused or permission withdrawn)", value: needReconnect.length ? needReconnect.slice(0, 10).join(", ") + (needReconnect.length > 10 ? ` and ${needReconnect.length - 10} more` : "") : "None" },
+      { label: "Mailboxes not checked for over 30 minutes", value: String(stale.length) },
       { label: "Last mailbox check", value: lastChecked ? new Date(lastChecked).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "None yet" },
     ];
     if (senderIds.length === 0) return { state: "HEALTHY", summary: "No sequence is running, so there is nothing to watch for replies.", facts };
@@ -302,7 +321,19 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
       };
     }
     if (job.state === "stalled") return { state: "CRITICAL", summary: "Reply detection is stalled: a background check failed or none has finished for several minutes.", facts, action: "Check that the database and Google are reachable and read the server log for [sequence-replies]. It recovers by itself; replies are found on the next successful run." };
-    if (erroring > 0) return { state: "WARNING", summary: `Reply detection failed for ${erroring} mailbox(es) on its last check.`, facts, action: "Usually a mailbox that must be reconnected (see Gmail sending above). It retries every minute." };
+    if (needReconnect.length > 0) {
+      return {
+        state: "WARNING",
+        classification: "manual_action",
+        summary: `${needReconnect.length} mailbox(es) can still send but Google refuses the reply check, so their sequences are NOT stopped automatically when a customer answers.`,
+        facts,
+        action: "Each person listed reconnects Gmail from their account menu and allows 'view email metadata'. Until then, replies must be handled by hand (Unenroll). This does not recover by itself.",
+      };
+    }
+    if (erroring > 0) return { state: "WARNING", summary: `Reply detection failed for ${erroring} mailbox(es) on its last check.`, facts, action: "Usually temporary (Google busy or unreachable); it retries every minute. If the category does not clear, reconnect Gmail (see Gmail sending above)." };
+    if (stale.length > 0) {
+      return { state: "WARNING", summary: `${stale.length} mailbox(es) have not completed a reply check for over 30 minutes, with no error recorded.`, facts, action: "Read the server log for [sequence-replies] and confirm the background check is running. Until a check completes, replies from those mailboxes are not being detected." };
+    }
     if (job.state === "disabled") return { state: "WARNING", classification: "manual_action", summary: "Reply detection is switched off on this server (DISABLE_IN_PROCESS_POLLER).", facts, action: "Remove DISABLE_IN_PROCESS_POLLER, or have a scheduler call /api/cron/sequence-replies about once a minute." };
     if (job.state === "not_started") return { state: "UNKNOWN", summary: "Reply detection has not run in this server process (yet).", facts, action: "Wait about a minute after a restart." };
     return { state: "HEALTHY", summary: "Replies are being detected: every sending mailbox has the permission and the check is running.", facts };
@@ -523,6 +554,29 @@ export async function checkWebsiteSigning(): Promise<HealthCheckResult> {
   });
 }
 
+/** How long an expired rate-limit counter may remain before the daily maintenance is considered not to be running (one missed day plus margin). */
+export const MAINTENANCE_OVERDUE_HOURS = 48;
+
+/**
+ * Whether the daily housekeeping (GET /api/cron/tasks: deploy/run-daily-maintenance.sh and its systemd timer, which nothing installs by itself) is running.
+ * Its trace in the database is that expired rate-limit counters disappear; their keys hold client addresses, so leftovers are also a retention matter. Read only.
+ */
+export async function checkDailyMaintenance(now = Date.now()): Promise<HealthCheckResult> {
+  return guarded("maintenance.daily", "application", "Daily maintenance", async () => {
+    const overdue = await prisma.rateLimitCounter.count({ where: { expiresAt: { lt: new Date(now - MAINTENANCE_OVERDUE_HOURS * 3600_000) } } });
+    const facts = [{ label: `Rate-limit counters expired more than ${MAINTENANCE_OVERDUE_HOURS} hours ago`, value: String(overdue) }];
+    if (overdue === 0) return { state: "HEALTHY", summary: "No overdue housekeeping: expired rate-limit counters are being removed.", facts };
+    if (!isProductionEnvironment()) return { state: "HEALTHY", classification: "informational", summary: "Local/development: no daily maintenance is scheduled here.", facts };
+    return {
+      state: "WARNING",
+      classification: "manual_action",
+      summary: "The daily maintenance has not run for over two days: expired rate-limit counters (their keys contain client IP addresses) and abandoned document uploads are not being removed.",
+      facts,
+      action: "Install or repair the timer deploy/systemd/compass-tools-maintenance.timer (docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md 10.3); run it once with: bash deploy/run-daily-maintenance.sh",
+    };
+  });
+}
+
 async function checkEncryptionKeys(): Promise<HealthCheckResult> {
   return guarded("security.keys", "security", "Encryption keys", async () => {
     const ipEnc = base64KeyStatus(process.env.IP_ENCRYPTION_KEY, 32);
@@ -629,6 +683,7 @@ export async function runHealthChecks(): Promise<HealthCheckResult[]> {
     checkSignerIp(),
     checkGeoIpDatabase(),
     checkWebsiteSigning(),
+    checkDailyMaintenance(),
     checkEncryptionKeys(),
     checkBookingIntegrity(),
     checkLeadQueue(),

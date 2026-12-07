@@ -24,11 +24,15 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
 }));
 
+// The locked, transactional cancellation (quote and booking together) is proven against a real database in
+// __integration__/record-protection.integration.test.ts; here it stands in for "the quote was canceled".
 vi.mock("@/server/quote-status", () => ({
-  transitionQuoteStatus: vi.fn(async (quoteId: string, toStatus: string) => {
-    transitionCalls.push({ quoteId, toStatus });
+  transitionQuoteStatus: vi.fn(async () => {}),
+  cancelQuoteWithBooking: vi.fn(async (quoteId: string) => {
+    transitionCalls.push({ quoteId, toStatus: "CANCELED" });
     const q = quotes.get(quoteId);
-    if (q) q.status = toStatus;
+    if (q) q.status = "CANCELED";
+    return { ok: true, bookingCanceled: false };
   }),
 }));
 
@@ -86,6 +90,7 @@ describe("cancelQuote — server-side status guard (Pass 22 fix)", () => {
     expect(transitionCalls).toEqual([{ quoteId: "quote-1", toStatus: "CANCELED" }]);
   });
 
+  // Who may cancel a SIGNED quote (it has a booking) is decided inside the transaction and proven in the database test.
   it("allows canceling a SENT/VIEWED/SIGNED quote", async () => {
     for (const status of ["SENT", "VIEWED", "SIGNED"]) {
       seedQuote(status);

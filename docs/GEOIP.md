@@ -57,7 +57,20 @@ Two causes were found by reading the code and the deployment files (nothing was 
 | a city is already known | the record is left exactly as supplied; the database is not asked |
 | invalid IP, private / loopback / reserved IP, database missing, corrupt, no record, timeout or a malformed answer | the input is returned unchanged; nothing throws; sign-in and form submission are unaffected |
 
-Unchanged on purpose: only an address that passed the trusted-proxy rules is ever looked up (a forged forwarded-for header still gets no location); no coordinates are stored; the address never leaves the server; **no third-party geolocation service is called**; the latest-only retention of the last sign-in IP/location (overwritten at the next sign-in, removed with the account) and the Administrator-only full-IP visibility are not touched. No provider was changed and nothing was signed up for.
+Unchanged on purpose: only an address that passed the trusted-proxy rules is ever looked up (a forged forwarded-for header still gets no location); the address never leaves the server; **no third-party geolocation service is called**; the latest-only retention of the last sign-in IP/location (overwritten at the next sign-in, removed with the account) and the Administrator-only full-IP visibility are not touched. No provider was changed and nothing was signed up for.
+
+### 2c. Finer detail and lookup outcome (added 2026-11-29)
+
+At the owner's request every record that holds an IP now also stores, **when the local database supplies them**, the postal code, estimated latitude and longitude, the accuracy radius in kilometres, and what the lookup answered. The same helper does it for all of them.
+
+* The detail is attached only when it describes the location that is kept: the database names the **same city**, or neither names a city **and** the database states a radius. A platform city that the database places elsewhere keeps no database detail (`disagrees`).
+* Coordinates are shown to two decimals (about a kilometre) and always with the radius, or with "accuracy radius not given by this database". They are never described as a position.
+* Lookup outcomes (`geoStatus`): `resolved`, `disagrees`, `database-missing`, `database-error`, `not-found`, `no-location-data`, `non-public-ip`, `invalid-ip`. The screens put the reason in words when nothing, or less than expected, is known.
+* Precision is derived from what is stored: city-level, region-level, or country only. A country that came from Cloudflare's own header is labelled "Cloudflare country only".
+* A signed form with an IP but no location still records why.
+* **Rows written before this change have none of these values** and are not recalculated.
+
+Order of preference is unchanged: the platform's own location headers (Vercel; Cloudflare only when its "visitor location headers" transform is switched on), completed by the local database; Cloudflare's `CF-IPCountry` alone is the last fallback. With the transform off (Cloudflare's default) the local database is the primary source.
 
 **Display.** The lead and CRM-inquiry "Submission & IP Information" panels show City, Region, Country, Country Code and Time Zone **only where they exist**, now with a "Location source" line next to a location. A country-only record is shown as a country (never padded with a city). The text stays "approximate, derived from the IP address": it locates the network, not the person, and VPNs, mobile carriers, corporate gateways and IPv6 make it wrong or coarse.
 
@@ -130,7 +143,21 @@ npm run geoip:download -- --accept-cc-by-4.0                 # downloads, valida
 npm run geoip:verify -- --ip 8.8.8.8                        # prints type, build date, age; optional sample lookup
 ```
 
-**Install (GeoLite2 or a paid file you obtained yourself):**
+**Install and update MaxMind GeoLite2 City (free account and licence key; GeoLite EULA):**
+
+```bash
+MAXMIND_ACCOUNT_ID=... MAXMIND_LICENSE_KEY=... npm run geoip:download-maxmind -- --accept-geolite-eula
+# Docker: put the two values in the server's .env, then
+docker compose --profile tools run --rm geoip-update download-maxmind --accept-geolite-eula
+```
+
+* Follows MaxMind's published process (https://dev.maxmind.com/geoip/updating-databases/): HTTP Basic authentication, the redirect to MaxMind's storage host (`mm-prod-geoip-databases.a2649acb697e2c09b632799562c076f2.r2.cloudflarestorage.com`, which any outbound firewall must allow), and the published SHA-256, checked before anything is unpacked. Then the same validate-and-swap steps as above.
+* The default address is `https://download.maxmind.com/geoip/databases/GeoLite2-City/download?suffix=tar.gz`. **Not verified against a real account:** MaxMind's public page shows the address pattern only for a CSV edition and says to copy the permalink from the account portal. If the default is refused, set `MAXMIND_DATABASE_URL` to the portal's permalink.
+* The account ID and key are read from the environment only, are sent only to `download.maxmind.com` / `updates.maxmind.com`, and are never printed or stored. They are given to the `geoip-update` job, never to the application.
+* **Switching from DB-IP:** the GeoLite2 file may be less than half the size of the DB-IP one; the command then refuses it until you add `--allow-smaller`. Check the sizes it prints first.
+* **Licence duties:** credit MaxMind (shown beside the locations); use new releases promptly and destroy superseded copies within 30 days. The command deletes the kept `.previous` GeoLite copy once its replacement is more than 25 days old; that happens only when the command runs, so **schedule it at least weekly**. MaxMind publishes updates more than once a month and limits daily downloads. Copies in server backups are your responsibility. Do not share the file.
+
+**Install (a file you obtained yourself, GeoLite2 or paid):**
 
 ```bash
 npm run geoip:install -- /path/to/GeoLite2-City.mmdb        # validates, then atomically installs
@@ -161,8 +188,9 @@ Checked against DB-IP's published MMDB schema (https://db-ip.com/db/format/ip-to
 | First-level subdivision (state, province) | **name** only | name and ISO code | the **name** is stored as the region; the code is stored nowhere and shown nowhere |
 | City | yes (a district in brackets is stripped) | yes | stored and shown only when the record has one; never inferred from a region, country or ISP |
 | Time zone | **no** | yes (`location.time_zone`) | shown only if the database supplies one; **with DB-IP Lite it is empty and is not guessed from the country** (a country can span several zones) |
-| Latitude / longitude | yes | yes | read, never stored |
-| Accuracy radius | no | yes | read, never stored or shown |
+| Postal code | no | for some networks | stored and shown when present (section 2c) |
+| Latitude / longitude | yes | yes | stored and shown as an estimate (section 2c) |
+| Accuracy radius | no | yes | stored and shown; without one the screen says it is not given |
 
 So with the default database the application can honestly show **City, Region, Country** and the country code, but **not a time zone**. If a reliably sourced time zone is required, the options are MaxMind GeoLite2 City (free account, licence key, GeoLite EULA, CC BY-SA 4.0 credit) or a paid edition; both are installed with `install <file>` and need no code change. That is an owner decision; nothing was downloaded or switched in this review.
 
@@ -176,7 +204,7 @@ So with the default database the application can honestly show **City, Region, C
 
 1. the download goes to a temporary directory and is unpacked there; a failed or partial download leaves the database untouched;
 2. the file must open as a City database with a sane build date (not in the future, not a country-only or ASN file, not truncated), and the **copy** that will be swapped in is validated again;
-3. a file **built earlier** than the one in use, or **less than half its size**, is refused (`--allow-older` / `--allow-smaller` for a deliberate rollback or edition change); an installed file that is itself unusable never blocks a good replacement;
+3. a file **built earlier** than the one in use, or **less than half its size**, is refused (`--allow-older` / `--allow-smaller` for a deliberate rollback or edition change); an installed file that is itself unusable never blocks a good replacement; a download does not start unless 512 MB are free both where it is unpacked and where the database is kept;
 4. an exclusive lock file (`city.mmdb.lock`) is held for the whole install, so two updates cannot collide; a lock left by a crashed run expires after 30 minutes;
 5. the swap is one rename, and the file it replaced is kept as `city.mmdb.previous` (roll back by renaming it);
 6. every attempt, successful or not, is recorded beside the database in `city.mmdb.update.json` (time, outcome, a short reason with no file paths). The command is safe to repeat.
@@ -210,9 +238,9 @@ not changed by this work** — see the release notes for the exact check to run.
 
 Per account, only the **latest** successful sign-in is kept (it is overwritten by the next one): IP (`lastSignInIp`), city, region,
 country, country code, time zone, plus two provenance columns added here — `lastSignInLocationSource` (database product + build
-date, e.g. `DBIP-City-Lite (2026-11-01)`) and `lastSignInLocationAt` (when it was resolved). No history, no per-address cache table,
-no coordinates (the lookup can return latitude/longitude, but they are deliberately **not stored**: a city centroid adds nothing the
-page shows and would widen the personal-data footprint — storing them is a one-line follow-up if you decide you want them).
+date, e.g. `DBIP-City-Lite (2026-11-01)`) and `lastSignInLocationAt` (when it was resolved). No history and no per-address cache table.
+
+Since 2026-11-29 the same block also holds the latest postal code, estimated coordinates, accuracy radius and lookup outcome (section 2c), with the same retention. Migration `20261129000100_ip_location_details` adds the columns (all nullable; nothing backfilled); **it has not been applied to any production database**.
 
 All of these columns are omitted from every ordinary Prisma read (global `omit`) and returned only by the Administrator-only Users
 query; the IP is shown in full only on `/users` (Administrators) and nowhere else. Retention is "until the user's next sign-in
@@ -238,7 +266,8 @@ no new external geolocation provider is involved.
   that server, not the visitor; they are never used. Until the website attaches the signed visitor context to that request, **no IP/location is
   recorded for those inquiries** (the inbox then says "No IP address or location was recorded"). That is website-side work and is deliberately not
   done here.
-* No latitude/longitude is stored in any of these tables.
+* Who sees the finer detail: Users (Administrators); lead panel postal code, coordinates, radius and outcome (Administrators only - other lead viewers keep city, region and country); inquiry panel (Administrators); signed-form reveal (the same people who may reveal that booking's IP).
+* **Started or abandoned requests:** the CRM stores no draft flight request, and opening a booking form records an activity without an IP, so there is nothing to locate.
 * Retention of the inquiry and lead rows is the retention of the inquiry/lead itself (cascade delete); there is no separate purge job. Whether
   that is acceptable for visitor IPs is a business/legal decision.
 * Migration `20261113000100_inquiry_submission_info` only creates the new table; **it has not been applied to any database**.
@@ -258,6 +287,7 @@ stored `lastSignInLocationAt` records when that happened.
 
 ## 7. Operating notes
 
+* Accuracy radius is the database's own statement about its estimate; it is not a guarantee.
 * Memory: the whole file is read into RAM (~125 MB). First lookup after a (re)start loads it (~70 ms measured locally); later lookups
   are ~7 µs.
 * Serverless/Vercel: not applicable there (the platform headers are used and no file is needed); on a host with no writable

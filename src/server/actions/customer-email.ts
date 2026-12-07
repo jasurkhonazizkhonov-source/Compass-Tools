@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { contactVisibilityWhere, leadVisibilityWhere } from "@/server/visibility";
 import { getEmailViewer, revealCustomerEmails } from "@/server/privacy/customer-email";
+import { mayUseArea, salesAreaRefusal } from "@/server/area-access";
 import type { EmailUsage } from "@/server/privacy/customer-email";
 
 // The Reveal button's server action. It never returns an address: on success the page is re-rendered by the server, which decides (from the reveal record this action
@@ -15,6 +16,8 @@ export type RevealResult = { ok: true; charged: boolean; usage: EmailUsage } | {
 export async function revealContactEmails(contactId: string, leadId?: string): Promise<RevealResult> {
   const actor = await getCurrentAccount();
   if (!actor) return { ok: false, error: "Not authenticated" };
+  // Reveal is offered on the lead and contact pages only.
+  if (!mayUseArea(actor, "contacts")) return { ok: false, error: salesAreaRefusal("contacts") };
   if (typeof contactId !== "string" || !contactId || contactId.length > 64 || (leadId !== undefined && (typeof leadId !== "string" || leadId.length > 64))) {
     return { ok: false, error: "Invalid request" };
   }

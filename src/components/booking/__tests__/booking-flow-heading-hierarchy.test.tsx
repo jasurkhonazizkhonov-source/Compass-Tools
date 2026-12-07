@@ -28,7 +28,7 @@ import { CustomerThemeProvider } from "@/components/customer/customer-theme-prov
 // opened Cancellation Policy / Terms & Conditions accordion.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("@/server/actions/booking", () => ({ submitBooking: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/server/actions/booking", () => ({ submitBooking: vi.fn(async () => ({ ok: true })), trackBookingFormStarted: vi.fn(async () => undefined) }));
 vi.mock("@/server/queries/reference-data", () => ({
   searchAirports: vi.fn(async () => []),
   searchAirlines: vi.fn(async () => []),

@@ -1,23 +1,32 @@
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
+import { ShieldCheck } from "lucide-react";
 import { getQuoteByToken } from "@/server/queries/quotes";
-import {
-  getLastChargedBookingForContact,
-  getPreviousPassengersForContact,
-  getPreviousBillingAddressesForContact,
-  getPreviousPaymentMethodsForContact,
-} from "@/server/queries/bookings";
-import { trackBookingFormStarted } from "@/server/actions/booking";
 import { BookingFlow } from "@/components/booking/booking-flow";
 import { CustomerHeader } from "@/components/customer/customer-header";
 import { getCompanyForContactId } from "@/server/queries/company";
-import { resolveAirlineCodes } from "@/server/queries/reference-data";
-import { isSupportedCurrency } from "@/lib/currency";
+import { isExchangeRateMissing, isSupportedCurrency } from "@/lib/currency";
 import { isQuoteBookable } from "@/lib/exchange-proposal";
+import { maskCustomerEmail } from "@/lib/customer-email-mask";
+import { maskCustomerPhone } from "@/lib/customer-phone-mask";
 
 export const dynamic = "force-dynamic";
 // Server Actions inherit their time limit from the page they are used on —
 // submitBooking (Finish Booking) runs under this page. See quote/layout.tsx.
 export const maxDuration = 60;
+
+// The browser tab names the travel company, as the quote page does; any failure falls back to the layout's neutral title.
+export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
+  try {
+    const { token } = await params;
+    const quote = await getQuoteByToken(token);
+    if (!quote) return {};
+    const company = await getCompanyForContactId(quote.contactId);
+    return { title: `Your Flight Quote | ${company.name}` };
+  } catch {
+    return {};
+  }
+}
 
 export default async function BookingPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -60,43 +69,51 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
   // quote.contactId), so they run together instead of one after another:
   // this page used to spend ~8 sequential database round trips before it
   // could render, which on a high-latency database link is several seconds
-  // of blank screen for the customer. (trackBookingFormStarted is the same
-  // once-per-quote write it always was; only its position changed.)
-  const [, company, previousBooking, previousPassengers, previousBillingAddresses, previousPaymentMethods] = await Promise.all([
-    trackBookingFormStarted(token),
-    getCompanyForContactId(quote.contactId),
-    // Pass 13 §36/§37 — prefill from the customer's last CHARGED booking,
-    // scoped to this contact only, and only for an EXCHANGE quote
-    // (originalQuoteId set); never fetched otherwise.
-    quote.originalQuoteId ? getLastChargedBookingForContact(quote.contactId) : Promise.resolve(null),
-    // Passengers / billing addresses / payment methods are fetched
-    // unconditionally (new booking, exchange AND cancellation all offer the
-    // explicit selectors). Every one is scoped by `quote.contactId`,
-    // server-resolved from the quote's own secureToken — never a
-    // client-supplied identifier.
-    getPreviousPassengersForContact(quote.contactId),
-    getPreviousBillingAddressesForContact(quote.contactId),
-    getPreviousPaymentMethodsForContact(quote.contactId),
-  ]);
+  // of blank screen for the customer. ("Customer opened the booking form" is no longer written here: the form records it on the customer's first interaction, so a
+  // scanner or link preview that only fetches this page leaves no trace in the activity timeline.)
+  // Nothing from the customer's earlier bookings (travellers, identity numbers, addresses, saved cards) is loaded here: whoever holds the link would receive it.
+  // Returning it needs the customer to prove control of their e-mail address first, which this page does not do.
+  const company = await getCompanyForContactId(quote.contactId);
 
   const segments = quote.itinerary?.segments ?? [];
   const originalSegments = quote.originalQuote?.itinerary?.segments ?? [];
   const cancelledSegmentIds = new Set(quote.cancellationRequests.flatMap((r) => r.segmentIds));
   const cancellationFee = quote.cancellationRequests.find((r) => r.cancellationFee != null)?.cancellationFee;
-  // The silent positional prefill for an EXCHANGE (`previousBooking`) is
-  // additive to the explicit previous-passenger/billing/payment selectors
-  // (Pass 24-27): an exchange gets both, exactly like a new booking.
-  const previousFrequentFlyerAirlines = previousPassengers
-    .map((p) => p.frequentFlyerAirline)
-    .filter((code): code is string => !!code);
-  const resolvedFrequentFlyerAirlines = previousFrequentFlyerAirlines.length ? await resolveAirlineCodes(previousFrequentFlyerAirlines) : {};
-
-
+  // Without a rate there is no honest price to show or sign (submitBooking refuses it too).
+  if (isExchangeRateMissing(quote.currency, quote.exchangeRate ? Number(quote.exchangeRate) : null)) {
+    return (
+      <div className="min-h-screen bg-muted/30">
+        <CustomerHeader subtitle="Complete your booking" maxWidth="max-w-6xl" logoUrl={company.logoWebUrl} companyName={company.name} />
+        <main className="max-w-6xl mx-auto px-4 py-8">
+          <div className="rounded-xl border bg-background p-6 sm:p-8 space-y-2">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">This quote needs a correction</h1>
+            <p className="text-sm text-muted-foreground">Its price can&apos;t be shown yet, so it can&apos;t be booked online. Please contact your travel agent for an updated quote.</p>
+          </div>
+        </main>
+      </div>
+    );
+  }
   return (
     <div className="min-h-screen bg-muted/30">
       <CustomerHeader subtitle="Complete your booking" maxWidth="max-w-6xl" logoUrl={company.logoWebUrl} companyName={company.name} />
 
-      <main className="max-w-6xl mx-auto px-4 py-8">
+      <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+        <div className="rounded-xl border bg-background p-6 sm:p-8 space-y-1.5">
+          <p className="text-sm text-muted-foreground">Hi {quote.contact.firstName},</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{quote.originalQuoteId ? "Proposed Itinerary Exchange" : "Your flight quote is ready"}</h1>
+          <p className="text-sm text-muted-foreground">
+            Prepared for <span className="font-medium text-foreground">{quote.contact.firstName} {quote.contact.lastName}</span> · {quote.adults + quote.children + quote.infants} passenger{quote.adults + quote.children + quote.infants === 1 ? "" : "s"}
+          </p>
+          {quote.originalQuoteId && (
+            <p className="text-sm text-warning-foreground bg-warning/15 border border-warning/30 rounded-md px-3 py-2 mt-2">
+              This is <strong>not a new booking</strong> — it&apos;s a proposed exchange for your existing itinerary. Please review your original itinerary alongside the proposed replacement below.
+            </p>
+          )}
+          <p className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+            <ShieldCheck className="h-3 w-3" aria-hidden="true" /> Secure, unique link — please don&apos;t forward this page
+          </p>
+        </div>
+
         <BookingFlow
           token={token}
           segments={segments}
@@ -116,18 +133,14 @@ export default async function BookingPage({ params }: { params: Promise<{ token:
           currency={isSupportedCurrency(quote.currency) ? quote.currency : "USD"}
           exchangeRate={quote.exchangeRate ? Number(quote.exchangeRate) : 1}
           contactFirstName={quote.contact.firstName}
-          contactPhone={quote.contact.primaryPhone ?? ""}
-          contactEmail={quote.contact.primaryEmail ?? ""}
+          // Only masked copies reach the browser; "on file" tells the form that a blank field means "use the one on file" (the server fills it in).
+          contactPhone={maskCustomerPhone(quote.contact.primaryPhone)}
+          contactEmail={maskCustomerEmail(quote.contact.primaryEmail)}
+          contactPhoneOnFile={!!quote.contact.primaryPhone?.trim()}
+          contactEmailOnFile={!!quote.contact.primaryEmail?.trim()}
           companyName={company.name}
           companyPhone={company.phone}
           companyWebsite={company.website}
-          previousPassengers={previousBooking?.passengers}
-          previousPassengerOptions={previousPassengers.map((p) => ({
-            ...p,
-            frequentFlyerAirline: p.frequentFlyerAirline ? (resolvedFrequentFlyerAirlines[p.frequentFlyerAirline] ?? null) : null,
-          }))}
-          previousBillingAddresses={previousBillingAddresses}
-          previousPaymentMethods={previousPaymentMethods}
         />
       </main>
     </div>

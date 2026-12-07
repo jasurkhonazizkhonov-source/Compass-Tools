@@ -15,6 +15,7 @@ import { AirlineSearchField } from "@/components/crm/airline-search";
 import { DatePicker } from "@/components/crm/date-picker";
 import { useCustomerTheme } from "@/components/customer/customer-theme-provider";
 import type { AirlineOption } from "@/server/queries/reference-data";
+import { BOOKING_LIMITS } from "@/lib/booking-limits";
 
 export type PassengerFormState = {
   clientId: string;
@@ -150,15 +151,15 @@ export function PassengerForm({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="space-y-1.5">
           <Label htmlFor={firstNameId}>First Name *</Label>
-          <Input id={firstNameId} value={passenger.firstName} onChange={(e) => set("firstName", e.target.value)} required />
+          <Input id={firstNameId} maxLength={BOOKING_LIMITS.name} value={passenger.firstName} onChange={(e) => set("firstName", e.target.value)} required />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={middleNameId}>Middle Name</Label>
-          <Input id={middleNameId} value={passenger.middleName} onChange={(e) => set("middleName", e.target.value)} />
+          <Input id={middleNameId} maxLength={BOOKING_LIMITS.name} value={passenger.middleName} onChange={(e) => set("middleName", e.target.value)} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={lastNameId}>Last Name *</Label>
-          <Input id={lastNameId} value={passenger.lastName} onChange={(e) => set("lastName", e.target.value)} required />
+          <Input id={lastNameId} maxLength={BOOKING_LIMITS.name} value={passenger.lastName} onChange={(e) => set("lastName", e.target.value)} required />
         </div>
       </div>
 
@@ -191,11 +192,11 @@ export function PassengerForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <Label htmlFor={tsaId}>TSA PreCheck / Known Traveler #</Label>
-          <Input id={tsaId} value={passenger.tsaKnownTravelerNumber} onChange={(e) => set("tsaKnownTravelerNumber", e.target.value)} />
+          <Input id={tsaId} maxLength={BOOKING_LIMITS.travelerNumber} value={passenger.tsaKnownTravelerNumber} onChange={(e) => set("tsaKnownTravelerNumber", e.target.value)} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={globalEntryId}>Global Entry #</Label>
-          <Input id={globalEntryId} value={passenger.globalEntryNumber} onChange={(e) => set("globalEntryNumber", e.target.value)} />
+          <Input id={globalEntryId} maxLength={BOOKING_LIMITS.travelerNumber} value={passenger.globalEntryNumber} onChange={(e) => set("globalEntryNumber", e.target.value)} />
         </div>
       </div>
 
@@ -211,7 +212,7 @@ export function PassengerForm({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={ffNumberId}>Frequent Flyer #</Label>
-          <Input id={ffNumberId} value={passenger.frequentFlyerNumber} onChange={(e) => set("frequentFlyerNumber", e.target.value)} />
+          <Input id={ffNumberId} maxLength={BOOKING_LIMITS.travelerNumber} value={passenger.frequentFlyerNumber} onChange={(e) => set("frequentFlyerNumber", e.target.value)} />
         </div>
       </div>
     </div>

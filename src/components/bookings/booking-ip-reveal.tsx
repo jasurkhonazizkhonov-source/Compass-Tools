@@ -9,6 +9,7 @@ import { revealBookingIp } from "@/server/actions/booking-security";
 import { safeActionMessage } from "@/lib/safe-action-message";
 import { useTimedReveal } from "./use-timed-reveal";
 import { IpLocationFields, hasIpLocation, ipLocationSummary } from "@/components/security/ip-location";
+import { geoCoordinates, geoSourceDescription, geoStatusNote } from "@/lib/geo-display";
 import type { BookingIpLocation } from "@/server/actions/booking-security";
 import { getBookingIpMaskedPreview, getIpHistoryForBooking, type IpVaultEntry, type IpVaultMaskedPreview } from "@/server/actions/ip-vault";
 
@@ -43,6 +44,13 @@ function NotCapturedNotice({ reason }: { reason: string }) {
       </Tooltip>
     </div>
   );
+}
+
+/** Postal code, estimated point and source of one history event, or why it has no location. Renders nothing for events recorded without any of this. */
+function HistoryDetail({ entry }: { entry: IpVaultEntry }) {
+  const point = geoCoordinates({ latitude: entry.geoLatitude, longitude: entry.geoLongitude, accuracyRadiusKm: entry.geoAccuracyKm });
+  const parts = [entry.geoPostalCode ? `Postal code ${entry.geoPostalCode}` : null, point, geoSourceDescription(entry.geoSource), geoStatusNote(entry.geoStatus)].filter(Boolean);
+  return parts.length ? <p className="text-muted-foreground break-words">{parts.join(" · ")}</p> : null;
 }
 
 /**
@@ -213,10 +221,10 @@ export function BookingIpReveal({ bookingId, canReveal }: { bookingId: string; c
         </div>
       ) : null}
 
-      {preview && preview.count > 1 && (
+      {preview && preview.masked !== null && (preview.count > 1 || preview.latestIsCancellation) && (
         <Button size="sm" variant="ghost" onClick={toggleHistory} disabled={historyLoading} className="h-6 gap-1.5 px-2 text-xs text-muted-foreground">
           {historyLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <History className="h-3 w-3" />}
-          {history ? "Hide" : "View"} full IP history ({preview.count} events)
+          {history ? "Hide" : "View"} full IP history ({preview.count} {preview.count === 1 ? "event" : "events"})
         </Button>
       )}
 
@@ -237,6 +245,7 @@ export function BookingIpReveal({ bookingId, canReveal }: { bookingId: string; c
                   Approx. location (IP-based): {ipLocationSummary({ city: entry.geoCity, region: entry.geoRegion, country: entry.geoCountry, countryCode: entry.geoCountryCode })}
                 </p>
               )}
+              <HistoryDetail entry={entry} />
               {entry.signerEmail && <p className="text-muted-foreground">{entry.signerEmail}</p>}
             </div>
           ))}

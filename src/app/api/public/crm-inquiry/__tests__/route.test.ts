@@ -37,10 +37,10 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     contactInquiry: {
-      findFirst: vi.fn(async ({ where }: { where: { email: { equals: string }; message: string } }) => {
+      findFirst: vi.fn(async ({ where }: { where: { email: { in: string[] }; message: string } }) => {
         // The duplicate-submission guard's own lookup — a fresh scratch array per
         // test means "no recent duplicate" unless a test seeds one explicitly.
-        return inquiries.find((i) => (i.email as string) === where.email.equals && i.message === where.message) ?? null;
+        return inquiries.find((i) => (i.email as string) === where.email.in[0] && i.message === where.message) ?? null;
       }),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         if (inquiryCreateShouldThrow) throw new Error("connection terminated");

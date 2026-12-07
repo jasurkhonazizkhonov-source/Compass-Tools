@@ -22,7 +22,7 @@ describe("AirlineLogo", () => {
 
   it("falls back to the boxed IATA code when logoUrl is null — the exact state every airline is in on a fresh/self-healed database", () => {
     render(<AirlineLogo name="Cathay Pacific" iata="CX" icao="CPA" logoUrl={null} />);
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull(); // no image element: the placeholder is a box announced as an image
     expect(screen.getByText("CX")).toBeInTheDocument();
   });
 
@@ -34,19 +34,19 @@ describe("AirlineLogo", () => {
   it("falls back to a generic plane icon (never a broken/empty box) when there is no logo AND no code at all", () => {
     const { container } = render(<AirlineLogo name="Unknown Airline" iata={null} icao={null} logoUrl={null} />);
     expect(container.querySelector("svg")).toBeInTheDocument();
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull(); // no image element: the placeholder is a box announced as an image
   });
 
   it("falls back to the boxed code if the logo image itself fails to load at render time (e.g. a broken/invalid stored URL) — never leaves a broken image showing", () => {
     render(<AirlineLogo name="Cathay Pacific" iata="CX" icao="CPA" logoUrl="https://images.kiwi.com/airlines/64x64/CX.png" />);
     const img = screen.getByRole("img", { name: "Cathay Pacific" });
     fireEvent.error(img);
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull(); // no image element: the placeholder is a box announced as an image
     expect(screen.getByText("CX")).toBeInTheDocument();
   });
 
   it("exposes the airline name as the accessible name on the fallback badge too, not just the image case", () => {
     render(<AirlineLogo name="Cathay Pacific" iata="CX" icao={null} logoUrl={null} />);
-    expect(screen.getByLabelText("Cathay Pacific")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Cathay Pacific" })).toBe(screen.getByLabelText("Cathay Pacific"));
   });
 });

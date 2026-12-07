@@ -13,7 +13,7 @@ describe("SignInLocationCell", () => {
     render(<SignInLocationCell details={FULL} signedIn />);
     expect(screen.getByTestId("last-sign-in-place")).toHaveTextContent("Frankfurt am Main, Hesse, Germany (DE)");
     expect(screen.getByTestId("last-sign-in-timezone")).toHaveTextContent("Time zone: Europe/Berlin");
-    expect(screen.getByTestId("last-sign-in-source")).toHaveTextContent("Source: DBIP-City-Lite (2026-11-01)");
+    expect(screen.getByTestId("last-sign-in-source")).toHaveTextContent("Source: Local database: DBIP-City-Lite (2026-11-01)");
     expect(screen.queryByTestId("last-sign-in-city-missing")).toBeNull();
   });
 
@@ -22,7 +22,7 @@ describe("SignInLocationCell", () => {
     expect(screen.getByTestId("last-sign-in-place")).toHaveTextContent("Germany (DE)");
     expect(screen.getByTestId("last-sign-in-city-missing")).toHaveTextContent(/city not determined/i);
     expect(screen.queryByTestId("last-sign-in-timezone")).toBeNull();
-    expect(screen.getByTestId("last-sign-in-source")).toHaveTextContent("Cloudflare edge country (CF-IPCountry)");
+    expect(screen.getByTestId("last-sign-in-source")).toHaveTextContent("Cloudflare country only (CF-IPCountry)");
   });
 
   it("region missing: city and country are shown, nothing is filled in", () => {

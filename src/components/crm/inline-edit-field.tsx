@@ -4,6 +4,7 @@ import { useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Check, Loader2, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export function InlineEditField<T>({
   label,
@@ -34,7 +35,7 @@ export function InlineEditField<T>({
         toast.success(successMessage);
         setEditing(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to save changes");
+        toast.error(safeActionMessage(err, "Failed to save changes"));
       }
     });
   }
@@ -49,7 +50,7 @@ export function InlineEditField<T>({
       <div className="group flex items-center justify-between gap-2 min-h-8">
         <div className="min-w-0">
           {label && <p className="text-xs text-muted-foreground mb-0.5">{label}</p>}
-          <div className="text-sm">{displayValue}</div>
+          <div className="text-sm [overflow-wrap:anywhere]">{displayValue}</div>
         </div>
         {!readOnly && (
           <Button

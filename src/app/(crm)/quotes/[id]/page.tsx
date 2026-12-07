@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { format, formatDistanceToNow } from "date-fns";
+import { format } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { ArrowLeft, Mail, Repeat } from "lucide-react";
 import { getQuoteDetail, quoteRecordExists } from "@/server/queries/quotes";
 import { AccessRestricted } from "@/components/crm/access-restricted";
 import { getCurrentAccount } from "@/lib/dev-session";
-import { canDeleteQuote, canApproveExchangeOrCancellation } from "@/lib/permissions";
+import { canCancelSignedQuote, canDeleteQuote, canApproveExchangeOrCancellation } from "@/lib/permissions";
 import { deleteQuote } from "@/server/actions/quotes";
 import { FlightItineraryDisplay } from "@/components/quotes/flight-itinerary-display";
 import { QuoteActions } from "@/components/quotes/quote-actions";
@@ -18,7 +19,7 @@ import { QUOTE_STATUS_META } from "@/lib/status-meta";
 import { EmptyState } from "@/components/crm/empty-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { resolveBaseUrl } from "@/lib/company-config";
+import { buildPublicQuoteUrl } from "@/lib/company-config";
 import { isSupportedCurrency, formatMoney } from "@/lib/currency";
 import { CancellationDialog } from "@/components/quotes/cancellation-dialog";
 import { ExchangeApprovalActions } from "@/components/quotes/exchange-approval-actions";
@@ -28,6 +29,7 @@ import { resolveAirlineCodes } from "@/server/queries/reference-data";
 import { isExchangeProposalRevisable } from "@/lib/exchange-proposal";
 import { buildContactEmailView } from "@/server/privacy/customer-email";
 import { maskCustomerEmail } from "@/lib/customer-email-mask";
+import { frozenRateText } from "@/lib/signed-amount";
 
 export const dynamic = "force-dynamic";
 
@@ -45,8 +47,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
   const emailView = await buildContactEmailView(viewer, quote.contact.id, quote.contact.emails, quote.contact.primaryEmail);
 
   const meta = QUOTE_STATUS_META[quote.status];
-  const baseUrl = resolveBaseUrl();
-  const viewDealUrl = `${baseUrl}/quote/${quote.secureToken}`;
+  const viewDealUrl = buildPublicQuoteUrl(quote.secureToken);
   const currency = isSupportedCurrency(quote.currency) ? quote.currency : "USD";
   const canApprove = canApproveExchangeOrCancellation(currentAccount?.role);
   // Pass 13 §30 — sending/resending the cancellation form is also open to
@@ -131,6 +132,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
               status={quote.status}
               recipients={emailView.recipients}
               viewDealUrl={viewDealUrl}
+              mayCancelSigned={canCancelSignedQuote(currentAccount?.role)}
             />
             {/* Exchange/Cancellation — charged quotes only, server-side
                 re-enforced in sendExchangeForApproval/sendCancellationForApproval
@@ -235,7 +237,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
                   <li key={eq.id} className="flex items-center justify-between text-sm">
                     <Link href={`/quotes/${eq.id}`} className="hover:underline hover:text-primary font-medium">{eq.quoteNumber}</Link>
                     <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                      by {eq.agent?.fullName ?? "—"} · {formatDistanceToNow(eq.createdAt, { addSuffix: true })}
+                      by {eq.agent?.fullName ?? "—"} · {formatCrmDateTime(eq.createdAt)}
                       <StatusBadge label={eqMeta.label} tone={eqMeta.tone} />
                     </span>
                   </li>
@@ -295,7 +297,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
                     {r.internalNotes ? <span className="block text-xs text-muted-foreground mt-0.5">{r.internalNotes}</span> : null}
                   </span>
                   <span className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
-                    by {r.createdBy?.fullName ?? "—"} · {formatDistanceToNow(r.createdAt, { addSuffix: true })}
+                    by {r.createdBy?.fullName ?? "—"} · {formatCrmDateTime(r.createdAt)}
                     <StatusBadge
                       label={r.status === "PENDING" ? "Pending" : r.status === "CONFIRMED" ? "Approved" : "Disregarded"}
                       tone={r.status === "PENDING" ? "warning" : r.status === "CONFIRMED" ? "success" : "neutral"}
@@ -353,7 +355,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
                       <span className="font-medium">{QUOTE_STATUS_META[h.toStatus].label}</span>
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {h.changedBy?.fullName ?? "System"} · {formatDistanceToNow(h.changedAt, { addSuffix: true })}
+                      {h.changedBy?.fullName ?? "System"} · {formatCrmDateTime(h.changedAt)}
                     </span>
                   </li>
                 ))}
@@ -404,7 +406,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
 
         <Card className="shadow-none sticky top-20 h-fit">
           <CardHeader>
-            <CardTitle className="text-sm font-medium">Price Summary</CardTitle>
+            <CardTitle className="text-sm font-medium">{currency === "USD" ? "Price Summary" : "Price Summary (USD)"}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-1.5 text-sm">
             <div className="flex justify-between text-muted-foreground">
@@ -439,6 +441,15 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
               <span>Total</span>
               <span>${Number(quote.total).toLocaleString()}</span>
             </div>
+            {/* A signed non-USD quote: what the customer signed, in their currency, beside the USD figures above (stored at signing, never re-converted). */}
+            {quote.booking && currency !== "USD" && (
+              <div className="space-y-1 border-t pt-2" data-testid="quote-signed-amounts">
+                <div className="flex justify-between gap-3"><span className="text-muted-foreground">Signed gratuity ({currency})</span><span className="tabular-nums">{formatMoney(Number(quote.booking.gratuityAmount), currency)}</span></div>
+                <div className="flex justify-between gap-3 font-semibold"><span>Signed total ({currency})</span><span className="tabular-nums">{formatMoney(Number(quote.booking.totalAmount), currency)}</span></div>
+                <div className="flex justify-between gap-3 text-muted-foreground"><span>USD equivalent</span><span className="tabular-nums">{formatMoney(Number(quote.total), "USD")}</span></div>
+                {frozenRateText(currency, quote.exchangeRate) && <p className="text-[11px] text-muted-foreground">{frozenRateText(currency, quote.exchangeRate)}.</p>}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

@@ -18,6 +18,7 @@ import path from "node:path";
 import pg from "pg";
 import { resolveDatabaseSsl } from "../src/lib/db-tls";
 import { resolveUploadRoot } from "../src/server/storage/local";
+import { logoKeyFromUrl } from "../src/server/storage/logo-keys";
 
 const KEY_DIR = /^[0-9a-f]{2}$/;
 const KEY_FILE = /^[0-9a-f]{64}$/;
@@ -38,9 +39,13 @@ async function main() {
   const client = new pg.Client({ connectionString: u.toString(), ssl: resolveDatabaseSsl() });
   await client.connect();
   let rows: Row[];
+  // Company logos live in the same directory (src/server/storage/logo-keys.ts): their files are not orphans.
+  let logos: Array<{ id: string; key: string }>;
   try {
     const res = await client.query<Row>(`SELECT "id", "status", "storageKey", "fileSize", "createdAt" FROM "Attachment" WHERE "storageKey" IS NOT NULL`);
     rows = res.rows;
+    const companies = await client.query<{ id: string; urls: Array<string | null> }>(`SELECT "id", ARRAY["logoOriginalUrl", "logoEmailUrl", "logoWebUrl", "logoIconUrl"] AS urls FROM "Company"`);
+    logos = companies.rows.flatMap((c) => c.urls.flatMap((url) => (logoKeyFromUrl(url) ? [{ id: c.id, key: logoKeyFromUrl(url)! }] : [])));
   } finally {
     await client.end();
   }
@@ -63,7 +68,8 @@ async function main() {
     }
   }
 
-  const known = new Set(rows.map((r) => r.storageKey));
+  const known = new Set([...rows.map((r) => r.storageKey), ...logos.map((l) => l.key)]);
+  const missingLogos = logos.filter((l) => !onDisk.has(l.key));
   const missing = rows.filter((r) => r.status === "READY" && !onDisk.has(r.storageKey));
   const wrongSize = rows.filter((r) => r.status === "READY" && onDisk.has(r.storageKey) && r.fileSize != null && onDisk.get(r.storageKey) !== r.fileSize);
   const pending = rows.filter((r) => r.status === "PENDING");
@@ -83,6 +89,9 @@ async function main() {
   console.log(`  SIZE mismatch            : ${wrongSize.length}`);
   console.log(`  ORPHAN files (no record) : ${orphans.length}  (${mb(orphans.reduce((a, [, n]) => a + n, 0))})`);
   console.log(`  PENDING uploads          : ${pending.length}`);
+  console.log(`  company logo files       : ${logos.length - missingLogos.length} present, ${missingLogos.length} missing`);
+  // Reported only: an Administrator fixes a missing logo by uploading it again on the Company page.
+  show("companies with a MISSING logo file (upload the logo again)", [...new Set(missingLogos.map((l) => l.id))]);
   if (unrecognised > 0) console.log(`  unrecognised entries     : ${unrecognised} (ignored - not files this application created)`);
   show("MISSING attachment ids", missing.map((r) => r.id));
   show("SIZE-mismatch attachment ids", wrongSize.map((r) => r.id));

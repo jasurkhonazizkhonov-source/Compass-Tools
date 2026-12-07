@@ -5,13 +5,14 @@
 //     address piece by piece, so it matches NOTHING (an empty result, never "everything").
 // One function builds the filter for the list, the count behind "select all matching" and the bulk delete, so those three can never disagree about which rows
 // the search covers - the exact-delete safeguard depends on that.
+import { sameText } from "@/lib/same-text";
 import type { Prisma } from "@/generated/prisma/client";
 import { cleanSearchQuery, isCompleteEmailAddress } from "@/server/search/contact-search";
 
 export function subscriberSearchWhere(rawQuery: string | undefined, emailRestricted: boolean): Prisma.SubscriberWhereInput {
   const q = cleanSearchQuery(rawQuery ?? "");
   if (!q) return {};
-  if (isCompleteEmailAddress(q)) return { email: { equals: q, mode: "insensitive" } };
+  if (isCompleteEmailAddress(q)) return { email: sameText(q) };
   if (emailRestricted) return { id: { in: [] } }; // matches no row
   return { email: { contains: q, mode: "insensitive" } };
 }

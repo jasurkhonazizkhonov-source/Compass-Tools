@@ -107,6 +107,14 @@ export function canApproveExchangeOrCancellation(role: AccountRole | undefined) 
   return role === "ADMIN" || role === "MANAGER";
 }
 
+/**
+ * Cancelling a SIGNED quote also cancels its booking, so it takes someone who may decide that: whoever approves cancellations (Admin, Manager) or handles the
+ * booking's ticketing status (Admin, Ticketing). A Travel Agent or Flight Expert may still cancel a quote that has not been signed.
+ */
+export function canCancelSignedQuote(role: AccountRole | undefined) {
+  return canApproveExchangeOrCancellation(role) || canEnterTicketingInfo(role);
+}
+
 // Deletion — a distinct, narrower ceiling than everyday edit access.
 // Admin: contacts, leads, quotes, and bookings. Manager: contacts and leads
 // only — never quotes or bookings, which carry payment/ticketing history a
@@ -223,6 +231,11 @@ export function canViewLeadSubmissionInfo(role: AccountRole | undefined) {
  */
 export function canRevealLeadSubmissionIp(account: { role: AccountRole } | null | undefined): boolean {
   return account?.role === "ADMIN";
+}
+
+/** The finer IP-derived detail of a lead submission (postal code, estimated coordinates, radius): Administrators only. Other lead viewers keep seeing city, region and country. */
+export function canViewPreciseIpLocation(role: AccountRole | undefined): boolean {
+  return role === "ADMIN";
 }
 
 /**

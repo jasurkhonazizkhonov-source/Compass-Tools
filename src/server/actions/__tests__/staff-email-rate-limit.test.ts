@@ -50,6 +50,38 @@ beforeEach(() => {
 
 const WAIT = /Too many emails sent in a short time\. Please try again in 7 minutes\./;
 
+describe("the hand-written lead, contact and subscriber emails ask the same limiter before any record is read", () => {
+  const mail = { subject: "Hello", body: "Hello there", to: "customer@example.test" };
+  it.each(["sendLeadEmail", "sendContactEmail", "respondToUnsubscribedSubscriber"])("%s: a returned refusal, no lookup, nothing sent", async (name) => {
+    const call: Record<string, () => Promise<unknown>> = {
+      sendLeadEmail: async () => (await import("../leads")).sendLeadEmail("l1", mail),
+      sendContactEmail: async () => (await import("../contacts")).sendContactEmail("c1", mail),
+      respondToUnsubscribedSubscriber: async () => (await import("../subscribers")).respondToUnsubscribedSubscriber("s1", { subject: "Hello", body: "Hello there" }),
+    };
+    await expect(call[name]()).resolves.toEqual({ ok: false, error: expect.stringMatching(WAIT) });
+    expect(h.limit).toHaveBeenCalledWith("acct-1", "STAFF_EMAIL_SEND", expect.objectContaining({ maxAttempts: 100 }));
+    expect(h.reached).not.toHaveBeenCalled();
+    expect(h.sendEmail).not.toHaveBeenCalled();
+  }, 30_000);
+});
+
+describe("campaign test sends are limited too, after the access check and before anything is sent", () => {
+  it("sendCampaignTest returns the refusal; the older test send throws it", async () => {
+    allowedBefore.marketingCampaign = { findFirst: async () => ({ id: "camp-1", companyId: "c1", subject: "s", htmlContent: "<p>x</p>" }) };
+    vi.doMock("@/server/queries/gmail-connection", () => ({ getGmailConnectionState: async () => "CONNECTED" }));
+    try {
+      await expect((await import("../campaign-delivery")).sendCampaignTest("camp-1")).resolves.toEqual({ ok: false, error: expect.stringMatching(WAIT) });
+      await expect((await import("../marketing-campaigns")).sendTestMarketingCampaign("camp-1")).rejects.toThrow(WAIT);
+    } finally {
+      delete allowedBefore.marketingCampaign;
+      vi.doUnmock("@/server/queries/gmail-connection");
+    }
+    expect(h.limit).toHaveBeenCalledTimes(2);
+    expect(h.sendEmail).not.toHaveBeenCalled();
+    expect(h.reached).not.toHaveBeenCalled();
+  }, 30_000);
+});
+
 describe("the four staff-triggered customer emails ask the limiter first", () => {
   it("sendQuote: a returned refusal, no quote lookup, nothing sent", async () => {
     const { sendQuote } = await import("../quotes");
@@ -69,7 +101,7 @@ describe("the four staff-triggered customer emails ask the limiter first", () =>
 
   it("sendInquiryEmail: refused with the wait time before the inquiry is even looked up", async () => {
     const { sendInquiryEmail } = await import("../contact-inquiries");
-    await expect(sendInquiryEmail("i1", { subject: "Hello", body: "Hello there" }, "CRM_WEBSITE")).rejects.toThrow(WAIT);
+    await expect(sendInquiryEmail("i1", { subject: "Hello", body: "Hello there" }, "CRM_WEBSITE")).resolves.toEqual({ ok: false, error: expect.stringMatching(WAIT) });
     expect(h.reached).not.toHaveBeenCalled();
     expect(h.sendEmail).not.toHaveBeenCalled();
   });

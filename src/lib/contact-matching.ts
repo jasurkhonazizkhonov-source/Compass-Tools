@@ -1,3 +1,4 @@
+import { sameText } from "@/lib/same-text";
 import { normalizePhoneNumberWithRecovery } from "@/lib/phone";
 
 /**
@@ -24,8 +25,8 @@ export function duplicateContactWhere(phone: string | undefined, email: string |
     // match the same Contact regardless of how either was originally
     // typed/stored (older rows may predate lowercasing on write).
     const trimmed = email.trim();
-    orConditions.push({ primaryEmail: { equals: trimmed, mode: "insensitive" } });
-    orConditions.push({ emails: { some: { email: { equals: trimmed, mode: "insensitive" } } } });
+    orConditions.push({ primaryEmail: sameText(trimmed) });
+    orConditions.push({ emails: { some: { email: sameText(trimmed) } } });
   }
   return orConditions;
 }

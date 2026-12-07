@@ -7,9 +7,11 @@ import { getCurrentAccount } from "@/lib/dev-session";
 import { canViewSubscriptions } from "@/lib/permissions";
 import { parseEmailList } from "@/lib/bulk-subscriber-parse";
 import { sendCrmEmail } from "@/server/email/crm-email";
+import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import type { SubscriberStatus } from "@/generated/prisma/client";
 import { getEmailViewer } from "@/server/privacy/customer-email";
 import { subscriberSearchWhere } from "@/server/search/subscriber-search";
+import { optionalTextArgs, requireIdArgs, requireIdListArgs, requireTextArgs } from "@/server/action-args";
 
 const emailSchema = z.string().email();
 
@@ -27,7 +29,11 @@ async function assertMarketingAccess() {
   return current!;
 }
 
-/** Deletes exactly one subscriber — the row itself only. No cascade to any
+// Only an ACTIVE subscriber can be removed. An unsubscribed or suppressed row IS the record that the address must never be e-mailed again
+// (server/email-opt-out.ts): deleting it would let a later import or form add the address back, so it is kept, and the caller is told how many were.
+const REMOVABLE = { status: "SUBSCRIBED" as const };
+
+/** Deletes exactly one active subscriber — the row itself only. No cascade to any
  * other CRM entity exists (Subscriber has no relations back to
  * Contact/Lead/Quote/Booking at all — see schema.prisma), so this cannot
  * touch unrelated CRM records by construction, not merely by care taken
@@ -35,9 +41,13 @@ async function assertMarketingAccess() {
  * or otherwise) is silently a no-op rather than an error that would leak
  * whether that id exists. */
 export async function deleteSubscriber(subscriberId: string) {
+  requireIdArgs(subscriberId);
   const admin = await assertMarketingAccess();
-  await prisma.subscriber.deleteMany({ where: { id: subscriberId, companyId: admin.companyId } });
+  const where = { id: subscriberId, companyId: admin.companyId };
+  const result = await prisma.subscriber.deleteMany({ where: { ...where, ...REMOVABLE } });
+  const kept = result.count > 0 ? 0 : await prisma.subscriber.count({ where });
   revalidatePath("/subscriptions");
+  return { deleted: result.count, kept };
 }
 
 /** Bulk delete — same company-scoping guarantee as deleteSubscriber above,
@@ -47,11 +57,14 @@ export async function deleteSubscriber(subscriberId: string) {
  * the caller only ever supplies ids it just displayed from its own
  * company-scoped list, so this is defense-in-depth, not an expected path. */
 export async function deleteSubscribers(subscriberIds: string[]) {
+  requireIdListArgs(subscriberIds);
   const admin = await assertMarketingAccess();
-  if (subscriberIds.length === 0) return { deleted: 0 };
-  const result = await prisma.subscriber.deleteMany({ where: { id: { in: subscriberIds }, companyId: admin.companyId } });
+  if (subscriberIds.length === 0) return { deleted: 0, kept: 0 };
+  const where = { id: { in: subscriberIds }, companyId: admin.companyId };
+  const result = await prisma.subscriber.deleteMany({ where: { ...where, ...REMOVABLE } });
+  const kept = await prisma.subscriber.count({ where }); // what is still there is what had to be kept
   revalidatePath("/subscriptions");
-  return { deleted: result.count };
+  return { deleted: result.count, kept };
 }
 
 /**
@@ -69,6 +82,7 @@ export async function deleteSubscribers(subscriberIds: string[]) {
  * delete itself is authorized or scoped.
  */
 export async function getSubscriberCountForFilter(status?: SubscriberStatus, q?: string) {
+  optionalTextArgs(status, q);
   const admin = await assertMarketingAccess();
   const viewer = await getEmailViewer(admin);
   return prisma.subscriber.count({ where: { companyId: admin.companyId, ...(status ? { status } : {}), ...subscriberSearchWhere(q, viewer.restricted) } });
@@ -88,20 +102,23 @@ export async function getSubscriberCountForFilter(status?: SubscriberStatus, q?:
  * intended — never more, and never a row outside companyId + status).
  */
 export async function deleteSubscribersMatchingFilter(params: { status?: SubscriberStatus; q?: string; excludeIds: string[] }) {
+  optionalTextArgs(params?.status, params?.q);
+  requireIdListArgs(params?.excludeIds);
   const admin = await assertMarketingAccess();
   // The search text is re-evaluated HERE with the same builder the list and the count use, and with the caller's CURRENT email permission (read fresh), so
   // "select all matching" deletes exactly the rows the search shows - never more: a restricted viewer's fragment search matches nothing, so it deletes nothing.
   const viewer = await getEmailViewer(admin);
-  const result = await prisma.subscriber.deleteMany({
-    where: {
-      companyId: admin.companyId,
-      ...(params.status ? { status: params.status } : {}),
-      ...subscriberSearchWhere(params.q, viewer.restricted),
-      ...(params.excludeIds.length > 0 ? { id: { notIn: params.excludeIds } } : {}),
-    },
-  });
+  const matching = {
+    companyId: admin.companyId,
+    ...(params.status ? { status: params.status } : {}),
+    ...subscriberSearchWhere(params.q, viewer.restricted),
+    ...(params.excludeIds.length > 0 ? { id: { notIn: params.excludeIds } } : {}),
+  };
+  // AND, not a merged object: a search for "unsubscribed" rows combined with "only active ones are removable" matches nothing rather than overriding the filter.
+  const result = await prisma.subscriber.deleteMany({ where: { AND: [matching, REMOVABLE] } });
+  const kept = await prisma.subscriber.count({ where: matching });
   revalidatePath("/subscriptions");
-  return { deleted: result.count };
+  return { deleted: result.count, kept };
 }
 
 // Practical UI/paste ceiling, not an architecture limit — protects against
@@ -146,10 +163,15 @@ async function classifyBulkSubscribers(rawText: string, companyId: string): Prom
 
   if (candidates.length > 0) {
     const existing = await prisma.subscriber.findMany({
-      where: { companyId, email: { in: candidates.map((c) => c.normalized) } },
+      where: { companyId, email: { in: candidates.map((c) => c.normalized), mode: "insensitive" } },
       select: { email: true, status: true },
     });
-    const existingByEmail = new Map(existing.map((e) => [e.email, e.status]));
+    // One answer per address, whatever the stored letter case; an opt-out wins over an active duplicate.
+    const existingByEmail = new Map<string, SubscriberStatus>();
+    for (const e of existing) {
+      const key = e.email.trim().toLowerCase();
+      if (existingByEmail.get(key) === undefined || existingByEmail.get(key) === "SUBSCRIBED") existingByEmail.set(key, e.status);
+    }
 
     for (const { normalized } of candidates) {
       const status = existingByEmail.get(normalized);
@@ -162,6 +184,8 @@ async function classifyBulkSubscribers(rawText: string, companyId: string): Prom
         // into "already subscribed") specifically so this is transparent
         // rather than looking identical to an already-active subscriber.
         results.push({ email: normalized, outcome: "previously_unsubscribed", message: `${normalized} previously unsubscribed — not automatically re-subscribed` });
+      } else if (status === "SUPPRESSED") {
+        results.push({ email: normalized, outcome: "previously_unsubscribed", message: `${normalized} is suppressed (bounce, complaint or block) — not added` });
       } else {
         results.push({ email: normalized, outcome: "new", message: `${normalized} will be added` });
       }
@@ -174,6 +198,7 @@ async function classifyBulkSubscribers(rawText: string, companyId: string): Prom
 /** Validates + classifies a pasted batch WITHOUT writing anything — the
  * review step (Part 8). */
 export async function previewBulkSubscribers(rawText: string) {
+  requireTextArgs(rawText);
   const admin = await assertMarketingAccess();
   return classifyBulkSubscribers(rawText, admin.companyId);
 }
@@ -190,12 +215,13 @@ export async function previewBulkSubscribers(rawText: string) {
  * handled correctly rather than blindly created from stale client state.
  */
 export async function createBulkSubscribers(rawText: string) {
+  requireTextArgs(rawText);
   const admin = await assertMarketingAccess();
   const results = await classifyBulkSubscribers(rawText, admin.companyId);
   const toCreate = results.filter((r) => r.outcome === "new").map((r) => ({ companyId: admin.companyId, email: r.email, source: "bulk_import" }));
 
   if (toCreate.length > 0) {
-    await prisma.subscriber.createMany({ data: toCreate });
+    await prisma.subscriber.createMany({ data: toCreate, skipDuplicates: true }); // an address added meanwhile is left as it is
   }
 
   revalidatePath("/subscriptions");
@@ -231,7 +257,10 @@ export type RespondToSubscriberResult = { ok: true } | { ok: false; error: strin
  * an opaque production digest — while an authorization failure still throws.
  */
 export async function respondToUnsubscribedSubscriber(subscriberId: string, input: z.infer<typeof respondSchema>): Promise<RespondToSubscriberResult> {
+  requireIdArgs(subscriberId);
   const staff = await assertMarketingAccess();
+  const limit = await checkAccountRateLimit(staff.id, "STAFF_EMAIL_SEND", RATE_LIMITS.STAFF_EMAIL_SEND);
+  if (!limit.allowed) return { ok: false as const, error: `Too many emails sent in a short time. Please try again in ${describeWait(limit.retryAfterSeconds)}.` };
   const parsed = respondSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Subject and message are both required" };
 

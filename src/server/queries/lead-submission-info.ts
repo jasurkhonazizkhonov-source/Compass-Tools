@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { canViewLeadSubmissionInfo } from "@/lib/permissions";
+import { canViewLeadSubmissionInfo, canViewPreciseIpLocation } from "@/lib/permissions";
 import { leadVisibilityWhere, type Viewer } from "@/server/visibility";
 import { maskIp } from "@/server/security/ip-encryption";
 
@@ -22,7 +22,11 @@ export async function getLeadSubmissionInfo(leadId: string, viewer: Viewer) {
   if (!viewer || !canViewLeadSubmissionInfo(viewer.role)) return null;
   const row = await prisma.leadSubmissionInfo.findFirst({
     where: { leadId, lead: leadVisibilityWhere(viewer) },
-    select: { ipAddress: true, ipVersion: true, city: true, region: true, country: true, countryCode: true, timeZone: true, geoSource: true, budgetCurrency: true, capturedAt: true },
+    select: {
+      ipAddress: true, ipVersion: true, city: true, region: true, country: true, countryCode: true, timeZone: true, geoSource: true, budgetCurrency: true, capturedAt: true,
+      // Postal code, coordinates, radius and lookup outcome are read from the database only for an Administrator.
+      ...(canViewPreciseIpLocation(viewer.role) ? { postalCode: true, latitude: true, longitude: true, accuracyRadiusKm: true, geoStatus: true } : {}),
+    },
   });
   if (!row) return null;
   const { ipAddress, ipVersion, ...rest } = row;

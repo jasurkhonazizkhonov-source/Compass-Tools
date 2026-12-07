@@ -38,8 +38,8 @@ const fakePrisma: any = {
         const matches = where.OR.some((cond) => {
           if ("primaryPhone" in cond) return c.primaryPhone === cond.primaryPhone;
           if ("primaryEmail" in cond) {
-            const filter = cond.primaryEmail as { equals?: string; mode?: string };
-            return c.primaryEmail != null && c.primaryEmail.toLowerCase() === (filter.equals ?? "").toLowerCase();
+            const filter = cond.primaryEmail as { in: string[]; mode: string };
+            return c.primaryEmail != null && filter.in.some((x) => x.toLowerCase() === c.primaryEmail!.toLowerCase());
           }
           return false;
         });

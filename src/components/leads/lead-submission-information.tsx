@@ -2,9 +2,10 @@ import { MapPin } from "lucide-react";
 import { formatCapturedAt } from "@/components/leads/lead-captured-event";
 import { hasIpLocation } from "@/components/security/ip-location";
 import { LeadIpReveal } from "@/components/leads/lead-ip-reveal";
+import { geoCoordinates, geoPrecision, geoSourceDescription, geoStatusNote, type GeoDetailFields } from "@/lib/geo-display";
 import { geoAttributionFor } from "@/server/geo/geoip-attribution";
 
-export type LeadSubmissionDetails = {
+export type LeadSubmissionDetails = GeoDetailFields & {
   /** Whether an IP address was captured — the address itself never reaches this component. */
   hasIp: boolean;
   ipVersion: "v4" | "v6" | null;
@@ -70,10 +71,11 @@ export function LeadSubmissionInformation({ leadId, createdAt, info, fromWebsite
     return (
       <div className="mb-5 rounded-lg border border-dashed px-4 py-3" data-testid="lead-submission-information">
         <p className="text-sm font-medium">Submission &amp; IP Information</p>
-        <p className="text-xs text-muted-foreground">No IP address or location was recorded for this submission.</p>
+        <p className="text-xs text-muted-foreground">No IP address was recorded for this submission.</p>
       </div>
     );
   }
+  // A row can exist without an address (the website did not pass a trustworthy one): say so, rather than "no location could be determined for this IP address".
   const located = hasIpLocation({ city: info.city, region: info.region, country: info.country, countryCode: info.countryCode, timeZone: info.timeZone });
   // CC BY 4.0 asks for a credit wherever the database's results are shown (the Users page already carries it).
   const geoCredit = geoAttributionFor([info.geoSource]);
@@ -96,12 +98,22 @@ export function LeadSubmissionInformation({ leadId, createdAt, info, fromWebsite
         {info.region && <Field label="Approximate Region">{info.region}</Field>}
         {info.country && <Field label="Approximate Country">{info.country}</Field>}
         {info.countryCode && <Field label="Country Code">{info.countryCode}</Field>}
+        {info.postalCode && <Field label="Approximate Postal Code">{info.postalCode}</Field>}
+        {geoCoordinates(info) && <Field label="Approximate Coordinates">{geoCoordinates(info)}</Field>}
         {info.timeZone && <Field label="Time Zone">{info.timeZone}</Field>}
-        {located && info.geoSource && <Field label="Location source">{info.geoSource}</Field>}
+        {located && geoPrecision(info) && <Field label="Precision">{geoPrecision(info)}</Field>}
+        {located && info.geoSource && <Field label="Location source">{geoSourceDescription(info.geoSource)}</Field>}
         {info.budgetCurrency && <Field label="Budget currency">{info.budgetCurrency}</Field>}
       </dl>
       <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
-        {located ? "Location is approximate and derived from the submitting IP address." : "No location could be determined for this IP address."}
+        {!info.hasIp
+          ? located
+            ? "No IP address was recorded for this submission. The approximate location was supplied by the platform that received the request."
+            : "No IP address was recorded for this submission."
+          : located
+            ? "Location is approximate and derived from the submitting IP address."
+            : "No location could be determined for this IP address."}
+        {geoStatusNote(info.geoStatus) ? ` ${geoStatusNote(info.geoStatus)}` : ""}
       </p>
       {located && geoCredit.length > 0 && (
         <p className="mt-1 text-[11px] leading-snug text-muted-foreground" data-testid="geoip-attribution">

@@ -48,7 +48,8 @@ export function candidateAddresses(contact: ContactEmails, mode: RecipientMode):
 export async function doNotEmail(companyId: string, addresses: readonly string[], db: Pick<typeof prisma, "subscriber"> = prisma): Promise<Set<string>> {
   const unique = [...new Set(addresses.map(normalizeAddress))];
   if (unique.length === 0) return new Set();
-  const rows = await db.subscriber.findMany({ where: { companyId, email: { in: unique }, status: { in: ["UNSUBSCRIBED", "SUPPRESSED"] } }, select: { email: true } });
+  // Any letter case: an opt-out stored as "Name@Example.com" blocks "name@example.com" too.
+  const rows = await db.subscriber.findMany({ where: { companyId, email: { in: unique, mode: "insensitive" }, status: { in: ["UNSUBSCRIBED", "SUPPRESSED"] } }, select: { email: true } });
   return new Set(rows.map((r) => normalizeAddress(r.email)));
 }
 

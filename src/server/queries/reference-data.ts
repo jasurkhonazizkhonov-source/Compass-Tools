@@ -7,6 +7,7 @@ import airportsData from "@/data/reference/airports.json";
 import airlinesData from "@/data/reference/airlines.json";
 import { AIRLINE_FOLD_FROM, AIRLINE_FOLD_TO, escapeLike, foldAirlineText, rankAirlineMatches } from "@/lib/airline-search";
 import aircraftData from "@/data/reference/aircraft.json";
+import { requireTextArgs, requireTextListArgs } from "@/server/action-args";
 
 type BundledAirport = { iata: string; icao: string | null; name: string; city: string; country: string; countryCode: string | null; latitude: number | null; longitude: number | null; timezone: string | null };
 type BundledAirline = { iata: string | null; icao: string | null; name: string; country: string | null; isActive: boolean };
@@ -111,6 +112,7 @@ export type AirportOption = {
 };
 
 export async function searchAirports(query: string): Promise<AirportOption[]> {
+  requireTextArgs(query);
   await ensureReferenceDataSeeded();
   const q = query.trim().slice(0, MAX_QUERY_LENGTH);
   if (!q) {
@@ -169,6 +171,7 @@ export type AirlineOption = {
 };
 
 export async function searchAirlines(query: string): Promise<AirlineOption[]> {
+  requireTextArgs(query);
   await ensureReferenceDataSeeded();
   const q = query.trim().slice(0, MAX_QUERY_LENGTH);
   if (!q) {
@@ -215,6 +218,7 @@ export type AircraftOption = {
 };
 
 export async function searchAircraft(query: string): Promise<AircraftOption[]> {
+  requireTextArgs(query);
   await ensureReferenceDataSeeded();
   const q = query.trim().slice(0, MAX_QUERY_LENGTH);
   if (!q) {
@@ -261,6 +265,7 @@ function normalizeReferenceCode(code: string): string {
 }
 
 export async function resolveAirportCodes(codes: string[]): Promise<Record<string, AirportOption | null>> {
+  requireTextListArgs(codes);
   await ensureReferenceDataSeeded();
   const originals = [...new Set(codes.filter(Boolean))].slice(0, MAX_CODES_PER_CALL);
   if (originals.length === 0) return {};
@@ -299,6 +304,7 @@ export async function resolveAirportCodes(codes: string[]): Promise<Record<strin
  * resolve to the same row every time rather than varying by query plan.
  */
 export async function resolveAirlineCodes(codes: string[]): Promise<Record<string, AirlineOption | null>> {
+  requireTextListArgs(codes);
   await ensureReferenceDataSeeded();
   const originals = [...new Set(codes.filter(Boolean))].slice(0, MAX_CODES_PER_CALL);
   if (originals.length === 0) return {};
@@ -318,6 +324,7 @@ export async function resolveAirlineCodes(codes: string[]): Promise<Record<strin
 }
 
 export async function resolveAircraftCodes(codes: string[]): Promise<Record<string, AircraftOption | null>> {
+  requireTextListArgs(codes);
   await ensureReferenceDataSeeded();
   const originals = [...new Set(codes.filter(Boolean))].slice(0, MAX_CODES_PER_CALL);
   if (originals.length === 0) return {};

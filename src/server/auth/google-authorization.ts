@@ -21,12 +21,13 @@
 // verified email from Google's response and act on the result — but until
 // that route exists, this module has no effect on the app's current
 // (dev-cookie-based) login flow, which continues to work exactly as before.
+import { sameText } from "@/lib/same-text";
 import { prisma } from "@/lib/prisma";
 import type { Account } from "@/generated/prisma/client";
 
 // What an ordinary read returns: the live session token and the last sign-in IP / location are omitted by the global omit
 // in lib/prisma.ts, so the type says so too (nothing downstream can rely on them being here).
-type AuthorizedAccount = Omit<Account, "activeSessionId" | "lastSignInIp" | "lastSignInCity" | "lastSignInRegion" | "lastSignInCountry" | "lastSignInCountryCode" | "lastSignInTimeZone" | "lastSignInLocationSource" | "lastSignInLocationAt">;
+type AuthorizedAccount = Omit<Account, "activeSessionId" | "lastSignInIp" | "lastSignInCity" | "lastSignInRegion" | "lastSignInCountry" | "lastSignInCountryCode" | "lastSignInTimeZone" | "lastSignInLocationSource" | "lastSignInLocationAt" | "lastSignInPostalCode" | "lastSignInLatitude" | "lastSignInLongitude" | "lastSignInAccuracyKm" | "lastSignInGeoStatus">;
 
 export type GoogleAuthorizationResult =
   | { ok: true; account: AuthorizedAccount }
@@ -64,11 +65,9 @@ export function normalizeEmail(email: string): string {
 export async function authorizeGoogleUser(verifiedEmail: string): Promise<GoogleAuthorizationResult> {
   const normalized = normalizeEmail(verifiedEmail);
 
-  // Case-insensitive match against the stored email — the same
-  // `mode: "insensitive"` pattern already used elsewhere in this codebase
-  // for search (e.g. getContacts/getLeads), not a new comparison strategy.
+  // The SAME address, ignoring letter case - never a pattern match: an underscore in the signed-in address must not select another person's account (lib/same-text.ts).
   const account = await prisma.account.findFirst({
-    where: { email: { equals: normalized, mode: "insensitive" } },
+    where: { email: sameText(normalized) },
   });
 
   if (!account) {

@@ -7,14 +7,17 @@
 //                                         Validate a downloaded .mmdb and atomically put it in place (previous copy kept as <target>.previous).
 //   download --accept-cc-by-4.0 [--target <path>] [--month YYYY-MM] [--allow-older] [--allow-smaller]
 //                                         Fetch DB-IP "IP to City Lite" from the official download host, validate it, install it.
+//   download-maxmind --accept-geolite-eula [--target <path>] [--allow-older] [--allow-smaller]
+//                                         Fetch MaxMind "GeoLite2 City" with the account in MAXMIND_ACCOUNT_ID / MAXMIND_LICENSE_KEY (environment only),
+//                                         check MaxMind's published SHA-256, validate, install. Also removes a superseded copy the EULA no longer lets you keep.
 //
 // An update never replaces a working database with a bad one: the download goes to a temporary directory, the file is validated (and validated again as a copy), an older or
 // much smaller file is refused unless you pass the flags above, two updates cannot run at once, and the previous file is kept. Every attempt - success or failure - is recorded
 // beside the database (<target>.update.json) so System Health can show when it was last refreshed.
 //
 // The target defaults to $GEOIP_DB_PATH, else data/geoip/city.mmdb. DB-IP Lite needs no account or key; its licence (CC BY 4.0)
-// requires crediting DB-IP.com, which the Admin Users page does. For MaxMind GeoLite2 (account + licence key + EULA) download the
-// "GeoLite2 City" .mmdb yourself and use `install`.
+// requires crediting DB-IP.com, which the screens showing its results do. MaxMind GeoLite2 City needs a free MaxMind account, its licence key and acceptance of
+// the GeoLite EULA (credit MaxMind, use updates promptly, destroy superseded copies within 30 days); a file you downloaded yourself can also be given to `install`.
 import { createWriteStream, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,7 +25,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { geoipDatabasePath } from "../src/server/geo/ip-geolocation";
-import { installDatabaseFile, validateDatabaseFile, type DatabaseInfo, type InstallOptions } from "../src/server/geo/geoip-database-file";
+import { assertEnoughSpace, freeBytes, installDatabaseFile, validateDatabaseFile, type DatabaseInfo, type InstallOptions } from "../src/server/geo/geoip-database-file";
+import { downloadMaxMindCity, maxmindConfigFromEnv, removeSupersededGeoLiteCopy } from "../src/server/geo/maxmind-download";
 import { readUpdateStatus, recordUpdateAttempt } from "../src/server/geo/geoip-update-status";
 
 function flag(args: string[], name: string): string | undefined {
@@ -52,6 +56,7 @@ async function download(args: string[]) {
   // DB-IP publishes on the 1st; early in a month the current file may not exist yet, so fall back to the previous month.
   const months = requested ? [requested] : [month(now), month(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)))];
 
+  await assertEnoughSpace([os.tmpdir(), path.dirname(target)]);
   const work = await fs.mkdtemp(path.join(os.tmpdir(), "geoip-"));
   try {
     for (const m of months) {
@@ -74,6 +79,27 @@ async function download(args: string[]) {
       return;
     }
     throw new Error(`no DB-IP Lite file found for ${months.join(" or ")}`);
+  } finally {
+    await fs.rm(work, { recursive: true, force: true });
+  }
+}
+
+async function downloadMaxMind(args: string[], target: string) {
+  // A copy that is due for deletion goes even when today's download fails.
+  if (await removeSupersededGeoLiteCopy(target)) console.log("Removed the superseded GeoLite2 copy (older than the EULA allows to keep).");
+  const config = maxmindConfigFromEnv(process.env);
+  await assertEnoughSpace([os.tmpdir(), path.dirname(target)]);
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), "geoip-"));
+  try {
+    const file = path.join(work, "GeoLite2-City.mmdb");
+    console.log("Downloading GeoLite2 City from MaxMind and checking its published SHA-256");
+    await downloadMaxMindCity(config, file);
+    const info = await installDatabaseFile(file, target, installOptions(args));
+    await recordUpdateAttempt(target, "success");
+    console.log(`Installed ${target}`);
+    print(info);
+    console.log("The running application picks the new file up within a minute; no restart or rebuild is needed.");
+    console.log('Attribution: "This product includes GeoLite data created by MaxMind" (https://www.maxmind.com) - shown beside the locations.');
   } finally {
     await fs.rm(work, { recursive: true, force: true });
   }
@@ -107,9 +133,22 @@ async function main() {
       if (args.includes("--accept-cc-by-4.0")) await recordUpdateAttempt(target, "failed", error);
       throw error;
     }
+  } else if (command === "download-maxmind") {
+    if (!args.includes("--accept-geolite-eula")) {
+      throw new Error("GeoLite2 is licensed under MaxMind's GeoLite EULA (https://www.maxmind.com/en/geolite2/eula). Re-run with --accept-geolite-eula to confirm you accept it.");
+    }
+    const target = flag(args, "--target") ?? geoipDatabasePath();
+    try {
+      await downloadMaxMind(args, target);
+    } catch (error) {
+      await recordUpdateAttempt(target, "failed", error);
+      throw error;
+    }
   } else if (command === "status") {
     const target = flag(args, "--target") ?? geoipDatabasePath();
     const status = await readUpdateStatus(target);
+    const free = await freeBytes(path.dirname(target));
+    console.log(`Free space where the database is kept: ${free === null ? "unknown" : `${Math.floor(free / 1048576)} MB`}`);
     try {
       console.log(`Installed database (${target}):`);
       print(await validateDatabaseFile(target));
@@ -122,7 +161,7 @@ async function main() {
       console.log(`Last successful update: ${status.lastSuccessAt ? status.lastSuccessAt.toISOString() : "never recorded"}`);
     }
   } else {
-    console.log("usage: geoip-database.ts verify [file] [--ip <address>] | status [--target <path>] | install <file> [--target <path>] [--allow-older] [--allow-smaller] | download --accept-cc-by-4.0 [--target <path>] [--month YYYY-MM] [--allow-older] [--allow-smaller]");
+    console.log("usage: geoip-database.ts verify [file] [--ip <address>] | status [--target <path>] | install <file> [--target <path>] [--allow-older] [--allow-smaller] | download --accept-cc-by-4.0 [--target <path>] [--month YYYY-MM] [--allow-older] [--allow-smaller] | download-maxmind --accept-geolite-eula [--target <path>] [--allow-older] [--allow-smaller]");
     process.exitCode = command ? 2 : 0;
   }
 }

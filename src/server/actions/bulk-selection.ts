@@ -242,11 +242,11 @@ export async function bulkDeleteRecords(input: { kind: "leads" | "contacts"; ids
       continue;
     }
     try {
-      // The existing single-record deletion: re-checks role and scope, cascades as the database already does, removes stored
-      // files, writes the per-record audit entry.
-      if (selection.kind === "leads") await deleteLead(id);
-      else await deleteContact(id);
-      deletedIds.push(id);
+      // The existing single-record deletion: re-checks role and scope, refuses a record with bookings, payments or signed forms,
+      // cascades the rest as the database already does, removes stored files, writes the per-record audit entry.
+      const refused = selection.kind === "leads" ? await deleteLead(id) : await deleteContact(id);
+      if (refused?.error) failed.push({ id, label: labels.get(id) ?? null, reason: refused.error });
+      else deletedIds.push(id);
     } catch {
       failed.push({ id, label: labels.get(id) ?? null, reason: "Could not be deleted - it may have already been removed, or related records prevent it" });
     }

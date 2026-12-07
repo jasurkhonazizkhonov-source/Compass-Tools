@@ -1,7 +1,7 @@
 // Complete PostgreSQL backups for the Admin "Database Backup" page.
 //
 // What it does: runs the PostgreSQL project's own `pg_dump` (custom format, compressed) against the application database, from this server, into a private staging directory;
-// checks that the result can be read back (`pg_restore --list`) and contains the CRM's tables; records its size and SHA-256; and hands the file to the download route. The browser
+// checks that the result can be read back to its end and contains the CRM's tables (verifyArchive); records its size and SHA-256; and hands the file to the download route. The browser
 // never talks to the database and never sees a connection string. Restoring is NOT done here: it is a deliberate operator procedure (docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md and
 // deploy/restore-db.sh) into a NEW database, so no button in the application can overwrite the live one.
 //
@@ -18,7 +18,8 @@
 // Contents: every table of the application's PostgreSQL database (leads, contacts, users, sequences, enrollments, campaigns, subscribers, quotes, bookings, audit log, the
 // migration history, ...) with indexes, constraints and sequences. EXCLUDED on purpose: the DATA of "PaymentMethodCvv" (retained security codes are destroyed 24 hours after a
 // booking form is signed; a backup that kept them would keep them for as long as the backup lives) - the same rule as deploy/backup-db.sh. NOT in a database dump at all: uploaded
-// documents, the .env file and its encryption keys, certificates, Cloudflare configuration, the Google OAuth credentials, and PostgreSQL roles (see the recovery guide).
+// documents and company logo images (files), the .env file and its encryption keys, certificates, Cloudflare configuration, the Google OAuth credentials, and
+// PostgreSQL roles (see the recovery guide).
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
@@ -196,10 +197,15 @@ export function runTool(bin: string, args: string[], options: { env: ChildEnv; t
   });
 }
 
-const majorOf = (versionText: string): number | null => {
-  const m = /(\d+)(?:\.\d+)*/.exec(versionText.replace(/^.*?\)\s*/, ""));
-  return m ? Number(m[1]) : null;
-};
+/**
+ * The major version in what PostgreSQL prints about itself: the first number. Debian's packages add their own build after it - "17.12 (Debian 17.12-1.pgdg12+1)" -
+ * and that suffix must be ignored, not stripped through: an earlier version removed everything up to the first ")" and so read NO version from any Debian build,
+ * which switched the backup off in the Docker deployment with a message blaming the versions.
+ */
+export function postgresMajor(versionText: string): number | null {
+  const m = /\d+/.exec(versionText);
+  return m ? Number(m[0]) : null;
+}
 
 export type BackupDeps = {
   /** The server's version ("17.2") and the size of the current database in bytes; replaceable in tests. */
@@ -229,10 +235,20 @@ export async function getBackupCapability(options: { env?: Env; deps?: BackupDep
     if (r.spawnError || r.code !== 0) return { available: false, code: "TOOL_MISSING", reason: "The PostgreSQL backup tool (pg_dump) is not installed in this environment." };
     const pgDumpVersion = r.stdout.trim().replace(/^pg_dump \(PostgreSQL\)\s*/, "");
     const facts = await deps.databaseFacts();
-    const toolMajor = majorOf(pgDumpVersion);
-    const serverMajor = majorOf(facts.serverVersion);
+    // PostgreSQL's rule is about MAJOR versions only: pg_dump can dump a server of its own major version (any minor release, newer or older) or of an older major,
+    // and refuses a newer major.
+    const toolMajor = postgresMajor(pgDumpVersion);
+    const serverMajor = postgresMajor(facts.serverVersion);
     if (toolMajor === null || serverMajor === null || toolMajor < serverMajor) {
-      return { available: false, code: "VERSION_MISMATCH", reason: `The backup tool is PostgreSQL ${pgDumpVersion} but the database server is ${facts.serverVersion}; pg_dump cannot back up a newer server.` };
+      const unread = toolMajor === null || serverMajor === null;
+      console.error(`[database-backup] version check refused: pg_dump "${redactSecrets(pgDumpVersion)}", server "${redactSecrets(facts.serverVersion)}"`);
+      return {
+        available: false,
+        code: "VERSION_MISMATCH",
+        reason: unread
+          ? "The PostgreSQL version of the backup tool or of the database server could not be read, so no backup can be made safely. Details are in the server log."
+          : `The backup tool is PostgreSQL ${toolMajor} but the database server is PostgreSQL ${serverMajor}. A backup tool older than the server cannot back it up: install the PostgreSQL ${serverMajor} client tools on this server.`,
+      };
     }
     return { available: true, pgDumpVersion, serverVersion: facts.serverVersion };
   } catch {
@@ -295,6 +311,30 @@ export async function sweepStagedBackups(options: { env?: Env; now?: number } = 
   return removed;
 }
 
+/**
+ * Checks a dump file without a database. The table of contents must have the CRM's tables and migration history and no data of the excluded table. The table of
+ * contents sits at the START of the file, so listing it succeeds even for a cut-off file: pg_restore therefore also converts the whole archive to SQL (thrown
+ * away), which decompresses every data block. This proves the file can be read completely; only a restore into a database proves it can be restored
+ * (deploy/restore-db.sh does that test restore).
+ */
+export async function verifyArchive(file: string, options: { env?: Env; timeoutMs?: number } = {}): Promise<void> {
+  const env = options.env ?? process.env;
+  const listing = await runTool(tool("pg_restore", env), ["--list", file], { env: baseEnv(), timeoutMs: 120_000 });
+  const toc = listing.stdout;
+  const hasAccount = /\sTABLE public "?Account"?\s/.test(toc);
+  const hasMigrations = /\sTABLE public "?_prisma_migrations"?\s/.test(toc);
+  const leaksCvv = new RegExp(`\\sTABLE DATA public "?${BACKUP_EXCLUDED_DATA}"?\\s`).test(toc);
+  let readable = !listing.spawnError && listing.code === 0 && hasAccount && hasMigrations && !leaksCvv;
+  if (readable) {
+    const full = await runTool(tool("pg_restore", env), [`--file=${os.devNull}`, file], { env: baseEnv(), timeoutMs: options.timeoutMs ?? BACKUP_TIMEOUT_MS });
+    readable = !full.spawnError && full.code === 0;
+    if (!readable) console.error(`[database-backup] the dump could not be read to its end (exit ${full.code}): ${redactSecrets(full.stderr)}`);
+  }
+  if (!readable) {
+    throw new BackupError("VERIFY_FAILED", "The backup file could not be verified (it cannot be read back, is missing the CRM's tables, or contains data that must not be backed up). It was not kept.");
+  }
+}
+
 export type CreateBackupOptions = { env?: Env; deps?: BackupDeps; now?: Date; timeoutMs?: number };
 
 /** Creates, verifies and stages one complete backup. Throws a BackupError (safe to show) on any failure; no partial file is left behind. */
@@ -340,15 +380,8 @@ export async function createBackup(options: CreateBackupOptions = {}): Promise<B
     }
     await fs.chmod(partial, 0o600).catch(() => undefined);
 
-    // Read it back before offering it: a file that cannot be listed, or that lacks the CRM's own tables, is not a backup.
-    const listing = await runTool(tool("pg_restore", env), ["--list", partial], { env: baseEnv(), timeoutMs: 120_000 });
-    const toc = listing.stdout;
-    const hasAccount = /\sTABLE public "?Account"?\s/.test(toc);
-    const hasMigrations = /\sTABLE public "?_prisma_migrations"?\s/.test(toc);
-    const leaksCvv = new RegExp(`\\sTABLE DATA public "?${BACKUP_EXCLUDED_DATA}"?\\s`).test(toc);
-    if (listing.spawnError || listing.code !== 0 || !hasAccount || !hasMigrations || leaksCvv) {
-      throw new BackupError("VERIFY_FAILED", "The backup file could not be verified (it cannot be read back, is missing the CRM's tables, or contains data that must not be backed up). It was not kept.");
-    }
+    // Read it back before offering it: a file that cannot be listed or read to its end, or that lacks the CRM's own tables, is not a backup.
+    await verifyArchive(partial, { env, timeoutMs });
 
     const sizeBytes = (await fs.stat(partial)).size;
     const sha256 = await sha256Of(partial);

@@ -1,19 +1,10 @@
-// Local-filesystem storage for processed company logo variants. Chosen
-// because no cloud storage credentials are configured anywhere in this
-// project (no AWS/Cloudinary/S3/Blob env vars — confirmed by inspection)
-// and this app has no existing upload mechanism to reuse. This mirrors how
-// CARD_ENCRYPTION_KEY is already an explicitly dev-only stand-in for real
-// key management in this codebase: writing to public/uploads works for a
-// single-instance/local deployment, but will NOT survive a serverless or
-// multi-instance production deployment (an ephemeral or per-instance
-// filesystem). Swap this module's writeLogoFile() for a real object-
-// storage client (S3, Cloudinary, Vercel Blob, etc.) before deploying to
-// such an environment — every caller only depends on getting back a
-// public URL, so that swap doesn't touch anything upstream.
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-
-const UPLOADS_ROOT = path.join(process.cwd(), "public", "uploads", "companies");
+// Saves processed company logo variants in the persistent upload directory (UPLOAD_STORAGE_DIR, the host folder docker compose mounts into the app).
+// They used to be written into public/uploads inside the running application: a production server only serves the files that were in public/ when it started, so a new
+// logo answered "not found" until a restart, and the next deployment (a new container) deleted it. They are served by the route
+// src/app/uploads/companies/[companyId]/[file]/route.ts from where they are stored now.
+import { Readable } from "node:stream";
+import { hasRoomFor, storeUpload } from "@/server/storage/local";
+import { LOGO_URL_PREFIX, logoStorageKey } from "@/server/storage/logo-keys";
 
 export type LogoVariantUrls = {
   originalUrl: string;
@@ -21,6 +12,9 @@ export type LogoVariantUrls = {
   webUrl: string;
   iconUrl: string;
 };
+
+/** Shown to the Administrator on the Company page, so it says what to look at and never contains a server path. */
+export const LOGO_STORAGE_FAILED = "The logo could not be saved because file storage is unavailable or full. Check System Health and try again.";
 
 // The three processed variants are always genuinely re-encoded to PNG by
 // processLogo() (sharp's .png() call), so they always get a real .png
@@ -38,31 +32,29 @@ function extensionForFormat(format: string): string {
  * timestamp per upload so a re-upload is never served stale from a
  * browser/CDN cache under the old filename. Returns public URL paths
  * (relative to the app's own origin — resolved to absolute via
- * absoluteUrl() by callers that need one, e.g. for emails). */
+ * absoluteUrl() by callers that need one, e.g. for emails). Throws if any
+ * of them cannot be stored, so the company never points at a missing file. */
 export async function saveLogoVariants(
   companyId: string,
   variants: { original: Buffer; email: Buffer; web: Buffer; icon: Buffer },
   originalFormat: string
 ): Promise<LogoVariantUrls> {
-  const dir = path.join(UPLOADS_ROOT, companyId);
-  await mkdir(dir, { recursive: true });
-
   const stamp = Date.now();
-  const originalExt = extensionForFormat(originalFormat);
   const files: Array<[string, Buffer]> = [
-    [`original-${stamp}.${originalExt}`, variants.original],
+    [`original-${stamp}.${extensionForFormat(originalFormat)}`, variants.original],
     [`email-${stamp}.png`, variants.email],
     [`web-${stamp}.png`, variants.web],
     [`icon-${stamp}.png`, variants.icon],
   ];
 
-  await Promise.all(files.map(([name, buf]) => writeFile(path.join(dir, name), buf)));
+  if (!(await hasRoomFor(files.reduce((total, [, data]) => total + data.length, 0)))) throw new Error(LOGO_STORAGE_FAILED);
+  for (const [name, data] of files) {
+    const key = logoStorageKey(companyId, name);
+    if (!key) throw new Error(LOGO_STORAGE_FAILED);
+    const stored = await storeUpload(key, Readable.from([data]), { expectedSize: data.length, acceptHead: () => true });
+    if (!stored.ok) throw new Error(LOGO_STORAGE_FAILED);
+  }
 
-  const publicBase = `/uploads/companies/${companyId}`;
-  return {
-    originalUrl: `${publicBase}/original-${stamp}.${originalExt}`,
-    emailUrl: `${publicBase}/email-${stamp}.png`,
-    webUrl: `${publicBase}/web-${stamp}.png`,
-    iconUrl: `${publicBase}/icon-${stamp}.png`,
-  };
+  const [originalUrl, emailUrl, webUrl, iconUrl] = files.map(([name]) => `${LOGO_URL_PREFIX}${companyId}/${name}`);
+  return { originalUrl, emailUrl, webUrl, iconUrl };
 }

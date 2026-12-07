@@ -16,6 +16,7 @@ import { PaginationControls } from "@/components/crm/pagination-controls";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
 import { CAMPAIGN_STATUS_META } from "@/lib/status-meta";
 import type { SubscriberStatus } from "@/generated/prisma/client";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -37,9 +38,9 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
  * list already uses.
  */
 export default async function SubscriptionsPage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
-  const campaignsPage = sp.campaignsPage ? Number(sp.campaignsPage) : 1;
-  const subscribersPage = sp.subscribersPage ? Number(sp.subscribersPage) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const campaignsPage = resolvePage(sp.campaignsPage);
+  const subscribersPage = resolvePage(sp.subscribersPage);
   const campaignsPageSize = typeof sp.campaignsPageSize === "string" ? Number(sp.campaignsPageSize) : undefined;
   const subscribersPageSize = typeof sp.subscribersPageSize === "string" ? Number(sp.subscribersPageSize) : undefined;
   const statusParam = typeof sp.status === "string" ? sp.status : "all";

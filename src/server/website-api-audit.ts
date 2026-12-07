@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 // body, the customer's details, the Idempotency-Key, the credential or the connection's addresses. There is no staff actor: the caller is
 // the website's backend, identified by the channel label.
 
-export type WebsiteApiAuditAction = "WEBSITE_API_LEAD_CREATED" | "WEBSITE_API_LEAD_DUPLICATE" | "WEBSITE_API_LEAD_CONFLICT";
+export type WebsiteApiAuditAction = "WEBSITE_API_LEAD_CREATED" | "WEBSITE_API_LEAD_DUPLICATE" | "WEBSITE_API_LEAD_CONFLICT" | "WEBSITE_API_LEAD_UPDATED" | "WEBSITE_API_LEAD_CHANGE_NOTED";
 
 export async function auditWebsiteApi(params: { action: WebsiteApiAuditAction; leadId: string; companyId: string }): Promise<void> {
   try {

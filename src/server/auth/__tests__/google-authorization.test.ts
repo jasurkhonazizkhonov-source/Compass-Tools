@@ -20,8 +20,8 @@ let accounts: FakeAccount[];
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     account: {
-      findFirst: vi.fn(async ({ where }: { where: { email: { equals: string; mode: string } } }) => {
-        const target = where.email.equals.toLowerCase();
+      findFirst: vi.fn(async ({ where }: { where: { email: { in: string[]; mode: string } } }) => {
+        const target = where.email.in[0].toLowerCase(); // lib/same-text.ts: exact, any letter case
         return accounts.find((a) => a.email.toLowerCase() === target) ?? null;
       }),
     },

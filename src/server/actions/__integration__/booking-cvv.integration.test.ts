@@ -35,7 +35,16 @@ const deferred: Promise<unknown>[] = [];
 // and a task started under a clock set to "Monday" would spin until the real clock catches up. (In production `after` is real and the
 // clock never jumps.)
 let fakeClock = false;
-vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: (task: () => Promise<void>) => void (fakeClock || deferred.push(task())) }));
+// The pool's own hold task (see booking-submit.integration.test.ts) is started but never awaited: it only waits for idle connections to close (4.5 s by default).
+const isPoolHold = (task: () => Promise<void>) => String(task).includes("holdUntil");
+vi.mock("next/server", async (orig) => ({
+  ...(await orig<typeof import("next/server")>()),
+  after: (task: () => Promise<void>) => {
+    if (fakeClock) return;
+    if (isPoolHold(task)) void task().catch(() => undefined);
+    else deferred.push(task());
+  },
+}));
 const flushDeferred = async () => {
   while (deferred.length) await Promise.allSettled(deferred.splice(0));
 };
@@ -359,7 +368,7 @@ describe.skipIf(!enabled)("temporary encrypted CVV/CVC retention — real Postgr
       // edit the booking (what ticketing does), record a FAILED charge, reveal repeatedly
       await prisma.booking.update({ where: { id: bookingId }, data: { internalNotes: "edited later" } });
       as("AdminMain");
-      await payments.confirmPaymentReceived({ bookingId, paymentMethodId: pmId, amount: 570, status: "FAILED" });
+      await payments.confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId, paymentMethodId: pmId, amount: 570, status: "FAILED" });
       await actions.revealBookingCvv(bookingId, pmId);
       const [after] = await cvvRow(pmId);
       expect(after.expiresAt.getTime()).toBe(before.expiresAt.getTime());
@@ -400,7 +409,7 @@ describe.skipIf(!enabled)("temporary encrypted CVV/CVC retention — real Postgr
         at("2026-10-09T18:00:00.000Z"); // Friday evening
         expect(await actions.revealBookingCvv(bookingId, pmId)).toEqual({ cvv: CODE });
         // a FAILED payment attempt on Friday (retryable): the code stays and the deadline does not move
-        await payments.confirmPaymentReceived({ bookingId, paymentMethodId: pmId, amount: 570, status: "FAILED" });
+        await payments.confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId, paymentMethodId: pmId, amount: 570, status: "FAILED" });
         // the Booking is edited and reopened on Saturday morning
         at("2026-10-10T10:00:00.000Z");
         await prisma.booking.update({ where: { id: bookingId }, data: { internalNotes: "edited on Saturday" } });
@@ -453,7 +462,7 @@ describe.skipIf(!enabled)("temporary encrypted CVV/CVC retention — real Postgr
       const { bookingId, pmId } = await signedBooking();
       as("AdminLifecycle");
       expect(await actions.revealBookingCvv(bookingId, pmId)).toEqual({ cvv: CODE });
-      await payments.confirmPaymentReceived({ bookingId, paymentMethodId: pmId, amount: 570, status: "SUCCEEDED" });
+      await payments.confirmPaymentReceived({ requestId: crypto.randomUUID(), bookingId, paymentMethodId: pmId, amount: 570, status: "SUCCEEDED" });
       const [row] = await cvvRow(pmId);
       expect(row.encryptedCvv).toBeNull();
       expect(row.destroyedAt).not.toBeNull();

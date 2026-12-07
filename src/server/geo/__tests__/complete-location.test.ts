@@ -23,6 +23,7 @@ describe("what it adds", () => {
     lookup.mockResolvedValue(resolved());
     expect(await completeLocationFromDatabase(IP, {})).toEqual({
       city: "Frankfurt am Main", region: "Hesse", country: "Germany", countryCode: "DE", timeZone: "Europe/Berlin", source: "DBIP-City-Lite (2026-11-01)", completedFromDatabase: true,
+      postalCode: null, latitude: 50.1, longitude: 8.7, accuracyRadiusKm: null, geoStatus: "resolved",
     });
   });
 
@@ -75,10 +76,17 @@ describe("what it adds", () => {
 });
 
 describe("what it refuses to do", () => {
-  it("a location that already names a city is left exactly as it is, and the database is not even asked", async () => {
+  it("a location that already names a city keeps its place names; a database that puts the address elsewhere adds nothing", async () => {
+    lookup.mockResolvedValue(resolved({ postalCode: "60311", accuracyRadiusKm: 20 }));
     const r = await completeLocationFromDatabase(IP, { city: "Los Angeles", countryCode: "US" }, "Vercel");
-    expect(r).toMatchObject({ city: "Los Angeles", region: null, completedFromDatabase: false, source: "Vercel" });
-    expect(lookup).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ city: "Los Angeles", region: null, completedFromDatabase: false, source: "Vercel", postalCode: null, latitude: null, accuracyRadiusKm: null, geoStatus: "disagrees" });
+  });
+
+  it("when the database names the same city, only postal code, coordinates and radius are added to a platform location", async () => {
+    lookup.mockResolvedValue(resolved({ postalCode: "60311", accuracyRadiusKm: 20 }));
+    const r = await completeLocationFromDatabase(IP, { city: "frankfurt am main", countryCode: "DE" }, "Vercel");
+    expect(r).toMatchObject({ city: "frankfurt am main", region: null, country: null, timeZone: null, postalCode: "60311", latitude: 50.1, accuracyRadiusKm: 20, geoStatus: "resolved", completedFromDatabase: true });
+    expect(r.source).toBe("Vercel + DBIP-City-Lite (2026-11-01)");
   });
 
   it("different countries are never blended: the edge says Germany, the database says France -> the edge value stands, nothing is merged", async () => {
@@ -114,7 +122,7 @@ describe("when the database cannot answer, the input is returned unchanged and n
   ])("%s", async (_name, answer) => {
     lookup.mockResolvedValue(answer);
     const r = await completeLocationFromDatabase(IP, { country: "Germany", countryCode: "DE" }, "Edge");
-    expect(r).toEqual({ city: null, region: null, country: "Germany", countryCode: "DE", timeZone: null, source: "Edge", completedFromDatabase: false });
+    expect(r).toEqual({ city: null, region: null, country: "Germany", countryCode: "DE", timeZone: null, source: "Edge", completedFromDatabase: false, postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null, geoStatus: answer.reason });
   });
 
   it("a lookup that rejects or times out", async () => {

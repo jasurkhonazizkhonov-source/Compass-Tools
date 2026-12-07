@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { changeManagerTeam } from "@/server/actions/accounts";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export type TeamCandidate = {
   id: string;
@@ -60,7 +61,7 @@ export function ManagerTeamEditor({ managerId, managerName, candidates, initialM
         toast.success(`${managerName}'s team updated`);
         setOpen(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to update the team");
+        toast.error(safeActionMessage(err, "Failed to update the team"));
       }
     });
   }

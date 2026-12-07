@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Send, Ban, Loader2, Copy, Check } from "lucide-react";
+import { Send, Ban, Loader2, Copy, Check, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,8 +16,9 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/crm/confirm-dialog";
 import { safeActionMessage } from "@/lib/safe-action-message";
-import { sendQuote, cancelQuote } from "@/server/actions/quotes";
+import { sendQuote, cancelQuote, replaceQuoteLink } from "@/server/actions/quotes";
 import { NON_CANCELABLE_QUOTE_STATUSES } from "@/lib/quote-cancelability";
+import { isQuoteSendable } from "@/lib/quote-send-rules";
 import type { QuoteStatus } from "@/generated/prisma/client";
 import type { RecipientOption } from "@/lib/customer-email-mask";
 
@@ -27,9 +28,12 @@ export function QuoteActions({
   emails: plainEmails = [],
   recipients: recipientOptions,
   viewDealUrl,
+  mayCancelSigned = false,
 }: {
   quoteId: string;
   status: QuoteStatus;
+  /** Whether this viewer may cancel a SIGNED quote (which cancels its booking). The server decides again. */
+  mayCancelSigned?: boolean;
   /** Every email address on file for this quote's customer — Part 17-19. */
   emails?: string[];
   /** Customer-email privacy: the same list as opaque ids + the label the viewer may see (masked until revealed). Preferred over `emails`; the server resolves the ids. */
@@ -97,6 +101,17 @@ export function QuoteActions({
     router.refresh();
   }
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+
+  async function handleReplaceLink() {
+    try {
+      await replaceQuoteLink(quoteId);
+    } catch (err) {
+      return { error: safeActionMessage(err, "Could not replace the link.") };
+    }
+    toast.success("New quote link created. The old one no longer works.");
+    router.refresh();
+  }
 
   function copyLink() {
     navigator.clipboard.writeText(viewDealUrl);
@@ -111,13 +126,27 @@ export function QuoteActions({
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         Copy Quote Link
       </Button>
-      {(status === "DRAFT" || status === "SENT" || status === "EXCHANGE_APPROVED") && (
+      <Button variant="outline" size="sm" onClick={() => setConfirmReplaceOpen(true)} disabled={isPending} className="gap-1.5">
+        <RefreshCw className="h-3.5 w-3.5" /> Replace Link
+      </Button>
+      <ConfirmDialog
+        open={confirmReplaceOpen}
+        onOpenChange={setConfirmReplaceOpen}
+        title="Replace the customer's link?"
+        description="The link the customer has now stops working at once. Send the quote again, or copy the new link and pass it on."
+        cancelLabel="Keep current link"
+        confirmLabel="Replace link"
+        onConfirm={handleReplaceLink}
+      />
+      {/* The same list the server enforces (lib/quote-send-rules.ts): a quote that was opened or viewed can still be resent; a signed, booked, charged, canceled or
+          in-review quote cannot. Resending does not change the quote's status. */}
+      {isQuoteSendable(status) && (
         <Button size="sm" onClick={handleSend} disabled={isPending} className="gap-1.5">
           {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
           {status === "EXCHANGE_APPROVED" ? "Send Exchange Proposal" : status === "DRAFT" ? "Send Quote" : "Resend Quote"}
         </Button>
       )}
-      {!NON_CANCELABLE_QUOTE_STATUSES.has(status) && (
+      {!NON_CANCELABLE_QUOTE_STATUSES.has(status) && (status !== "SIGNED" || mayCancelSigned) && (
         <Button variant="destructive" size="sm" onClick={() => setConfirmCancelOpen(true)} disabled={isPending} className="gap-1.5">
           <Ban className="h-3.5 w-3.5" /> Cancel Quote
         </Button>
@@ -126,7 +155,7 @@ export function QuoteActions({
         open={confirmCancelOpen}
         onOpenChange={setConfirmCancelOpen}
         title="Cancel this quote?"
-        description="The quote is marked canceled and the customer can no longer accept it. This cannot be undone."
+        description={status === "SIGNED" ? "This quote has been signed. The quote and its booking are both marked canceled; the signed form, passengers and payment records are kept. This cannot be undone." : "The quote is marked canceled and the customer can no longer accept it. This cannot be undone."}
         cancelLabel="Keep quote"
         confirmLabel="Cancel quote"
         onConfirm={handleCancel}

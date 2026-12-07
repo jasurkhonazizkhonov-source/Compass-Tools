@@ -15,6 +15,7 @@
 //      anything), which is exactly why this core had to be factored out
 //      from behind reassignContact's permission gate rather than reused
 //      as-is.
+import { safeErrorTag } from "@/lib/safe-error-log";
 import { prisma } from "@/lib/prisma";
 import { duplicateContactWhere } from "@/lib/contact-matching";
 import { sendContactReassignmentEmails } from "@/server/reassignment-email";
@@ -210,6 +211,6 @@ export async function recheckContactOwnershipMatch(contactId: string): Promise<v
       auditAction: "CONTACT_AUTO_REASSIGNED",
     });
   } catch (err) {
-    console.error(`recheckContactOwnershipMatch failed for contact ${contactId}:`, err);
+    console.error(`recheckContactOwnershipMatch failed for contact ${contactId} (${safeErrorTag(err)})`);
   }
 }

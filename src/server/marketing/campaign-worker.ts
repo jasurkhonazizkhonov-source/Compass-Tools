@@ -15,8 +15,10 @@
 //     of concurrent workers, ticks or app instances can overshoot a limit: whoever holds the lock sees every earlier claim. The minute count includes messages
 //     still in flight (stamped at the claim); the daily count includes SENT rows and uncertain (UNKNOWN) ones, because an uncertain message may well have gone out.
 //     Hitting a provider limit backs the row off and stops the batch; it is never counted as a failure.
+//   * A deactivated sender's campaign is paused the same way, before anything is claimed.
 //   * A sender whose Gmail is disconnected pauses the campaign (nothing is lost, nothing is marked failed); fixing the connection and resuming continues it.
 import { prisma } from "@/lib/prisma";
+import { doNotEmail } from "@/server/sequence-recipients";
 import { safeErrorTag } from "@/lib/safe-error-log";
 import { sendEmail } from "@/server/email/service";
 import { buildMarketingCampaignEmail } from "@/server/email/templates";
@@ -110,8 +112,9 @@ async function processCampaign(campaignId: string, now: Date, tick: WorkerTick):
     });
     if (batch.length > 0) {
       const company = await getCompanyForAccountId(senderId);
-      const sender = await prisma.account.findUnique({ where: { id: senderId }, select: { id: true, fullName: true, email: true } });
-      if (!sender) {
+      const sender = await prisma.account.findUnique({ where: { id: senderId }, select: { id: true, fullName: true, email: true, status: true } });
+      // A deactivated account sends nothing: the campaign is paused as it stands (nothing is marked failed) until somebody resumes it.
+      if (!sender || sender.status === "INACTIVE") {
         await pauseCampaign(campaign.id, now, tick);
         return;
       }
@@ -127,7 +130,9 @@ async function processCampaign(campaignId: string, now: Date, tick: WorkerTick):
 
         // Suppression is judged now, at send time, from the subscriber's CURRENT status (re-read after the claim, not the copy read when the batch was selected).
         const current = (await prisma.subscriber.findUnique({ where: { id: row.subscriber.id }, select: { status: true } }))?.status ?? "UNSUBSCRIBED";
-        if (current !== "SUBSCRIBED") {
+        // An opt-out recorded for the same address in another letter case counts as well.
+        const optedOut = current === "SUBSCRIBED" && (await doNotEmail(campaign.companyId, [row.subscriber.email])).size > 0;
+        if (current !== "SUBSCRIBED" || optedOut) {
           await prisma.marketingCampaignSend.update({ where: { id: row.id }, data: { status: current === "SUPPRESSED" ? "SKIPPED_SUPPRESSED" : "SKIPPED_UNSUBSCRIBED" } });
           tick.skipped++;
           continue;

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { formatDistanceToNow } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import { Bell, CheckCheck, AlertTriangle, Clock, UserPlus, UserMinus, Eye, Mail, Inbox, HeartPulse } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -90,7 +90,7 @@ export function NotificationBell({ accountId }: { accountId: string | undefined 
         >
           <Bell className="h-4.5 w-4.5" />
           {unreadCount > 0 && (
-            <Badge aria-hidden="true" className="absolute -top-1 -right-1 h-4.5 min-w-4.5 px-1 justify-center text-[10px] rounded-full bg-destructive text-destructive-foreground border-0">
+            <Badge aria-hidden="true" className="absolute -top-1 -right-1 h-4.5 min-w-4.5 px-1 justify-center text-[10px] rounded-full bg-destructive text-white dark:text-black border-0">
               {unreadCount > 9 ? "9+" : unreadCount}
             </Badge>
           )}
@@ -100,13 +100,12 @@ export function NotificationBell({ accountId }: { accountId: string | undefined 
         <div className="flex items-center justify-between px-2 py-1">
           <DropdownMenuLabel className="p-0 text-xs text-muted-foreground">Notifications</DropdownMenuLabel>
           {unreadCount > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 gap-1 text-xs"
+            // A menu item (not a bare button): a menu may only contain menu items, and this way the arrow keys reach it too.
+            <DropdownMenuItem
+              className="h-6 gap-1 px-2 text-xs font-medium"
               disabled={isPending}
-              onClick={(e) => {
-                e.preventDefault();
+              onSelect={(e) => {
+                e.preventDefault(); // keep the menu open
                 startTransition(async () => {
                   await markAllNotificationsRead();
                   setItems((prev) => prev.map((i) => ({ ...i, readAt: i.readAt ?? new Date() })));
@@ -115,12 +114,15 @@ export function NotificationBell({ accountId }: { accountId: string | undefined 
               }}
             >
               <CheckCheck className="h-3 w-3" /> Mark all read
-            </Button>
+            </DropdownMenuItem>
           )}
         </div>
         <DropdownMenuSeparator />
         {items.length === 0 ? (
-          <p className="px-2 py-6 text-center text-xs text-muted-foreground">No notifications yet.</p>
+          // A menu must contain menu items, so the empty state is one (disabled, but at full contrast).
+          <DropdownMenuItem disabled className="justify-center px-2 py-6 text-center text-xs text-muted-foreground data-[disabled]:opacity-100">
+            No notifications yet.
+          </DropdownMenuItem>
         ) : (
           items.map((n) => (
             <DropdownMenuItem
@@ -148,7 +150,7 @@ export function NotificationBell({ accountId }: { accountId: string | undefined 
               <div className="min-w-0 flex-1">
                 <p className={cn("text-sm leading-snug", !n.readAt && "font-medium")}>{n.title}</p>
                 {n.body && <p className="text-xs text-muted-foreground">{n.body}</p>}
-                <p className="text-[11px] text-muted-foreground mt-0.5">{formatDistanceToNow(n.createdAt, { addSuffix: true })}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">{formatCrmDateTime(n.createdAt)}</p>
               </div>
               {!n.readAt && <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0 mt-1.5" />}
             </DropdownMenuItem>

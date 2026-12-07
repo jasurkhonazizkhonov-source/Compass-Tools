@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { formatDistanceToNow } from "date-fns";
+import { formatCrmDateTime } from "@/lib/relative-time";
 import {
   Users,
   UserPlus,
@@ -211,7 +211,7 @@ export default async function DashboardPage() {
                         )}
                       </p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {a.actor?.fullName ?? "System"} · {formatDistanceToNow(a.createdAt, { addSuffix: true })}
+                        {a.actor?.fullName ?? "System"} · {formatCrmDateTime(a.createdAt)}
                       </p>
                     </div>
                   </li>
@@ -245,7 +245,7 @@ export default async function DashboardPage() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="text-xs text-muted-foreground">
-                          {t.dueAt && formatDistanceToNow(t.dueAt, { addSuffix: true })}
+                          {t.dueAt && formatCrmDateTime(t.dueAt)}
                         </span>
                         {t.lead && (
                           <Link href={`/leads/${t.lead.id}`} aria-label={`Open the lead for task: ${t.title}`} className="-m-2 inline-flex p-2">

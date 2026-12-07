@@ -49,15 +49,15 @@ const fakePrismaClient: any = {
           return contacts.get(where.id) ?? null;
         }
         // Email conditions may be a plain string OR a Prisma
-        // {equals, mode: "insensitive"} filter object (see
+        // {in: [value], mode: "insensitive"} filter object (see
         // lib/contact-matching.ts) — this extracts the comparable string
         // and whether the comparison should be case-insensitive either way.
         const emailMatch = (value: string | null, cond: unknown): boolean => {
           if (value == null) return false;
           if (typeof cond === "string") return value === cond;
-          const filter = cond as { equals?: string; mode?: string };
-          if (filter.mode === "insensitive") return value.toLowerCase() === (filter.equals ?? "").toLowerCase();
-          return value === filter.equals;
+          const filter = cond as { in: string[]; mode?: string };
+          if (filter.mode === "insensitive") return filter.in.some((x) => x.toLowerCase() === value.toLowerCase());
+          return filter.in.includes(value);
         };
         for (const contact of contacts.values()) {
           const matches = (where.OR ?? []).some((cond) => {

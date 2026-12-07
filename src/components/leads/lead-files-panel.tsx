@@ -27,6 +27,7 @@ import {
   requestLeadAttachmentUpload,
   updateLeadAttachmentDescription,
 } from "@/server/actions/lead-attachments";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export type LeadFileRow = {
   id: string;
@@ -239,7 +240,7 @@ export function LeadFilesPanel({
       setPhase("idle");
       setProgress(0);
       if (!cancelled) {
-        setError(err instanceof UploadTransportError ? transportMessage(err) : err instanceof Error ? err.message : "The upload didn't go through. Please try again.");
+        setError(err instanceof UploadTransportError ? transportMessage(err) : safeActionMessage(err, "The upload didn't go through. Please try again."));
       }
     } finally {
       abortRef.current = null;

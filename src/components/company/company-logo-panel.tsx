@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/crm/confirm-dialog";
 import { safeActionMessage } from "@/lib/safe-action-message";
 import { Badge } from "@/components/ui/badge";
 import { uploadCompanyLogo, removeCompanyLogo } from "@/server/actions/company";
+import { MAX_LOGO_FILE_BYTES } from "@/lib/logo-limits";
 import type { LogoProcessingStatus } from "@/generated/prisma/client";
 
 const STATUS_META: Record<LogoProcessingStatus, { label: string; variant: "default" | "outline" | "destructive" }> = {
@@ -34,6 +35,12 @@ export function CompanyLogoPanel({
 
   const onFileChange = (file: File | null) => {
     if (!file) return;
+    // Said here too: the server cannot answer a request above its size limit with a readable message.
+    if (file.size > MAX_LOGO_FILE_BYTES) {
+      toast.error(`The logo file is too large (max ${MAX_LOGO_FILE_BYTES / 1024 / 1024}MB).`);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setPreviewUrl(URL.createObjectURL(file));
 
     const formData = new FormData();
@@ -104,7 +111,7 @@ export function CompanyLogoPanel({
         )}
       </div>
       <p className="text-xs text-muted-foreground max-w-md">
-        PNG, JPEG, WEBP, or GIF, up to 8MB. Automatically resized for email, the booking page, and compact UI use. A
+        PNG, JPEG, WEBP, or GIF, up to 4MB. Automatically resized for email, the booking page, and compact UI use. A
         flat background is removed automatically when it can be done safely — your logo&apos;s colors, text, and
         proportions are never altered, and the original upload is always kept as a fallback.
       </p>

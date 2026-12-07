@@ -33,7 +33,7 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     subscriber: {
-      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
       upsert: vi.fn(async ({ create }: { create: { email: string } }) => {
         subscribed.push(create.email);
         return { id: "sub-1", ...create };

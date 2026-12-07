@@ -112,7 +112,10 @@ describe("compose.yaml: the IP-geolocation database", () => {
     expect(job).toMatch(/restart: "no"/);
     expect(job).toMatch(/networks: \[egress\]/);
     expect(job).not.toMatch(/networks:s*[[^]]*(data|web|website_api)/); // never on the database, tunnel or website network
-    expect(uncommented(job)).not.toMatch(/DATABASE_URL|SECRET|PASSWORD|TOKEN|KEY|uploads|UPLOADS/);
+    // The one exception: the MaxMind download credentials (docs/GEOIP.md), empty unless the operator sets them, and given to this job only.
+    const withoutMaxMind = uncommented(job).replace(/^ {6}MAXMIND_(ACCOUNT_ID|LICENSE_KEY|DATABASE_URL): \$\{MAXMIND_\w+:-\}$/gm, "");
+    expect(withoutMaxMind).not.toMatch(/DATABASE_URL|SECRET|PASSWORD|TOKEN|KEY|uploads|UPLOADS/);
+    for (const other of ["app", "db", "cloudflared", "cvv-cleanup", "tools"]) expect(service(other), other).not.toMatch(/MAXMIND_/);
     expect(job).toMatch(/no-new-privileges|<<: \*hardening/);
     // the volume is writable here (this is the only writer) and mounted nowhere else writable
     expect(job).toMatch(/source: geoip_data\s*\n\s+target: \/var\/lib\/compass-tools\/geoip\s*\n(?!\s+read_only)/);

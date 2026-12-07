@@ -11,7 +11,7 @@ export function isOnline(lastSeenAt: Date | null): boolean {
 export function OnlineIndicator({ lastSeenAt }: { lastSeenAt: Date | null }) {
   const online = isOnline(lastSeenAt);
   return (
-    <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", online ? "text-success" : "text-muted-foreground")}>
+    <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", online ? "text-[oklch(0.5_0.12_155)] dark:text-success" : "text-muted-foreground")}>
       {online ? <Circle className="h-2 w-2 fill-current" /> : <CircleOff className="h-2.5 w-2.5" />}
       {online ? "Online" : "Offline"}
     </span>

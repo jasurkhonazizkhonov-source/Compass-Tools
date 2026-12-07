@@ -9,7 +9,8 @@
 #
 # --replace: stops the website, MOVES the current upload files aside into a folder inside the upload directory (".before-restore-<time>" -
 # nothing is deleted; remove it yourself once you are satisfied), unpacks the archive as the application user with private permissions,
-# starts the website and runs the database-vs-disk comparison. It asks you to type RESTORE first.
+# starts the website and runs the database-vs-disk comparison. It asks you to type RESTORE first. If any step after the website was
+# stopped fails or the script is interrupted, it prints how to put the previous files back; nothing is deleted.
 #
 # Restore the DATABASE from the same day first (deploy/restore-db.sh): the records say which files should exist, and the comparison at the end
 # (scripts/attachments-reconcile.ts) tells you whether the two agree. Encrypted (.age) archives must be decrypted first.
@@ -45,8 +46,36 @@ read -r typed
 # The installed version must be read BEFORE the app is stopped (and the restart below must use the same one).
 require_app_version
 
+# From here until the website is running again, any failure or interruption prints the way back.
+aside=""
+progress="stopping"
+recovery_steps() {
+  local status=$? stamp
+  trap - EXIT
+  set +e
+  trap '' INT TERM HUP PIPE
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  red "THE RESTORE DID NOT FINISH (while $progress). Nothing was deleted. The website may still be stopped."
+  if [ -n "$aside" ]; then
+    yellow "The files that were live before are in $aside (inside the upload directory). To put them back - what the restore had unpacked is moved aside, not deleted:"
+    printf "  bash deploy/compose.sh run --rm --no-deps --entrypoint sh app -c 'cd %s && k=.before-restore-failed-%s && mkdir \"\$k\" && for e in * .tmp; do [ ! -e \"\$e\" ] || mv \"\$e\" \"\$k\"/; done && for e in %s/* %s/.tmp; do [ ! -e \"\$e\" ] || mv \"\$e\" .; done'\n" "$UPLOADS_CONTAINER_DIR" "$stamp" "$aside" "$aside"
+  elif [ "$progress" = "moving the current files aside" ]; then
+    yellow "Some files may already be in a .before-restore-<time> folder inside the upload directory. List it, and move its contents back one level:"
+    printf '  bash deploy/compose.sh run --rm --no-deps --entrypoint ls app -la %s\n' "$UPLOADS_CONTAINER_DIR"
+  else
+    yellow "The upload files were not touched."
+  fi
+  yellow "Then start the website:"
+  printf '  bash deploy/compose.sh up -d app cvv-cleanup cloudflared\n'
+  [ "$status" = "0" ] && status=1
+  exit "$status"
+}
+trap recovery_steps EXIT
+trap 'exit 130' INT TERM HUP
+
 step "Stopping the website"
 dc stop cloudflared cvv-cleanup app
+progress="moving the current files aside"
 
 step "Moving the current files aside"
 aside="$(in_uploads_container sh -c '
@@ -63,6 +92,7 @@ aside="$(in_uploads_container sh -c '
 ')"
 echo "Previous files kept in: $aside (inside the upload directory)"
 
+progress="unpacking the archive"
 step "Unpacking as the application user, with private permissions"
 gzip -dc "$FILE" | in_uploads_container sh -c '
   set -e
@@ -73,9 +103,11 @@ gzip -dc "$FILE" | in_uploads_container sh -c '
 '
 green "Files restored."
 
+progress="starting the website"
 step "Starting the website"
 dc up -d app cvv-cleanup cloudflared
-wait_healthy app
+( wait_healthy app )
+trap - EXIT INT TERM HUP
 
 step "Comparing the database records with the files"
 if docker image inspect "compass-tools-tools:$APP_VERSION" >/dev/null 2>&1; then

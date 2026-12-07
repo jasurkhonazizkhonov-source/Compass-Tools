@@ -14,6 +14,7 @@
 // see them, but still show the relevant Company's own logo where useful.
 
 import { maskIp } from "@/server/security/ip-encryption";
+import { formatBirthDate, genderAsProvided, NOT_PROVIDED, PASSENGER_TYPE_LABELS } from "@/lib/passenger-display";
 import { describeLeadFlexibility } from "@/lib/date-flexibility";
 import { sanitizeCampaignHtml } from "@/server/email/sanitize-campaign-html";
 import { PRODUCT_NAME, type ResolvedCompanyBranding } from "@/lib/company-config";
@@ -362,7 +363,7 @@ function renderEmailCard(params: {
         <span style="color:#6b7280; font-size:12px; margin-left:8px;">Internal CRM Notification</span>
       </td>`
     : `<td style="background:${EMAIL_TOKENS.cardBackground}; padding:24px 32px 22px; border-bottom:3px solid ${company.brandColor};">
-        ${company.logoEmailUrl ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="180" height="76" style="display:block; width:180px; height:76px; object-fit:contain; object-position:left; border:0;" />` : `<span style="font-size:19px; font-weight:700; color:${EMAIL_TOKENS.text}; letter-spacing:-0.01em;">${escapeHtml(company.name)}</span>`}
+        ${company.logoEmailUrl ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="161" height="68" style="display:block; width:161px; height:68px; object-fit:contain; object-position:left; border:0;" />` : `<span style="font-size:19px; font-weight:700; color:${EMAIL_TOKENS.text}; letter-spacing:-0.01em;">${escapeHtml(company.name)}</span>`}
       </td>`;
 
   // Pass 15 §18/§19 — every email this app sends was previously a bare
@@ -522,7 +523,12 @@ function ctaButton(url: string, label: string, brandColor: string): string {
 // pattern.
 type CancellationBannerState = "scheduled" | "cancelled";
 
-function renderSegmentRow(seg: EmailSegment, cancellationState?: CancellationBannerState | false, isNonstop?: boolean): string {
+/** The four cabin names inside an already-escaped cabin label, made bold. Only the word itself: same size, font and colour, and the text is never changed. */
+function emphasizeCabinWords(escapedCabin: string): string {
+  return escapedCabin.replace(/\b(premium[ _]economy|economy|business|first)\b/gi, '<strong style="font-weight:700;">$1</strong>');
+}
+
+function renderSegmentRow(seg: EmailSegment, cancellationState?: CancellationBannerState | false, isNonstop?: boolean, boldCabin?: boolean): string {
   const isCancelled = !!cancellationState;
   // Airline name/code, aircraft, operating-carrier name, and city names can
   // all trace back to raw pasted GDS text (airlineCodeRaw/aircraftRaw/
@@ -535,6 +541,7 @@ function renderSegmentRow(seg: EmailSegment, cancellationState?: CancellationBan
   const operatingCarrierLabel = seg.operatingCarrierLabel ? escapeHtml(seg.operatingCarrierLabel) : null;
   const departureCity = escapeHtml(seg.departureCity);
   const arrivalCity = escapeHtml(seg.arrivalCity);
+  const cabin = boldCabin ? emphasizeCabinWords(escapeHtml(seg.cabin)) : escapeHtml(seg.cabin);
 
   const logo = seg.airlineLogoUrl
     ? `<img src="${seg.airlineLogoUrl}" width="28" height="28" alt="${airlineName}" style="display:block; border-radius:4px; border:1px solid #e5e7eb;" />`
@@ -583,8 +590,8 @@ function renderSegmentRow(seg: EmailSegment, cancellationState?: CancellationBan
               <strong>${airlineName}</strong> <span style="color:#6b7280;">${airlineCode} ${escapeHtml(seg.flightNumber)}</span>
               ${operatingCarrierLabel ? `<br/><span style="font-size:11px; color:#6b7280;">${operatingCarrierLabel}</span>` : ""}
             </td>
-            <td align="right" style="font-size:11px; color:#6b7280; white-space:nowrap;">
-              ${isNonstop ? `<span style="display:inline-block; padding:1px 7px; margin-right:6px; border-radius:999px; background:#ecfdf5; color:#15803d; font-size:10px; font-weight:700; letter-spacing:0.03em; text-transform:uppercase;">Nonstop</span>` : ""}${seg.cabin}${aircraft ? ` · ${aircraft}` : ""}
+            <td align="right" style="font-size:11px; color:#6b7280;">
+              ${isNonstop ? `<span style="display:inline-block; white-space:nowrap; padding:1px 7px; margin-right:6px; border-radius:999px; background:#ecfdf5; color:#15803d; font-size:10px; font-weight:700; letter-spacing:0.03em; text-transform:uppercase;">Nonstop</span>` : ""}${cabin}${aircraft ? ` · ${aircraft}` : ""}
             </td>
           </tr>
         </table>
@@ -696,7 +703,7 @@ function groupSegmentsByLeg(segments: EmailSegment[]): EmailSegment[][] {
  * empty) for every ordinary itinerary render — zero effect on any existing
  * caller.
  */
-export function renderItineraryHtml(segments: EmailSegment[], cancelledSegmentIds?: Set<string>, cancellationState: CancellationBannerState = "cancelled", brandColor = "#111827"): string {
+export function renderItineraryHtml(segments: EmailSegment[], cancelledSegmentIds?: Set<string>, cancellationState: CancellationBannerState = "cancelled", brandColor = "#111827", options: { boldCabin?: boolean } = {}): string {
   const groups = groupSegmentsByLeg(segments);
   const isMultiLeg = groups.length > 1;
 
@@ -727,7 +734,7 @@ export function renderItineraryHtml(segments: EmailSegment[], cancelledSegmentId
           const isCancelled = !!(seg.id && cancelledSegmentIds?.has(seg.id));
           return (
             (prev && connectionMinutes != null && connectionMinutes >= 0 ? renderLayoverRow(prev.arrivalCity, connectionMinutes) : "") +
-            renderSegmentRow(seg, isCancelled ? cancellationState : false, group.length === 1)
+            renderSegmentRow(seg, isCancelled ? cancellationState : false, group.length === 1, options.boldCabin)
           );
         })
         .join("");
@@ -852,11 +859,11 @@ export function buildQuoteEmail(params: {
       isExchange
         ? `
     <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:${params.company.brandColor}; text-transform:uppercase;">Proposed Exchange Itinerary</p>
-    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor)}
+    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor, { boldCabin: true })}
     `
         : `
     <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Flight Itinerary</p>
-    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor)}
+    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor, { boldCabin: true })}
     `
     }
 
@@ -865,9 +872,13 @@ export function buildQuoteEmail(params: {
 
     ${ctaButton(params.viewDealUrl, "View Deal", params.company.brandColor)}
 
-    <p style="margin:16px 0 0; font-size:12px; color:#6b7280; line-height:1.6; text-align:center;">
+    ${
+      isExchange
+        ? `<p style="margin:16px 0 0; font-size:12px; color:#6b7280; line-height:1.6; text-align:center;">
       This link is unique to you — please don't forward this email.<br />Questions? Just reply and ${escapeHtml(params.agentFullName.split(" ")[0])} will help.
-    </p>
+    </p>`
+        : ""
+    }
     ${params.trackingPixelUrl ? `<img src="${params.trackingPixelUrl}" width="1" height="1" alt="" style="display:block; border:0; width:1px; height:1px;" />` : ""}
   `, params.company, params.agent, { preheader });
   return { subject, html };
@@ -925,7 +936,7 @@ export function buildCancellationScheduledEmail(params: {
     </table>
 
     <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Your Itinerary</p>
-    ${renderItineraryHtml(params.segments, params.cancelledSegmentIds, "scheduled", params.company.brandColor)}
+    ${renderItineraryHtml(params.segments, params.cancelledSegmentIds, "scheduled", params.company.brandColor, { boldCabin: true })}
 
     ${ctaButton(params.viewDealUrl, "Review & Confirm Cancellation", params.company.brandColor)}
 
@@ -982,7 +993,7 @@ export function buildCancellationConfirmedEmail(params: {
     </table>
 
     <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Your Itinerary</p>
-    ${renderItineraryHtml(params.segments, params.cancelledSegmentIds, undefined, params.company.brandColor)}
+    ${renderItineraryHtml(params.segments, params.cancelledSegmentIds, undefined, params.company.brandColor, { boldCabin: true })}
 
     <p style="margin:16px 0 0; font-size:12px; color:#6b7280; line-height:1.6; text-align:center;">
       Questions? Just reply and ${escapeHtml(params.agentFullName.split(" ")[0])} will help.
@@ -1027,7 +1038,7 @@ export function buildTaskReminderEmail(params: {
     : null;
 
   const html = internalWrapper(`
-    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="96" height="40" style="display:block; width:96px; height:40px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />` : ""}
+    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="86" height="36" style="display:block; width:86px; height:36px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />` : ""}
 
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:18px;">
       <tr>
@@ -1092,17 +1103,29 @@ function renderContactCard(name: string, email: string, phone: string): string {
   </table>`;
 }
 
-function renderPassengerCards(passengers: Array<{ firstName: string; middleName: string | null; lastName: string; dateOfBirth: Date | null; type: "ADULT" | "CHILD" | "INFANT" }>): string {
-  const typeLabel: Record<(typeof passengers)[number]["type"], string> = { ADULT: "Adult", CHILD: "Child", INFANT: "Infant" };
+export type EmailPassenger = {
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  gender: string | null;
+  dateOfBirth: Date | null;
+  type: "ADULT" | "CHILD" | "INFANT";
+};
+
+// The name fields are shown one by one, exactly as submitted (never split or joined by guesswork), and escaped: they are typed by whoever holds the booking link.
+function renderPassengerCards(passengers: EmailPassenger[]): string {
+  const row = (label: string, value: string) =>
+    `<tr><td style="padding:2px 12px 0 0; font-size:12px; color:#6b7280; white-space:nowrap; vertical-align:top;">${label}</td><td style="padding:2px 0 0; font-size:13px; font-weight:600; color:#111827; word-break:break-word; overflow-wrap:anywhere;">${escapeHtml(value)}</td></tr>`;
   return passengers
     .map(
       (p, i) => `
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb; border-radius:10px; margin-bottom:8px;">
         <tr>
           <td style="padding:12px 16px;">
-            <p style="margin:0; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Passenger ${i + 1}</p>
-            <p style="margin:3px 0 0; font-size:14px; font-weight:600; color:#111827;">${p.firstName}${p.middleName ? ` ${p.middleName}` : ""} ${p.lastName}</p>
-            <p style="margin:2px 0 0; font-size:12px; color:#6b7280;">${typeLabel[p.type]}${p.dateOfBirth ? ` · DOB ${p.dateOfBirth.toLocaleDateString("en-US", { timeZone: "UTC" })}` : ""}</p>
+            <p style="margin:0 0 4px; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Passenger ${i + 1} · ${PASSENGER_TYPE_LABELS[p.type]}</p>
+            <table role="presentation" cellpadding="0" cellspacing="0">
+              ${row("First name", p.firstName)}${p.middleName?.trim() ? row("Middle name", p.middleName) : ""}${row("Last name", p.lastName)}${row("Gender", genderAsProvided(p.gender))}${row("Date of birth", formatBirthDate(p.dateOfBirth) ?? NOT_PROVIDED)}
+            </table>
           </td>
         </tr>
       </table>`
@@ -1176,7 +1199,7 @@ export function buildBookingConfirmationEmail(params: {
   pricing: EmailPricing;
   paymentMethods: EmailPaymentMethod[];
   paymentPaid: boolean;
-  passengers: Array<{ firstName: string; middleName: string | null; lastName: string; dateOfBirth: Date | null; type: "ADULT" | "CHILD" | "INFANT" }>;
+  passengers: EmailPassenger[];
   contactName: string;
   contactEmail: string;
   contactPhone: string;
@@ -1426,7 +1449,7 @@ export function buildBookingSignedNotificationEmail(params: {
   signedAt: Date;
   ipAddress: string | null;
   segments: EmailSegment[];
-  passengers: Array<{ firstName: string; middleName: string | null; lastName: string; dateOfBirth: Date | null; type: "ADULT" | "CHILD" | "INFANT" }>;
+  passengers: EmailPassenger[];
   pricing: EmailPricing;
   paymentMethods: EmailPaymentMethod[];
   paymentPaid: boolean;
@@ -1436,7 +1459,7 @@ export function buildBookingSignedNotificationEmail(params: {
   const subject = `Booking Form Signed — ${params.bookingReference}`;
 
   const html = internalWrapper(`
-    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="110" height="46" style="display:block; width:110px; height:46px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />` : ""}
+    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="98" height="41" style="display:block; width:98px; height:41px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />` : ""}
 
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:14px;">
       <tr>
@@ -1731,7 +1754,7 @@ function newRequestBadge(label: string, background: string, color: string): stri
  */
 function internalCompanyMark(company: ResolvedCompanyBranding): string {
   return company.logoEmailUrl
-    ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="110" height="46" style="display:block; width:110px; height:46px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />`
+    ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="98" height="41" style="display:block; width:98px; height:41px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />`
     : `<p style="margin:0 0 18px; font-size:16px; font-weight:700; color:${EMAIL_TOKENS.text}; letter-spacing:-0.01em;">${escapeHtml(company.name)}</p>`;
 }
 

@@ -8,6 +8,7 @@ import { bookingVisibilityWhere } from "@/server/visibility";
 import { requireRecentLogin, RECENT_LOGIN_WINDOW_MS } from "@/server/security/privileged-access";
 import { getClientIp } from "@/lib/request-ip";
 import { checkAccountRateLimit, RATE_LIMITS } from "@/server/security/rate-limit";
+import { requireIdArgs } from "@/server/action-args";
 
 const GENERIC_DENIAL = "You are not authorized to reveal this booking's submission IP";
 
@@ -27,6 +28,12 @@ const GENERIC_DENIAL = "You are not authorized to reveal this booking's submissi
  * (older bookings, or a deployment without a trusted edge) — never invented.
  */
 export type BookingIpLocation = {
+  postalCode: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyRadiusKm: number | null;
+  /** What the local database lookup answered; null for events captured before this was recorded. */
+  geoStatus: string | null;
   city: string | null;
   region: string | null;
   country: string | null;
@@ -105,6 +112,7 @@ async function auditBookingIpAccess(params: {
  * authorized deletion an administrator performs), never automatically.
  */
 export async function revealBookingIp(bookingId: string): Promise<BookingIpRevealResult> {
+  requireIdArgs(bookingId);
   const actor = await getCurrentAccount();
 
   if (!actor || actor.status !== "ACTIVE") {
@@ -147,9 +155,13 @@ export async function revealBookingIp(bookingId: string): Promise<BookingIpRevea
   const capture = await prisma.ipCapture.findFirst({
     where: { bookingId, softDeletedAt: null, formType: { in: ["NEW_BOOKING", "EXCHANGE_BOOKING"] } },
     orderBy: [{ capturedAt: "asc" }, { id: "asc" }],
-    select: { ipVersion: true, capturedAt: true, geoCity: true, geoRegion: true, geoCountry: true, geoCountryCode: true, geoTimeZone: true, geoSource: true },
+    select: {
+      ipVersion: true, capturedAt: true, geoCity: true, geoRegion: true, geoCountry: true, geoCountryCode: true, geoTimeZone: true, geoSource: true,
+      geoPostalCode: true, geoLatitude: true, geoLongitude: true, geoAccuracyKm: true, geoStatus: true,
+    },
   });
-  const hasGeo = !!capture && !!(capture.geoCity || capture.geoRegion || capture.geoCountry || capture.geoCountryCode || capture.geoTimeZone);
+  // A recorded lookup outcome with no place is still returned, so the screen can say why the location is unavailable.
+  const hasGeo = !!capture && !!(capture.geoCity || capture.geoRegion || capture.geoCountry || capture.geoCountryCode || capture.geoTimeZone || capture.geoStatus);
   const ip = booking.signature?.ipAddress ?? null;
 
   return {
@@ -158,7 +170,10 @@ export async function revealBookingIp(bookingId: string): Promise<BookingIpRevea
     ipVersion: ip ? (ip.includes(":") ? "v6" : "v4") : null,
     signedAt: booking.signature?.signedAt ?? capture?.capturedAt ?? null,
     location: hasGeo
-      ? { city: capture!.geoCity, region: capture!.geoRegion, country: capture!.geoCountry, countryCode: capture!.geoCountryCode, timeZone: capture!.geoTimeZone, source: capture!.geoSource }
+      ? {
+          city: capture!.geoCity, region: capture!.geoRegion, country: capture!.geoCountry, countryCode: capture!.geoCountryCode, timeZone: capture!.geoTimeZone, source: capture!.geoSource,
+          postalCode: capture!.geoPostalCode, latitude: capture!.geoLatitude, longitude: capture!.geoLongitude, accuracyRadiusKm: capture!.geoAccuracyKm, geoStatus: capture!.geoStatus,
+        }
       : null,
   };
 }

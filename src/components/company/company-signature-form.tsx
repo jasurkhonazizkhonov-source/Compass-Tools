@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { updateCompanySignature } from "@/server/actions/company";
 import { resolveSignature, SIGNATURE_VARIABLES } from "@/lib/email-signature";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export function CompanySignatureForm({
   initialTemplate,
@@ -38,7 +39,7 @@ export function CompanySignatureForm({
         await updateCompanySignature({ signatureTemplate: template });
         toast.success("Email signature saved");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to save signature");
+        toast.error(safeActionMessage(err, "Failed to save signature"));
       }
     });
   };

@@ -6,6 +6,7 @@ import { getFailedSignInPage } from "@/server/queries/failed-signins";
 import { FailedSignInsView } from "@/components/failed-signins/failed-signins-view";
 import { PaginationControls } from "@/components/crm/pagination-controls";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
+import { cleanSearchParams, resolvePage } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +20,8 @@ const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : u
 export default async function FailedSignInsPage({ searchParams }: { searchParams: SearchParams }) {
   const current = await getCurrentAccount();
   if (!canViewFailedSignIns(current?.role)) notFound();
-  const sp = await searchParams;
-  const page = sp.page ? Number(sp.page) : 1;
+  const sp = cleanSearchParams(await searchParams);
+  const page = resolvePage(sp.page);
   const pageSize = sp.pageSize ? Number(one(sp.pageSize)) : undefined;
   const filters = { q: one(sp.q), from: one(sp.from), to: one(sp.to), reason: one(sp.reason), method: one(sp.method), ip: one(sp.ip) };
   const data = await getFailedSignInPage({ companyId: current!.companyId, filters, page, pageSize });

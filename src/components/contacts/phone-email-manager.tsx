@@ -24,6 +24,7 @@ import {
   deleteContactPhone,
   deleteContactEmail,
 } from "@/server/actions/contacts";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 type PhoneRow = { id: string; number: string; type: string; isPrimary: boolean };
 type EmailRow = { id: string; email: string; type: string; isPrimary: boolean };
@@ -44,7 +45,7 @@ export function PhoneManager({ contactId, phones, leadId, readOnly = false }: { 
         setNewNumber("");
         setAdding(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to add phone number");
+        toast.error(safeActionMessage(err, "Failed to add phone number"));
       }
     });
   }
@@ -146,7 +147,7 @@ export function EmailManager({ contactId, emails, leadId, readOnly = false, mask
         setNewEmail("");
         setAdding(false);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to add email — check it's a valid address");
+        toast.error(safeActionMessage(err, "Failed to add email — check it's a valid address"));
       }
     });
   }

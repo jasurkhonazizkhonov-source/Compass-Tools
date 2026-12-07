@@ -9,7 +9,7 @@
 #   tools    builder + full dependencies: Prisma CLI migrations and operational scripts (tsx). Run on demand, never long-lived.
 #   runner   the production server: only the traced standalone output, non-root. THIS is the default (last) target.
 #
-# Build:   docker compose build app            (or: docker build --build-arg APP_BASE_URL=https://www.compass-tools.com -t compass-tools .)
+# Build:   docker compose build app            (or: docker build --build-arg APP_BASE_URL=https://compass-tools.com -t compass-tools .)
 #
 # SECRETS: none are needed, accepted or baked in. The only build argument is APP_BASE_URL, which is a PUBLIC origin. Every secret
 # (DATABASE_URL, CARD_ENCRYPTION_KEY, GOOGLE_CLIENT_SECRET, ...) reaches the container at RUN time from the protected .env file via
@@ -46,7 +46,7 @@ ENV NEXT_OUTPUT=standalone \
     NODE_OPTIONS=--max-old-space-size=3072
 RUN case "${APP_BASE_URL}" in \
       https://*) ;; \
-      *) echo "ERROR: build argument APP_BASE_URL must be the public https origin, e.g. https://www.compass-tools.com" >&2; exit 1 ;; \
+      *) echo "ERROR: build argument APP_BASE_URL must be the public https origin, e.g. https://compass-tools.com" >&2; exit 1 ;; \
     esac \
  && npx prisma generate \
  && npm run build \

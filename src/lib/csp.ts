@@ -54,13 +54,20 @@ const STYLE_ATTR = "style-src-attr 'unsafe-inline'";
  */
 export const SONNER_STYLE_HASH = "'sha256-StEaX+se6YS7pqjzrzMIA0KaX9zF/8zAhvQXZAe5epY='";
 
+/**
+ * The SHA-256 of the EMPTY string. Sonner appends its <style> element to the page before it fills it, so the browser checks the empty element too and, without
+ * this, reported a policy violation on every page view (found with a real browser, 2026-11-28; the stylesheet itself was applied). An empty style element
+ * can do nothing; anything later written into one is checked again against the hashes.
+ */
+export const EMPTY_STYLE_HASH = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='";
+
 export function buildBaseCsp(dev: boolean = process.env.NODE_ENV === "development"): string {
   return [
     ...common().slice(0, 1),
     `script-src 'self' 'unsafe-inline' https://accounts.google.com${dev ? " 'unsafe-eval'" : ""}`,
     // Style elements/stylesheets: this site's own files and Google's Sign-In button stylesheet only - no injected <style>. (The static marketing pages that use this policy
     // have no <style> element of their own; checked in a real browser, docs/CSP.md.)
-    `style-src 'self' ${SONNER_STYLE_HASH} https://accounts.google.com`,
+    `style-src 'self' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH} https://accounts.google.com`,
     STYLE_ATTR,
     ...common().slice(1),
   ].join("; ");
@@ -77,7 +84,7 @@ export function buildNonceCsp(nonce: string, dev = false, options: { googleSignI
     // Google's sign-in script adds an inline <style> to the page. It copies the nonce of its own <script> tag onto that element (verified in a real browser 2026-11-25), which is why
     // the sign-in page hands its nonce to that tag (components/layout/google-sign-in-button.tsx) and needs NO 'unsafe-inline' for styles. Without the nonce on the tag the button
     // renders as a giant logo with doubled text.
-    options.googleSignIn ? `style-src 'self' 'nonce-${nonce}' ${SONNER_STYLE_HASH} https://accounts.google.com` : `style-src 'self' 'nonce-${nonce}' ${SONNER_STYLE_HASH}`,
+    options.googleSignIn ? `style-src 'self' 'nonce-${nonce}' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH} https://accounts.google.com` : `style-src 'self' 'nonce-${nonce}' ${SONNER_STYLE_HASH} ${EMPTY_STYLE_HASH}`,
     STYLE_ATTR,
     ...common().slice(1),
   ].join("; ");

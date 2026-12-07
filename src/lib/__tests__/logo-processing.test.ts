@@ -61,4 +61,15 @@ describe("sharp is loaded lazily", () => {
       expect((await sharp(variant).metadata()).format).toBe("png");
     }
   });
+
+  it("refuses what is not an allowed picture: SVG (it can carry script), TIFF, unreadable bytes and pictures outside the size limits", async () => {
+    const sharp = (await import("sharp")).default;
+    const { validateLogoUpload } = await import("../logo-processing");
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><script>alert(1)</script><rect width="200" height="200"/></svg>');
+    const tiff = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#ffffff" } }).tiff().toBuffer();
+    for (const file of [svg, tiff]) expect(await validateLogoUpload(file)).toEqual({ ok: false, error: "Unsupported image format — please upload a PNG, JPEG, WEBP, or GIF." });
+    expect(await validateLogoUpload(Buffer.from("GIF89a not really"))).toMatchObject({ ok: false });
+    const tiny = await sharp({ create: { width: 16, height: 16, channels: 3, background: "#ffffff" } }).png().toBuffer();
+    expect(await validateLogoUpload(tiny)).toMatchObject({ ok: false, error: expect.stringMatching(/too small/) });
+  });
 });

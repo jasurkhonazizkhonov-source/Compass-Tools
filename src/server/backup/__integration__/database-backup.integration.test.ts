@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "pg";
-import { BACKUP_EXCLUDED_DATA, BackupError, buildPgEnvironment, createBackup, getBackupCapability, listStagedBackups, resolveStagedBackup, runTool, type BackupDeps } from "../database-backup";
+import { BACKUP_EXCLUDED_DATA, BackupError, buildPgEnvironment, createBackup, getBackupCapability, listStagedBackups, resolveStagedBackup, runTool, verifyArchive, type BackupDeps } from "../database-backup";
 
 // REAL-DATABASE proof of the backup AND of restoring it, with PostgreSQL's own pg_dump / pg_restore:
 //   1. a backup of a real database is created, verified, hashed and staged;
@@ -112,6 +112,26 @@ describe.skipIf(!enabled)("database backup and restore against a real PostgreSQL
     expect(r.stdout).not.toMatch(new RegExp(`\\sTABLE DATA public ${BACKUP_EXCLUDED_DATA}\\s`)); // ...its data is not
   });
 
+  it("a server that reports a Debian build of the same major version is accepted (the Docker deployment's database image)", async () => {
+    const real = await deps();
+    const cap = await getBackupCapability({
+      env: env(),
+      deps: { ...real, databaseFacts: async () => { const facts = await real.databaseFacts(); const major = facts.serverVersion.split(".")[0]; return { ...facts, serverVersion: `${major}.0 (Debian ${major}.0-1.pgdg12+2)` }; } },
+    });
+    expect(cap, JSON.stringify(cap)).toMatchObject({ available: true });
+  });
+
+  it("a cut-off dump is refused although its table of contents still lists; the complete dump passes", async () => {
+    await expect(verifyArchive(backupPath, { env: env() })).resolves.toBeUndefined();
+    const cut = path.join(root, "cut-off.dump");
+    const bytes = readFileSync(backupPath);
+    writeFileSync(cut, bytes.subarray(0, Math.floor(bytes.length * 0.7)));
+    expect(spawnSync(RESTORE!, ["--list", cut]).status).toBe(0); // the check that used to be the only one
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(verifyArchive(cut, { env: env() })).rejects.toMatchObject({ code: "VERIFY_FAILED" });
+    log.mockRestore();
+  }, 180_000);
+
   it("RESTORE: the backup restores into a NEW database, which matches the original table by table (rows), index, constraint and sequence, and Prisma accepts its schema as current", async () => {
     // exactly the procedure of the recovery guide: a new empty database, then pg_restore into it
     await admin.query(`CREATE DATABASE "${RESTORED_DB}" ENCODING 'UTF8' TEMPLATE template0`);
@@ -129,7 +149,8 @@ describe.skipIf(!enabled)("database backup and restore against a real PostgreSQL
       for (const t of tables) {
         const a = await source.query(`SELECT count(*)::int AS n FROM "${t}"`);
         const b = await target.query(`SELECT count(*)::int AS n FROM "${t}"`);
-        expect(b.rows[0].n, `rows in ${t}`).toBe(a.rows[0].n);
+        // the excluded table comes back empty by design, however many rows the live one holds
+        expect(b.rows[0].n, `rows in ${t}`).toBe(t === BACKUP_EXCLUDED_DATA ? 0 : a.rows[0].n);
       }
       // the migration history is intact (Prisma's own table)
       const history = (c: Client) => c.query(`SELECT migration_name, finished_at IS NOT NULL AS done FROM _prisma_migrations ORDER BY migration_name`);

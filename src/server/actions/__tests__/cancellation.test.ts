@@ -33,6 +33,7 @@ let currentActor: { id: string; role: string; companyId: string; fullName: strin
 let createdRequests: Array<Record<string, unknown>>;
 let notificationsCreated: Array<Record<string, unknown>>;
 let emailsSent: Array<Record<string, unknown>>;
+let sendAllowed: boolean;
 
 function segmentsFor(quoteId: string) {
   return (quotes.get(quoteId)?.segmentIds ?? []).map((id) => ({
@@ -137,6 +138,13 @@ const fakePrisma: Record<string, unknown> = {
       Object.assign(r, data);
       return r;
     }),
+    // Conditional, like the quote's: approve and disregard only apply to a request still in the status they read.
+    updateMany: vi.fn(async ({ where, data }: { where: { id: string; status?: string }; data: Partial<FakeRequest> }) => {
+      const r = requests.get(where.id);
+      if (!r || (where.status !== undefined && r.status !== where.status)) return { count: 0 };
+      Object.assign(r, data);
+      return { count: 1 };
+    }),
   },
   quoteStatusHistory: { create: vi.fn(async () => ({})) },
   account: { findMany: vi.fn(async () => []) },
@@ -167,6 +175,11 @@ fakePrisma.$transaction = vi.fn(async (arg: unknown) => {
 vi.mock("@/lib/prisma", () => ({ prisma: fakePrisma }));
 vi.mock("@/lib/dev-session", () => ({ getCurrentAccount: vi.fn(async () => currentActor) }));
 vi.mock("@/server/activity-log", () => ({ logActivity: vi.fn(async () => {}) }));
+// The per-account send limit needs a database counter; here it follows `sendAllowed`.
+vi.mock("@/server/security/rate-limit", async (original) => ({
+  ...(await original<typeof import("@/server/security/rate-limit")>()),
+  checkAccountRateLimit: vi.fn(async () => (sendAllowed ? { allowed: true } : { allowed: false, retryAfterSeconds: 300 })),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const fakeCompany = {
   name: "Compass Tools",
@@ -182,6 +195,7 @@ vi.mock("@/server/queries/company", () => ({
 }));
 vi.mock("@/lib/company-config", () => ({
   resolveBaseUrl: vi.fn(() => "https://app.example.com"),
+  buildPublicQuoteUrl: vi.fn((token: string) => `https://app.example.com/quote/${token}`),
 }));
 vi.mock("@/server/email/service", () => ({
   sendEmail: vi.fn(async (args: Record<string, unknown>) => {
@@ -202,6 +216,7 @@ vi.mock("@/server/security/ip-capture", () => ({
 }));
 
 beforeEach(() => {
+  sendAllowed = true;
   quotes = new Map([
     [
       "quote-charged",
@@ -650,5 +665,15 @@ describe("confirmCancellationByCustomer — public, token-based, idempotent (Par
       const result = await confirmCancellationByCustomer("token-charged", []);
       expect(result.alreadyConfirmed).toBe(false);
     });
+  });
+});
+
+describe("sendCancellationForm / resend — the per-account send limit", () => {
+  it.each(["sendCancellationForm", "resendCancellationForm"] as const)("%s sends nothing once the limit is used up", async (name) => {
+    currentActor = { id: "admin-1", role: "ADMIN", companyId: "company-1", fullName: "Admin One" };
+    sendAllowed = false;
+    const actions = await import("../cancellation");
+    await expect(actions[name]("any-request")).rejects.toThrow(/Too many emails sent/);
+    expect(emailsSent).toHaveLength(0);
   });
 });

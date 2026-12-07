@@ -42,7 +42,7 @@ afterEach(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const NO_LOCATION = { city: null, region: null, country: null, countryCode: null, timeZone: null, locationSource: null, locationResolvedAt: null };
+const NO_LOCATION = { city: null, region: null, country: null, countryCode: null, timeZone: null, locationSource: null, locationResolvedAt: null, postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null };
 
 describe("resolveSignInContext — behind Cloudflare (the case that used to show 'Location unavailable')", () => {
   beforeEach(() => {
@@ -74,17 +74,17 @@ describe("resolveSignInContext — behind Cloudflare (the case that used to show
 
   it("an address the database does not know keeps the IP and no location — nothing is invented", async () => {
     const ctx = await resolveSignInContext(new Headers({ "cf-connecting-ip": "203.0.200.1" }));
-    expect(ctx).toEqual({ ip: "203.0.200.1", ...NO_LOCATION });
+    expect(ctx).toEqual({ ip: "203.0.200.1", ...NO_LOCATION, geoStatus: "not-found" });
   });
 
   it("a forged X-Forwarded-For is ignored: only Cloudflare's own header is believed in this mode", async () => {
     const ctx = await resolveSignInContext(new Headers({ "x-forwarded-for": "203.0.113.9", "x-real-ip": "203.0.113.9", forwarded: "for=203.0.113.9" }));
-    expect(ctx).toEqual({ ip: null, ...NO_LOCATION });
+    expect(ctx).toEqual({ ip: null, ...NO_LOCATION, geoStatus: null }); // nothing was looked up
   });
 
   it("an internal address in the trusted header (a misconfigured hop) is neither stored nor geolocated", async () => {
     for (const internal of ["172.18.0.3", "10.0.0.7", "100.64.1.1", "::1"]) {
-      expect(await resolveSignInContext(new Headers({ "cf-connecting-ip": internal }))).toEqual({ ip: null, ...NO_LOCATION });
+      expect(await resolveSignInContext(new Headers({ "cf-connecting-ip": internal }))).toEqual({ ip: null, ...NO_LOCATION, geoStatus: null });
     }
   });
 
@@ -110,7 +110,7 @@ describe("resolveSignInContext — trust boundaries", () => {
   it("with NO trusted proxy nothing is geolocated, whatever the request claims (a forged header cannot pick a location)", async () => {
     delete process.env.TRUSTED_PROXY;
     const ctx = await resolveSignInContext(new Headers({ "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "203.0.113.9", "cf-ipcountry": "DE", "x-vercel-ip-city": "Frankfurt", "x-vercel-ip-country": "DE" }));
-    expect(ctx).toEqual({ ip: null, ...NO_LOCATION });
+    expect(ctx).toEqual({ ip: null, ...NO_LOCATION, geoStatus: null });
   });
 
   it("CF-IPCountry is not believed unless Cloudflare is the configured trusted proxy", async () => {
@@ -126,10 +126,10 @@ describe("resolveSignInContext — trust boundaries", () => {
     expect(ctx).toMatchObject({ ip: "203.0.113.9", city: "Frankfurt am Main", countryCode: "DE" });
   });
 
-  it("on Vercel the platform's own geo headers still win and the database is not consulted (behaviour unchanged)", async () => {
+  it("on Vercel the platform's own geo headers still win; a database that names another city adds nothing", async () => {
     process.env.TRUSTED_PROXY = "vercel";
     const ctx = await resolveSignInContext(new Headers({ "x-vercel-forwarded-for": "203.0.113.9", "x-vercel-ip-city": "Munich", "x-vercel-ip-country": "DE", "x-vercel-ip-country-region": "BY" }));
-    expect(ctx).toMatchObject({ ip: "203.0.113.9", city: "Munich", countryCode: "DE", locationSource: "Vercel edge geolocation (approximate)" });
+    expect(ctx).toMatchObject({ ip: "203.0.113.9", city: "Munich", countryCode: "DE", locationSource: "Vercel edge geolocation (approximate)", latitude: null, postalCode: null, geoStatus: "disagrees" });
   });
 
   it("on Vercel without geo headers the database fills the gap", async () => {
@@ -143,11 +143,11 @@ describe("resolveSignInContext — failure never breaks signing in", () => {
   it.each([
     ["missing database", () => path.join(dir, "nope.mmdb")],
     ["corrupt database", () => { const f = path.join(dir, "bad.mmdb"); writeFileSync(f, "garbage"); return f; }],
-  ])("%s → the IP is still recorded, location fields are null, nothing throws", async (_label, makePath) => {
+  ])("%s → the IP is still recorded, location fields are null, nothing throws", async (label, makePath) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     process.env.TRUSTED_PROXY = "generic";
     process.env.GEOIP_DB_PATH = makePath();
-    await expect(resolveSignInContext(new Headers({ "x-forwarded-for": "203.0.113.9" }))).resolves.toEqual({ ip: "203.0.113.9", ...NO_LOCATION });
+    await expect(resolveSignInContext(new Headers({ "x-forwarded-for": "203.0.113.9" }))).resolves.toEqual({ ip: "203.0.113.9", ...NO_LOCATION, geoStatus: label === "missing database" ? "database-missing" : "database-error" });
   });
 
   it("even a lookup that throws unexpectedly is contained", async () => {
@@ -155,6 +155,6 @@ describe("resolveSignInContext — failure never breaks signing in", () => {
     vi.doMock("@/server/geo/ip-geolocation", () => ({ lookupIpLocation: () => Promise.reject(new Error("boom")) }));
     const { resolveSignInContext: guarded } = await import("../sign-in-context");
     process.env.TRUSTED_PROXY = "generic";
-    await expect(guarded(new Headers({ "x-forwarded-for": "203.0.113.9" }))).resolves.toEqual({ ip: "203.0.113.9", ...NO_LOCATION });
+    await expect(guarded(new Headers({ "x-forwarded-for": "203.0.113.9" }))).resolves.toEqual({ ip: "203.0.113.9", ...NO_LOCATION, geoStatus: "database-error" });
   });
 });

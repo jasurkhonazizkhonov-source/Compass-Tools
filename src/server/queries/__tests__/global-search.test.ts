@@ -48,12 +48,13 @@ function textMatch(haystack: string | null | undefined, needle: string): boolean
 
 // General evaluator of the Contact filter the shared search builds (server/search/contact-search.ts): AND / OR, string contains / equals (insensitive) and
 // `some` on the emails / phones relations. The visibility filters keep their own finite shapes below.
-type StrFilter = { contains?: string; equals?: string; mode?: string };
+type StrFilter = { contains?: string; equals?: string; in?: string[]; mode?: string };
 function strFilter(value: string | null | undefined, f: StrFilter): boolean {
   if (!value) return false;
   const a = value.toLowerCase();
   if (f.contains !== undefined) return a.includes(f.contains.toLowerCase());
   if (f.equals !== undefined) return a === f.equals.toLowerCase();
+  if (f.in !== undefined) return f.in.some((x) => x.toLowerCase() === a);
   throw new Error("unsupported string filter");
 }
 function matchContact(c: FakeContact, where: Record<string, unknown>): boolean {

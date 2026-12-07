@@ -114,7 +114,7 @@ describe("sendInquiryEmail — authorization + recipient safety (Item 9)", () =>
   it("rejects with a clear, actionable message when the admin's Gmail is not connected", async () => {
     gmailConnected = new Set();
     const { sendInquiryEmail } = await import("../contact-inquiries");
-    await expect(sendInquiryEmail("inquiry-1", { subject: "Hi", body: "Hello" }, "BUSINESS_FLIGHTS_WEBSITE")).rejects.toThrow(/connect your gmail/i);
+    await expect(sendInquiryEmail("inquiry-1", { subject: "Hi", body: "Hello" }, "BUSINESS_FLIGHTS_WEBSITE")).resolves.toEqual({ ok: false, error: expect.stringMatching(/connect your gmail/i) });
     expect(sendEmailCalls).toHaveLength(0);
   });
 
@@ -130,14 +130,14 @@ describe("sendInquiryEmail — authorization + recipient safety (Item 9)", () =>
     expect(emailLogs[0].toEmail).toBe("jasur@example.com");
   });
 
-  it("on a failed send: still logs a FAILED EmailLog row and throws with the underlying error", async () => {
+  it("on a failed send: still logs a FAILED EmailLog row and returns the underlying error", async () => {
     const emailService = await import("@/server/email/service");
     vi.mocked(emailService.sendEmail).mockImplementationOnce(async (args) => {
       sendEmailCalls.push(args as Record<string, unknown>);
       return { ok: false, error: "Your Gmail authorization has expired or been revoked. Please reconnect Gmail." };
     });
     const { sendInquiryEmail } = await import("../contact-inquiries");
-    await expect(sendInquiryEmail("inquiry-1", { subject: "Hi", body: "Hello" }, "BUSINESS_FLIGHTS_WEBSITE")).rejects.toThrow(/expired or been revoked/i);
+    await expect(sendInquiryEmail("inquiry-1", { subject: "Hi", body: "Hello" }, "BUSINESS_FLIGHTS_WEBSITE")).resolves.toEqual({ ok: false, error: expect.stringMatching(/expired or been revoked/i) });
     expect(emailLogs).toHaveLength(1);
     expect(emailLogs[0].status).toBe("FAILED");
   });

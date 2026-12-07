@@ -33,7 +33,9 @@ export type IpLocation = {
   countryCode: string | null;
   /** IANA zone when the database supplies one. */
   timeZone: string | null;
-  /** City-level estimate; null when absent. Resolved for callers but deliberately not stored by the sign-in feature. */
+  /** Postal code when the database supplies one (GeoLite2 does for some networks; DB-IP Lite never does). */
+  postalCode: string | null;
+  /** The database's estimated point for the network; null when absent or out of range. Never a person's position. */
   latitude: number | null;
   longitude: number | null;
   /** Radius (km) the database says the point is accurate within, when it says so (GeoLite2 does; DB-IP Lite does not). */
@@ -111,8 +113,20 @@ function cityName(value: unknown): string | null {
   return text.replace(/\s*\([^)]*\)\s*$/, "").trim() || null;
 }
 
-function finite(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+/** A number inside [-limit, limit], or null: a coordinate outside the globe is a broken record, not a place. */
+function coordinate(value: unknown, limit: number): number | null {
+  return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit ? value : null;
+}
+
+/** A whole number of kilometres between 1 and half the Earth's circumference, or null. */
+function radiusKm(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 20_038 ? Math.ceil(value) : null;
+}
+
+/** Postal codes are short letters, digits, spaces and hyphens; anything else is ignored. */
+function postal(value: unknown): string | null {
+  const text = cleanText(value);
+  return text && /^[\p{L}\p{N}][\p{L}\p{N} -]{0,15}$/u.test(text) ? text : null;
 }
 
 /** A city database (DB-IP "City", GeoLite2/GeoIP2 "City"). A country- or ASN-only file cannot answer a city lookup honestly. */
@@ -233,6 +247,9 @@ export async function lookupIpLocation(rawIp: string | null | undefined): Promis
   if (!record) return { status: "unresolved", reason: "not-found" };
 
   const subdivision = record.subdivisions?.[0];
+  const latitude = coordinate(record.location?.latitude, 90);
+  const longitude = coordinate(record.location?.longitude, 180);
+  const pair = latitude !== null && longitude !== null; // half a point is no point
   const location: IpLocation = {
     city: cityName(record.city?.names?.en),
     region: cleanText(subdivision?.names?.en),
@@ -240,9 +257,10 @@ export async function lookupIpLocation(rawIp: string | null | undefined): Promis
     country: cleanText(record.country?.names?.en),
     countryCode: ((c) => (c && /^[A-Za-z]{2}$/.test(c) ? c.toUpperCase() : null))(cleanText(record.country?.iso_code)),
     timeZone: cleanText(record.location?.time_zone),
-    latitude: finite(record.location?.latitude),
-    longitude: finite(record.location?.longitude),
-    accuracyRadiusKm: finite(record.location?.accuracy_radius),
+    postalCode: postal(record.postal?.code),
+    latitude: pair ? latitude : null,
+    longitude: pair ? longitude : null,
+    accuracyRadiusKm: radiusKm(record.location?.accuracy_radius),
   };
   // A record that names nothing a person could read is not a location.
   if (!location.city && !location.region && !location.country && !location.countryCode) return { status: "unresolved", reason: "no-location-data" };

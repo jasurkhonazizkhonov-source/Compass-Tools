@@ -1,0 +1,12 @@
+# Runs when compass-tools-backup.service fails (its OnFailure=). Install together with the other compass-tools-backup units.
+[Unit]
+Description=Compass Tools backup failure notification
+
+[Service]
+Type=oneshot
+User=deploy
+WorkingDirectory=/opt/compass-tools
+Environment=BACKUP_DIR=/var/backups/compass-tools
+# Optional, mode 600: BACKUP_ALERT_URL=https://...
+EnvironmentFile=-/etc/compass-tools/backup-alert.env
+ExecStart=/usr/bin/bash /opt/compass-tools/deploy/backup-notify.sh failure

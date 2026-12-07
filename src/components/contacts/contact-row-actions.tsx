@@ -96,7 +96,7 @@ export function ContactRowActions({
             label="Delete Contact"
             confirmTitle="Delete this contact?"
             confirmLabel="Delete contact"
-            confirmMessage="Deleting this contact will also delete all of their leads, quotes, bookings, payment methods and activity history. This action cannot be undone."
+            confirmMessage="Deleting this contact will also delete their leads, unsigned quotes and activity history. This action cannot be undone. A contact with bookings, payment records or signed forms cannot be deleted."
             deleteAction={deleteContact.bind(null, contactId)}
           />
           {caption("Delete")}

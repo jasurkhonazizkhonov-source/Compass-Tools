@@ -11,10 +11,11 @@
 // EmailLog as FAILED, and swallowed, so a notification problem can never
 // turn an already-successful booking into an error response for the
 // customer.
+import { safeErrorTag } from "@/lib/safe-error-log";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { sendEmail } from "@/server/email/service";
-import { buildBookingSignedNotificationEmail, buildBookingProfitNotificationEmail, type EmailPaymentMethod, type EmailSegment } from "@/server/email/templates";
+import { buildBookingSignedNotificationEmail, buildBookingProfitNotificationEmail, type EmailPassenger, type EmailPaymentMethod, type EmailSegment } from "@/server/email/templates";
 import { toEmailSegments } from "@/server/email/segment-mapper";
 import { getCompanyForAccountId, getCompanyForContactId } from "@/server/queries/company";
 import { getGmailConnectionState } from "@/server/queries/gmail-connection";
@@ -41,7 +42,7 @@ export type BookingNotificationParams = {
   signedName: string;
   contactEmail: string;
   contactPhone: string;
-  passengers: Array<{ firstName: string; middleName: string | null; lastName: string; dateOfBirth: Date | null; type: "ADULT" | "CHILD" | "INFANT" }>;
+  passengers: EmailPassenger[];
   paymentMethods: EmailPaymentMethod[];
   pricing: {
     adults: number;
@@ -202,7 +203,7 @@ export async function sendBookingSignedNotification(params: BookingNotificationP
     // Best-effort — the booking itself is already safely committed by the
     // time this function is ever called. A notification failure must never
     // turn a successful booking into an error response for the customer.
-    console.error(`Failed to send booking-signed notification for booking ${params.bookingId}:`, err);
+    console.error(`Failed to send booking-signed notification for booking ${params.bookingId} (${safeErrorTag(err)})`);
   }
 }
 
@@ -306,7 +307,7 @@ export async function sendBookingProfitNotification(params: BookingProfitNotific
       // "already sent" case the old check-then-act read used to cover).
       return { ok: true, alreadySent: true };
     }
-    console.error(`Failed to claim booking-profit notification for booking ${params.bookingId}:`, err);
+    console.error(`Failed to claim booking-profit notification for booking ${params.bookingId} (${safeErrorTag(err)})`);
     return { ok: false, error: "Unexpected error sending the team notification." };
   }
 
@@ -443,7 +444,7 @@ export async function sendBookingProfitNotification(params: BookingProfitNotific
     return result.ok ? { ok: true } : { ok: false, error: result.error ?? "Failed to send the team notification." };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected error sending the team notification.";
-    console.error(`Failed to send booking-profit notification for booking ${params.bookingId}:`, err);
+    console.error(`Failed to send booking-profit notification for booking ${params.bookingId} (${safeErrorTag(err)})`);
     // Even an unexpected exception (not just an ordinary send failure) is
     // still recorded — §15's "must be logged, observable, not silently
     // disappear" applies here too, not only to the ordinary failure path

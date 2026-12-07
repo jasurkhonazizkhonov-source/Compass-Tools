@@ -198,21 +198,21 @@ describe("recordIpCapture — high-risk Notification alert", () => {
 describe("recordIpCapture — approximate location", () => {
   const found = { status: "resolved", location: { city: "Sydney", region: "New South Wales", regionCode: "NSW", country: "Australia", countryCode: "AU", timeZone: "Australia/Sydney", latitude: -33.8, longitude: 151.2, accuracyRadiusKm: null }, source: "DBIP-City-Lite (2026-11-01)", databaseBuiltAt: new Date(), databaseStale: false };
 
-  it("a platform-supplied location is stored as is and the local database is not asked", async () => {
+  it("a platform-supplied location is stored as is; a database that names another place adds only that it disagrees", async () => {
     geoLookup.mockClear();
+    geoLookup.mockResolvedValueOnce(found);
     const { recordIpCapture } = await import("../ip-capture");
     await recordIpCapture({ ip: "203.0.113.42", userAgent: undefined, location: { city: "Los Angeles", countryCode: "US", country: "United States" }, formType: "NEW_BOOKING", bookingId: "b1" });
-    expect(createCalls[0].data).toMatchObject({ geoCity: "Los Angeles", geoCountryCode: "US", geoSource: "Vercel edge geolocation (approximate)" });
-    expect(geoLookup).not.toHaveBeenCalled();
+    expect(createCalls[0].data).toMatchObject({ geoCity: "Los Angeles", geoCountryCode: "US", geoSource: "Vercel edge geolocation (approximate)", geoLatitude: null, geoLongitude: null, geoPostalCode: null, geoStatus: "disagrees" });
   });
 
-  it("with no platform location the LOCAL database supplies it, recording its source; no coordinates are stored", async () => {
+  it("with no platform location the LOCAL database supplies it, recording its source and estimated point", async () => {
     geoLookup.mockResolvedValueOnce(found);
     const { recordIpCapture } = await import("../ip-capture");
     await recordIpCapture({ ip: "203.0.113.42", userAgent: undefined, formType: "NEW_BOOKING", bookingId: "b1" });
     expect(geoLookup).toHaveBeenCalledWith("203.0.113.42");
     expect(createCalls[0].data).toMatchObject({ geoCity: "Sydney", geoRegion: "New South Wales", geoCountry: "Australia", geoCountryCode: "AU", geoTimeZone: "Australia/Sydney", geoSource: "DBIP-City-Lite (2026-11-01)" });
-    expect(Object.keys(createCalls[0].data).join()).not.toMatch(/lat|lon/i);
+    expect(createCalls[0].data).toMatchObject({ geoLatitude: -33.8, geoLongitude: 151.2, geoAccuracyKm: null, geoPostalCode: null, geoStatus: "resolved" });
   });
 
   it("an unresolved or failing lookup still stores the encrypted IP, with no location and no source", async () => {

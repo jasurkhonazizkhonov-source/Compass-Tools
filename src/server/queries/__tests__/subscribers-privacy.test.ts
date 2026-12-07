@@ -41,7 +41,7 @@ describe("subscriberSearchWhere", () => {
   });
   it("a COMPLETE address is an exact, case-insensitive match for everybody", () => {
     for (const restrictedViewer of [true, false]) {
-      expect(subscriberSearchWhere("  Jane.Doe@Example.com ", restrictedViewer)).toEqual({ email: { equals: "Jane.Doe@Example.com", mode: "insensitive" } });
+      expect(subscriberSearchWhere("  Jane.Doe@Example.com ", restrictedViewer)).toEqual({ email: { in: ["Jane.Doe@Example.com"], mode: "insensitive" } });
     }
   });
   it("a fragment matches nothing for a restricted viewer (never 'everything') and by substring for a viewer who may see addresses", () => {
@@ -63,7 +63,7 @@ describe("getSubscribers", () => {
   it("applies the search to the list and to the count with the same filter, inside the company", async () => {
     await getSubscribers({ companyId: "company-1", q: "jane.doe@example.com", emailRestricted: true });
     const where = (findMany.mock.calls[0][0] as { where: unknown }).where;
-    expect(where).toEqual({ companyId: "company-1", email: { equals: "jane.doe@example.com", mode: "insensitive" } });
+    expect(where).toEqual({ companyId: "company-1", email: { in: ["jane.doe@example.com"], mode: "insensitive" } });
     expect((count.mock.calls[0] as unknown[])[0]).toEqual({ where });
   });
   it("a restricted fragment search lists nothing", async () => {
@@ -72,31 +72,38 @@ describe("getSubscribers", () => {
   });
 });
 
+// The filtered delete is "what the search shows" AND "only active rows" (opted-out and suppressed records are never deleted); this returns the first part and checks the second.
+const searched = (call = 0) => {
+  const where = (deleteMany.mock.calls[call] as unknown as [{ where: { AND: [Record<string, unknown>, unknown] } }])[0].where;
+  expect(where.AND[1]).toEqual({ status: "SUBSCRIBED" });
+  return where.AND[0];
+};
+
 describe("'select all matching' means exactly what the search shows", () => {
   it("the count and the delete use the same status + search + company filter, and excludeIds only ever narrows", async () => {
     restricted = false;
     await getSubscriberCountForFilter("SUBSCRIBED", "jane");
     await deleteSubscribersMatchingFilter({ status: "SUBSCRIBED", q: "jane", excludeIds: ["keep-1"] });
     const countWhere = (count.mock.calls[0] as unknown as [{ where: unknown }])[0].where;
-    const deleteWhere = (deleteMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0].where;
+    const deleteWhere = searched();
     expect(countWhere).toEqual({ companyId: "company-1", status: "SUBSCRIBED", email: { contains: "jane", mode: "insensitive" } });
     expect(deleteWhere).toEqual({ ...(countWhere as object), id: { notIn: ["keep-1"] } });
   });
   it("a restricted viewer's FRAGMENT search deletes nothing (it matches no row) instead of everything", async () => {
     await deleteSubscribersMatchingFilter({ q: "jane", excludeIds: [] });
-    expect((deleteMany.mock.calls[0] as unknown as [{ where: unknown }])[0].where).toEqual({ companyId: "company-1", id: { in: [] } });
+    expect(searched()).toEqual({ companyId: "company-1", id: { in: [] } });
   });
   it("a restricted viewer's COMPLETE-address search deletes exactly that subscriber's rows (the address they typed)", async () => {
     await deleteSubscribersMatchingFilter({ q: "jane.doe@example.com", excludeIds: [] });
-    expect((deleteMany.mock.calls[0] as unknown as [{ where: unknown }])[0].where).toEqual({ companyId: "company-1", email: { equals: "jane.doe@example.com", mode: "insensitive" } });
+    expect(searched()).toEqual({ companyId: "company-1", email: { in: ["jane.doe@example.com"], mode: "insensitive" } });
   });
   it("the permission is read when the delete runs: a viewer who lost full access in the meantime cannot use a fragment any more", async () => {
     restricted = false;
     await deleteSubscribersMatchingFilter({ q: "jane", excludeIds: [] });
     restricted = true; // an administrator switched the permission off
     await deleteSubscribersMatchingFilter({ q: "jane", excludeIds: [] });
-    expect((deleteMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0].where).toMatchObject({ email: { contains: "jane", mode: "insensitive" } });
-    expect((deleteMany.mock.calls[1] as unknown as [{ where: Record<string, unknown> }])[0].where).toMatchObject({ id: { in: [] } });
+    expect(searched(0)).toMatchObject({ email: { contains: "jane", mode: "insensitive" } });
+    expect(searched(1)).toMatchObject({ id: { in: [] } });
   });
   it("without subscription access nothing is counted or deleted", async () => {
     actor = { id: "t1", role: "TRAVEL_AGENT", companyId: "company-1" };

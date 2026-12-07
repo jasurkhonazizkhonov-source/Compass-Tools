@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState, useTransition } from "react";
+import { useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, PenLine, ShieldCheck, Pencil, CheckCircle2 } from "lucide-react";
@@ -19,13 +19,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { PaymentBadge } from "@/components/crm/payment-badge";
 import { PhoneInput, DEFAULT_PHONE_COUNTRY } from "@/components/crm/phone-input";
 import { Plus } from "lucide-react";
-import { calculatePricing, GRATUITY_PRESETS } from "@/lib/pricing";
-import { buildPricingSnapshot, formatMoney, type SupportedCurrency } from "@/lib/currency";
+import { GRATUITY_PRESETS } from "@/lib/pricing";
+import { buildPricingSnapshot, computeBookingAmounts, formatMoney, type SupportedCurrency } from "@/lib/currency";
 import { normalizePhoneNumber, type CountryCode } from "@/lib/phone";
-import { submitBooking } from "@/server/actions/booking";
+import { submitBooking, trackBookingFormStarted } from "@/server/actions/booking";
 import { isValidCardNumber, isValidExpiry, isValidCvvFormat, detectCardBrand, lastFour } from "@/lib/card-validation";
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 import type { AirlineOption } from "@/server/queries/reference-data";
+import { BOOKING_LIMITS } from "@/lib/booking-limits";
 
 type SegmentDisplay = Parameters<typeof FlightItineraryDisplay>[0]["segments"];
 
@@ -61,6 +62,8 @@ export function BookingFlow({
   contactFirstName,
   contactPhone,
   contactEmail,
+  contactPhoneOnFile = false,
+  contactEmailOnFile = false,
   companyName,
   companyPhone,
   companyWebsite,
@@ -111,8 +114,14 @@ export function BookingFlow({
   currency: SupportedCurrency;
   exchangeRate: number;
   contactFirstName: string;
+  /** The phone number to prefill, or (when `contactPhoneOnFile`) only its MASKED form: the full number on file is never sent to the browser. */
   contactPhone: string;
+  /** The e-mail address to prefill, or (when `contactEmailOnFile`) only its MASKED form. */
   contactEmail: string;
+  /** The number is held on the server: the field starts empty, shows the masked value, and a blank field means "use the one on file" (the server fills it in). */
+  contactPhoneOnFile?: boolean;
+  /** Same for the e-mail address. */
+  contactEmailOnFile?: boolean;
   /** The quote's own owning Company — never a hardcoded name. */
   companyName: string;
   /** Real, already-configured Company fields used to fill in the
@@ -225,11 +234,14 @@ export function BookingFlow({
       ...Array.from({ length: infants }, () => withPrefill("INFANT")),
     ];
   });
-  const presetPhone = contactPhone ? parsePhoneNumberFromString(contactPhone) : undefined;
+  const presetPhone = contactPhone && !contactPhoneOnFile ? parsePhoneNumberFromString(contactPhone) : undefined;
   const [phoneCountry, setPhoneCountry] = useState<CountryCode>((presetPhone?.country as CountryCode) ?? DEFAULT_PHONE_COUNTRY);
-  const [phoneNational, setPhoneNational] = useState(presetPhone ? presetPhone.formatNational() : contactPhone);
+  const [phoneNational, setPhoneNational] = useState(contactPhoneOnFile ? "" : presetPhone ? presetPhone.formatNational() : contactPhone);
   const normalizedPhone = normalizePhoneNumber(phoneNational, phoneCountry);
-  const [email, setEmail] = useState(contactEmail);
+  const [email, setEmail] = useState(contactEmailOnFile ? "" : contactEmail);
+  // A held value that the customer leaves blank is filled in by the server from the contact on file; typing one replaces it for this booking.
+  const usePhoneOnFile = contactPhoneOnFile && !phoneNational.trim();
+  const useEmailOnFile = contactEmailOnFile && !email.trim();
   const [billingAddress, setBillingAddress] = useState("");
   const [billingApt, setBillingApt] = useState("");
   const [billingCity, setBillingCity] = useState("");
@@ -244,23 +256,18 @@ export function BookingFlow({
   const [reviewMode, setReviewMode] = useState(false);
   const [isSubmitting, startSubmitting] = useTransition();
 
-  const pricing = useMemo(
-    () => calculatePricing({ adults, children: childrenCount, infants, adultPrice, childPrice, infantPrice, taxes, serviceFee, gratuity }),
-    [adults, childrenCount, infants, adultPrice, childPrice, infantPrice, taxes, serviceFee, gratuity]
-  );
-
   // The quote's own currency is the source of truth for everything the
-  // customer sees and pays from here on — converted once from the live USD
-  // total (including the gratuity the customer just picked) by the same
-  // frozen exchange rate the quote was sent with. This IS the authoritative
-  // amount: allocation, the actual card amount(s), and what gets submitted
-  // to submitBooking() all use this, matching the server's own recompute
-  // (see submitBooking's identical conversion) — never a second, possibly
-  // drifting, USD-denominated total living alongside it.
-  const displayPricing = useMemo(
-    () => buildPricingSnapshot({ adultPrice, childPrice, infantPrice, taxes, serviceFee, gratuity, total: pricing.total }, currency, exchangeRate),
-    [adultPrice, childPrice, infantPrice, taxes, serviceFee, gratuity, pricing.total, currency, exchangeRate]
-  );
+  // customer sees and pays: prices are converted from USD by the frozen rate
+  // the quote was sent with, and the gratuity is the amount chosen, in that
+  // same currency. computeBookingAmounts is the calculation submitBooking()
+  // itself runs, so the buttons, the summary, the card amount and the stored
+  // charge are one figure.
+  const displayPricing = useMemo(() => {
+    const rate = currency === "USD" ? 1 : exchangeRate;
+    const { customer } = computeBookingAmounts({ adults, children: childrenCount, infants, adultPrice, childPrice, infantPrice, taxes, serviceFee }, gratuity, rate);
+    const units = buildPricingSnapshot({ adultPrice, childPrice, infantPrice, taxes, serviceFee, gratuity: 0, total: 0 }, currency, exchangeRate);
+    return { ...units, gratuity: customer.gratuity, total: customer.total };
+  }, [adults, childrenCount, infants, adultPrice, childPrice, infantPrice, taxes, serviceFee, gratuity, currency, exchangeRate]);
 
   // A single payment method always covers the whole booking — there's
   // nothing to split, so its amount is always exactly the live total
@@ -283,9 +290,11 @@ export function BookingFlow({
       if (!p.dateOfBirth) return `Passenger ${i + 1}: date of birth is required`;
       if (!p.gender) return `Passenger ${i + 1}: gender is required`;
     }
-    if (!phoneNational) return "Contact phone is required";
-    if (!normalizedPhone) return "Please enter a valid phone number for the selected country";
-    if (!email) return "Contact email is required";
+    if (!usePhoneOnFile) {
+      if (!phoneNational) return "Contact phone is required";
+      if (!normalizedPhone) return "Please enter a valid phone number for the selected country";
+    }
+    if (!useEmailOnFile && !email) return "Contact email is required";
     if (!billingAddress || !billingCity || !billingState || !billingZip || !billingCountry) return "Billing address is incomplete";
     for (const [i, card] of cards.entries()) {
       const label = cards.length > 1 ? `Payment Method ${i + 1}: ` : "";
@@ -379,8 +388,10 @@ export function BookingFlow({
             frequentFlyerAirline: p.frequentFlyerAirline?.name,
             frequentFlyerNumber: p.frequentFlyerNumber || undefined,
           })),
-          contactPhone: normalizedPhone ?? phoneNational,
-          contactEmail: email,
+          contactPhone: usePhoneOnFile ? undefined : (normalizedPhone ?? phoneNational),
+          contactEmail: useEmailOnFile ? undefined : email,
+          useContactPhoneOnFile: usePhoneOnFile || undefined,
+          useContactEmailOnFile: useEmailOnFile || undefined,
           billingAddress,
           billingApt: billingApt || undefined,
           billingCity,
@@ -396,7 +407,7 @@ export function BookingFlow({
             amount: amountFor(c),
           })),
           paymentConsent: true,
-          gratuityAmount: gratuity,
+          gratuityAmount: displayPricing.gratuity,
           termsAccepted: true,
           signedName,
         });
@@ -443,8 +454,17 @@ export function BookingFlow({
     });
   }
 
+  // "Customer opened the booking form" is recorded on the FIRST real interaction (focusing or pressing a field), not when the page is fetched: an e-mail scanner or
+  // link preview that only downloads the page never focuses or presses anything. A script-running scanner that really interacts cannot be told from a person.
+  const formStartedRef = useRef(false);
+  const noteFormStarted = () => {
+    if (formStartedRef.current) return;
+    formStartedRef.current = true;
+    void trackBookingFormStarted(token).catch(() => undefined);
+  };
+
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px] pb-28 lg:pb-0">
+    <div className="grid gap-6 lg:grid-cols-[1fr_320px] pb-28 lg:pb-0" onFocusCapture={noteFormStarted} onPointerDownCapture={noteFormStarted}>
       <div className="space-y-6">
         {originalSegments && originalSegments.length > 0 && (
           <Card className="shadow-none">
@@ -502,17 +522,20 @@ export function BookingFlow({
           <CardHeader><CardTitle role="heading" aria-level={2} className="text-sm font-medium">Contact Information</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label>Phone *</Label>
+              <Label htmlFor={`${autofillBaseId}-phone`}>Phone *</Label>
               <PhoneInput
+                id={`${autofillBaseId}-phone`}
                 country={phoneCountry}
                 onCountryChange={setPhoneCountry}
                 nationalNumber={phoneNational}
                 onNationalNumberChange={setPhoneNational}
               />
+              {contactPhoneOnFile && <p className="text-xs text-muted-foreground">On file: {contactPhone}. Leave blank to use it, or enter a different number.</p>}
             </div>
             <div className="space-y-1.5">
-              <Label>Email *</Label>
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <Label htmlFor={`${autofillBaseId}-email`}>Email *</Label>
+              <Input id={`${autofillBaseId}-email`} type="email" maxLength={BOOKING_LIMITS.email} value={email} onChange={(e) => setEmail(e.target.value)} required={!contactEmailOnFile} placeholder={contactEmailOnFile ? contactEmail : undefined} />
+              {contactEmailOnFile && <p className="text-xs text-muted-foreground">On file: {contactEmail}. Leave blank to use it, or enter a different address.</p>}
             </div>
           </CardContent>
         </Card>
@@ -606,28 +629,28 @@ export function BookingFlow({
               </div>
             )}
             <div className="space-y-1.5 sm:col-span-2">
-              <Label>Address *</Label>
-              <Input value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} required />
+              <Label htmlFor={`${autofillBaseId}-address`}>Address *</Label>
+              <Input id={`${autofillBaseId}-address`} maxLength={BOOKING_LIMITS.addressLine} value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label>Apt / Suite</Label>
-              <Input value={billingApt} onChange={(e) => setBillingApt(e.target.value)} />
+              <Label htmlFor={`${autofillBaseId}-apt`}>Apt / Suite</Label>
+              <Input id={`${autofillBaseId}-apt`} maxLength={BOOKING_LIMITS.addressPart} value={billingApt} onChange={(e) => setBillingApt(e.target.value)} />
             </div>
             <div className="space-y-1.5">
-              <Label>City *</Label>
-              <Input value={billingCity} onChange={(e) => setBillingCity(e.target.value)} required />
+              <Label htmlFor={`${autofillBaseId}-city`}>City *</Label>
+              <Input id={`${autofillBaseId}-city`} maxLength={BOOKING_LIMITS.addressPart} value={billingCity} onChange={(e) => setBillingCity(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label>State / Province *</Label>
-              <Input value={billingState} onChange={(e) => setBillingState(e.target.value)} required />
+              <Label htmlFor={`${autofillBaseId}-state`}>State / Province *</Label>
+              <Input id={`${autofillBaseId}-state`} maxLength={BOOKING_LIMITS.addressPart} value={billingState} onChange={(e) => setBillingState(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label>ZIP / Postal Code *</Label>
-              <Input value={billingZip} onChange={(e) => setBillingZip(e.target.value)} required />
+              <Label htmlFor={`${autofillBaseId}-zip`}>ZIP / Postal Code *</Label>
+              <Input id={`${autofillBaseId}-zip`} maxLength={BOOKING_LIMITS.postalCode} value={billingZip} onChange={(e) => setBillingZip(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label>Country *</Label>
-              <CountrySelect value={billingCountry} onChange={setBillingCountry} />
+              <Label id={`${autofillBaseId}-country-label`}>Country *</Label>
+              <CountrySelect aria-labelledby={`${autofillBaseId}-country-label`} value={billingCountry} onChange={setBillingCountry} />
             </div>
           </CardContent>
         </Card>
@@ -649,8 +672,8 @@ export function BookingFlow({
               ))}
             </div>
             <div className="mt-3 space-y-1.5">
-              <Label>Custom amount</Label>
-              <Input type="number" min={0} value={gratuity} onChange={(e) => setGratuity(Number(e.target.value) || 0)} />
+              <Label htmlFor={`${autofillBaseId}-gratuity`}>Custom amount ({currency})</Label>
+              <Input id={`${autofillBaseId}-gratuity`} type="number" min={0} step="0.01" value={gratuity} onChange={(e) => setGratuity(Math.max(0, Number(e.target.value) || 0))} />
             </div>
           </CardContent>
         </Card>
@@ -678,8 +701,8 @@ export function BookingFlow({
           <CardHeader><CardTitle role="heading" aria-level={2} className="text-sm font-medium">Electronic Signature</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1.5">
-              <Label>Type your full legal name</Label>
-              <Input value={signedName} onChange={(e) => setSignedName(e.target.value)} placeholder={contactFirstName ? `e.g. ${contactFirstName} ...` : "Your full name"} />
+              <Label htmlFor={`${autofillBaseId}-signature`}>Type your full legal name</Label>
+              <Input id={`${autofillBaseId}-signature`} maxLength={BOOKING_LIMITS.signedName} value={signedName} onChange={(e) => setSignedName(e.target.value)} placeholder={contactFirstName ? `e.g. ${contactFirstName} ...` : "Your full name"} />
             </div>
             {signedName && (
               <div className="rounded-md border bg-muted/30 px-4 py-6 flex items-center justify-center">
@@ -736,8 +759,8 @@ export function BookingFlow({
               <Separator />
               <div>
                 <p className="font-medium text-foreground">Contact Information</p>
-                <p className="text-muted-foreground">Phone: {normalizedPhone ?? phoneNational}</p>
-                <p className="text-muted-foreground break-words">Email: {email}</p>
+                <p className="text-muted-foreground">Phone: {usePhoneOnFile ? `${contactPhone} (on file)` : (normalizedPhone ?? phoneNational)}</p>
+                <p className="text-muted-foreground break-words">Email: {useEmailOnFile ? `${contactEmail} (on file)` : email}</p>
               </div>
               <Separator />
               <div>
@@ -766,7 +789,7 @@ export function BookingFlow({
               <Separator />
               <div>
                 <p className="font-medium text-foreground">Gratuity</p>
-                <p className="text-muted-foreground">{formatMoney(gratuity, currency)}</p>
+                <p className="text-muted-foreground">{formatMoney(displayPricing.gratuity, currency)}</p>
               </div>
               <Separator />
               <div>

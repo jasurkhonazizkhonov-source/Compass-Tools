@@ -5,6 +5,7 @@ import { getQuoteDetail } from "@/server/queries/quotes";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { ExchangeBuilder } from "@/components/quotes/exchange-builder";
 import { isExchangeProposalRevisable } from "@/lib/exchange-proposal";
+import { cleanSearchParams } from "@/lib/query-params";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
  * eligibility check in this app already is.
  */
 export default async function NewExchangePage({ searchParams }: { searchParams: SearchParams }) {
-  const sp = await searchParams;
+  const sp = cleanSearchParams(await searchParams);
   const originalQuoteId = typeof sp.originalQuoteId === "string" ? sp.originalQuoteId : undefined;
   const supersedesQuoteId = typeof sp.supersedesQuoteId === "string" ? sp.supersedesQuoteId : undefined;
   if (!originalQuoteId) notFound();

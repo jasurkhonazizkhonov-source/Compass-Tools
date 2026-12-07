@@ -15,6 +15,7 @@
 //         oracle that reconstructs a hidden address one piece at a time, so it is never offered.
 //
 // The search text itself is never logged by this module; it only returns a filter.
+import { sameText } from "@/lib/same-text";
 import type { Prisma } from "@/generated/prisma/client";
 
 const MAX_WORDS = 5;
@@ -73,7 +74,7 @@ export function contactSearchConditions(rawQuery: string, options: { emailRestri
   if (phoneSearchNeedles(q).length > 0) out.push({ primaryPhone: { contains: q } });
 
   if (isCompleteEmailAddress(q)) {
-    out.push({ primaryEmail: { equals: q, mode: "insensitive" } }, { emails: { some: { email: { equals: q, mode: "insensitive" } } } });
+    out.push({ primaryEmail: sameText(q) }, { emails: { some: { email: sameText(q) } } });
     if (!options.emailRestricted) out.push({ primaryEmail: { contains: q, mode: "insensitive" } });
   } else if (!options.emailRestricted) {
     out.push({ primaryEmail: { contains: q, mode: "insensitive" } }, { emails: { some: { email: { contains: q, mode: "insensitive" } } } });

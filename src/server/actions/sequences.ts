@@ -12,12 +12,14 @@ import { logActivity } from "@/server/activity-log";
 import { canManageSequences, canManageAllSequences } from "@/lib/permissions";
 import { runDueSequenceSteps } from "@/server/due-sequence-steps";
 import { contactVisibilityWhere, leadVisibilityWhere, sequenceVisibilityWhere } from "@/server/visibility";
+import { preserveSequenceOptOuts } from "@/server/email-opt-out";
 import { classifyContactsForEnrollment, type ContactVerdict } from "@/server/sequence-contact-eligibility";
 import { activitySubject, enrollmentSender } from "@/server/sequence-sender";
 import { getEmailViewer, resolveSendRecipients } from "@/server/privacy/customer-email";
 import { isRecipientMode, type RecipientMode } from "@/server/sequence-recipients";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import { analyzeStepContent, sanitizeStepHtml } from "@/server/email/sequence-content";
+import { optionalIdArgs, optionalTextArgs, requireIdArgs, requireIdListArgs, requireTextArgs } from "@/server/action-args";
 
 const SEQUENCE_NOT_FOUND = "Sequence not found";
 
@@ -62,6 +64,8 @@ function revalidateSubject(enrollment: { leadId: string | null }) {
 }
 
 export async function createSequence(input: { name: string; description?: string }) {
+  requireTextArgs(input?.name);
+  optionalTextArgs(input?.description);
   const actor = await getCurrentAccount();
   if (!actor || !canManageSequences(actor.role)) throw new Error("You are not authorized to create sequences");
   const sequence = await prisma.sequence.create({
@@ -72,6 +76,7 @@ export async function createSequence(input: { name: string; description?: string
 }
 
 export async function toggleSequenceActive(sequenceId: string) {
+  requireIdArgs(sequenceId);
   const actor = await getCurrentAccount();
   const seq = await assertSequenceAccess(actor, sequenceId);
   await prisma.sequence.update({ where: { id: sequenceId }, data: { isActive: !seq.isActive } });
@@ -83,12 +88,16 @@ export async function toggleSequenceActive(sequenceId: string) {
  * creator, may delete it — matches Part 12's "a user must not delete
  * another user's sequence unless role allows." */
 export async function deleteSequence(sequenceId: string) {
+  requireIdArgs(sequenceId);
   const actor = await getCurrentAccount();
   const sequence = await assertSequenceAccess(actor, sequenceId);
   if (sequence.createdById !== actor!.id && !canManageAllSequences(actor!.role)) {
     throw new Error("You are not authorized to delete this sequence");
   }
-  await prisma.sequence.delete({ where: { id: sequenceId } });
+  await prisma.$transaction(async (tx) => {
+    await preserveSequenceOptOuts(tx, { sequenceId }); // an unsubscribe request outlives the sequence it arrived through
+    await tx.sequence.delete({ where: { id: sequenceId } });
+  });
   revalidatePath("/sequences");
 }
 
@@ -128,16 +137,27 @@ export async function addStep(input: z.input<typeof stepSchema>) {
   return step;
 }
 
-export async function updateStep(stepId: string, patch: { subject?: string; body?: string; bodyFormat?: "TEXT" | "HTML"; delayMinutes?: number }) {
+// Only these four fields of a step can be edited. Anything else in the request is dropped (this object is written to the row, so an extra field such as
+// sequenceId would move the step into another person's sequence).
+const stepPatchSchema = z.object({
+  subject: z.string().optional(),
+  body: z.string().optional(),
+  bodyFormat: z.enum(["TEXT", "HTML"]).optional(),
+  delayMinutes: z.number().min(0).optional(),
+});
+
+export async function updateStep(stepId: string, patch: z.input<typeof stepPatchSchema>) {
+  requireIdArgs(stepId);
+  const fields = stepPatchSchema.parse(patch);
   const actor = await getCurrentAccount();
   const existingStep = await prisma.sequenceStep.findUniqueOrThrow({ where: { id: stepId }, select: { sequenceId: true, subject: true, body: true, bodyFormat: true } });
   await assertSequenceAccess(actor, existingStep.sequenceId);
 
   // Only the fields that were sent are changed (as before); a body or format change is cleaned and judged like a new step.
-  const data: { subject?: string; body?: string; bodyFormat?: "TEXT" | "HTML"; delayMinutes?: number } = { ...patch };
-  if (patch.body !== undefined || patch.bodyFormat !== undefined) {
-    const format = patch.bodyFormat ?? existingStep.bodyFormat;
-    const content = prepareStepContent(patch.subject ?? existingStep.subject, patch.body ?? existingStep.body, format);
+  const data = { ...fields };
+  if (fields.body !== undefined || fields.bodyFormat !== undefined) {
+    const format = fields.bodyFormat ?? existingStep.bodyFormat;
+    const content = prepareStepContent(fields.subject ?? existingStep.subject, fields.body ?? existingStep.body, format);
     data.body = content.body;
     data.bodyFormat = content.bodyFormat;
   }
@@ -151,6 +171,7 @@ export async function updateStep(stepId: string, patch: { subject?: string; body
  * steps before the end keep theirs), so it is always safe; the copy can then be edited and, when nobody is part-way through, moved.
  */
 export async function duplicateStep(stepId: string) {
+  requireIdArgs(stepId);
   const actor = await getCurrentAccount();
   const source = await prisma.sequenceStep.findUniqueOrThrow({ where: { id: stepId } });
   await assertSequenceAccess(actor, source.sequenceId);
@@ -170,6 +191,7 @@ export type MoveStepResult = { ok: true } | { ok: false; error: string };
  * FAILED (waiting to be retried); the answer says so plainly instead of silently doing it.
  */
 export async function moveStep(stepId: string, direction: "up" | "down"): Promise<MoveStepResult> {
+  requireIdArgs(stepId);
   if (direction !== "up" && direction !== "down") return { ok: false, error: "Choose up or down." };
   const actor = await getCurrentAccount();
   const step = await prisma.sequenceStep.findUniqueOrThrow({ where: { id: stepId }, select: { id: true, sequenceId: true, order: true } });
@@ -191,6 +213,7 @@ export async function moveStep(stepId: string, direction: "up" | "down"): Promis
 }
 
 export async function deleteStep(stepId: string) {
+  requireIdArgs(stepId);
   const actor = await getCurrentAccount();
   const existingStep = await prisma.sequenceStep.findUniqueOrThrow({ where: { id: stepId }, select: { sequenceId: true } });
   await assertSequenceAccess(actor, existingStep.sequenceId);
@@ -251,6 +274,9 @@ export type EnrollLeadsResult = {
  * lead's own Contact emails regardless of caller - never trust a client-supplied address blindly.
  */
 export async function enrollLeads(sequenceId: string, leadIds: string[], recipientEmail?: string, options?: { recipientMode?: RecipientMode }): Promise<EnrollLeadsResult> {
+  requireIdArgs(sequenceId);
+  requireIdListArgs(leadIds);
+  optionalTextArgs(recipientEmail);
   // The mode comes from the browser: anything but the two known values is the safe default (primary only).
   const recipientMode: RecipientMode = isRecipientMode(options?.recipientMode) ? options!.recipientMode! : "primary";
   // Customer-email privacy: a raw recipient address from the browser is accepted only from a viewer who may see complete addresses. A restricted viewer's picker
@@ -418,6 +444,8 @@ const NO_CONTACT_RESULT: Omit<EnrollContactsResult, "error"> = { enrolled: 0, al
  * time (due-sequence-steps.ts). No lead is created, changed or looked at; nothing about the contact is modified.
  */
 export async function enrollContacts(sequenceId: string, contactIds: string[], options?: { recipientMode?: RecipientMode }): Promise<EnrollContactsResult> {
+  requireIdArgs(sequenceId);
+  requireIdListArgs(contactIds);
   const recipientMode: RecipientMode = isRecipientMode(options?.recipientMode) ? options!.recipientMode! : "primary";
   const actor = await getCurrentAccount();
   await assertSequenceAccess(actor, sequenceId);
@@ -770,6 +798,8 @@ async function recoveryOutcome(enrollmentId: string, sequenceId: string, leadId:
  * resolveUncertainDelivery, because the email may already have been sent.
  */
 export async function retryEnrollmentNow(enrollmentId: string, leadId?: string | null): Promise<RecoveryResult> {
+  requireIdArgs(enrollmentId);
+  optionalIdArgs(leadId);
   const { actor, existing, step, logs } = await loadForRecovery(enrollmentId, leadId);
   const limit = await checkAccountRateLimit(actor!.id, "SEQUENCE_RECOVERY", RATE_LIMITS.SEQUENCE_RECOVERY);
   if (!limit.allowed) return { ok: false, error: `Too many retries. Please try again in ${describeWait(limit.retryAfterSeconds)}.` };
@@ -803,6 +833,8 @@ export async function retryEnrollmentNow(enrollmentId: string, leadId?: string |
  * Both are audited with who decided.
  */
 export async function resolveUncertainDelivery(enrollmentId: string, decision: "sent" | "resend", leadId?: string | null): Promise<RecoveryResult> {
+  requireIdArgs(enrollmentId);
+  optionalIdArgs(leadId);
   if (decision !== "sent" && decision !== "resend") return { ok: false, error: "Choose 'It was sent' or 'Send again'." };
   const { actor, existing, step, logs } = await loadForRecovery(enrollmentId, leadId);
   const limit = await checkAccountRateLimit(actor!.id, "SEQUENCE_RECOVERY", RATE_LIMITS.SEQUENCE_RECOVERY);
@@ -848,6 +880,8 @@ export async function resolveUncertainDelivery(enrollmentId: string, decision: "
  * written to the lead's Activity history AND to the append-only audit log (who, which enrollment, why).
  */
 export async function unenrollLead(enrollmentId: string, leadId?: string | null): Promise<{ ok: boolean; error?: string }> {
+  requireIdArgs(enrollmentId);
+  optionalIdArgs(leadId);
   const actor = await getCurrentAccount();
   const existing = await prisma.sequenceEnrollment.findUnique({
     where: { id: enrollmentId },

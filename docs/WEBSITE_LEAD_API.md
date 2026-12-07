@@ -376,3 +376,24 @@ Rollback: `bash deploy/rollback.sh <previous-version>`; the new table is unused 
 * `src/server/security/__tests__/website-api-auth.test.ts` — the credential logic.
 * `src/__tests__/website-api-guards.test.ts` — the key is read in one module, never reaches a client, the route's order of checks, deployment wiring.
 * The existing `/api/public/lead-capture` tests (unit + real database) still pass unchanged against the shared core.
+
+## Changing a request: `PUT /api/v1/website/flight-inquiries/{key}`
+
+For a customer who corrects a request already sent under `{key}` (usually after the answer to the first attempt was lost). It never creates a lead.
+
+* Same private network, bearer key, shared and per-visitor limits, 32 KB limit, **strict body (the same fields as creation, the whole request)** and signature v2,
+  signed with method `PUT` and this path, key included.
+* `If-Match` (required): the quoted SHA-256 of the exact body bytes of every version of this request the website knows it sent, at most 10, comma separated.
+
+| Answer | Meaning |
+|---|---|
+| `200 {ok, leadId, outcome: "updated", revision}` | nobody had worked on the lead: it now has the new details |
+| `200 … "noted"` | somebody is working on it: nothing was overwritten; the change is a note on the lead and the agent (or the administrators) are notified |
+| `200 … "unchanged"` | this exact version is already the latest (a retry) |
+| `404 not_found` | nothing was received under this key (send a normal creation), or the request came through the public hostname |
+| `409 version_conflict` | the latest version is not one of those named, or the lead predates versioning: nothing was written |
+| `428 precondition_required` | `If-Match` missing or malformed |
+
+"Worked" means accepted by an agent, any staff action, note, task, attachment, quote, booking or sequence, or travel details that no longer match the last version the
+customer sent. Contact name, phone and e-mail change only when the first request created the contact, it has not been altered, it has no other request and the new
+details belong to nobody else; otherwise they are written into a note. Versions are stored in `LeadSubmissionRevision` and removed with the lead.

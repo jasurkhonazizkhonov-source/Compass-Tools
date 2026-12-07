@@ -10,6 +10,7 @@ import { DatePicker } from "@/components/crm/date-picker";
 import { setLeadSegments } from "@/server/actions/leads";
 import { MAX_LEAD_SEGMENTS } from "@/lib/lead-itinerary";
 import type { AirportOption } from "@/server/queries/reference-data";
+import { safeActionMessage } from "@/lib/safe-action-message";
 
 export type EditableSegment = {
   /** Stable React key only — never sent to the server. */
@@ -85,7 +86,7 @@ export function LeadSegmentsEditor({ leadId, initialSegments }: { leadId: string
         setSaved(JSON.stringify(strip(segments)));
         toast.success("Itinerary saved");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to save the itinerary");
+        toast.error(safeActionMessage(err, "Failed to save the itinerary"));
       }
     });
   }

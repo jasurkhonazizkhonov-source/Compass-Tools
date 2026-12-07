@@ -3,6 +3,8 @@ import type { Prisma, QuoteStatus } from "@/generated/prisma/client";
 import { quoteVisibilityWhere, type Viewer } from "@/server/visibility";
 import { SEGMENT_SELECT } from "@/server/queries/segment-select";
 import { resolvePageSize } from "@/lib/pagination";
+import { activeQuoteLinkWhere, isPlausibleQuoteToken } from "@/lib/quote-link";
+import { quoteLinkLookupAllowed, recordQuoteLinkMiss } from "@/server/security/quote-link-lookups";
 
 export async function getQuotes(params: {
   status?: QuoteStatus | QuoteStatus[];
@@ -46,6 +48,8 @@ export async function getQuotes(params: {
         contact: { select: { id: true, firstName: true, lastName: true } },
         agent: { select: { id: true, fullName: true } },
         itinerary: { include: { segments: { include: { departureAirport: true, arrivalAirport: true }, orderBy: { sequence: "asc" }, take: 1 } } },
+        // Present only for a signed quote: the total the customer signed, in the quote's own currency.
+        booking: { select: { totalAmount: true } },
       },
       // Most-recently-active first (any status change — sent, opened,
       // viewed, signed, booked, canceled — bumps lastActivityAt via
@@ -112,16 +116,16 @@ export async function getQuoteDetail(quoteId: string, viewer: Viewer) {
         include: { createdBy: { select: { id: true, fullName: true } }, reviewedBy: { select: { id: true, fullName: true } } },
       },
       // Part 13 — the signed booking form's own data, shown on the quote
-      // page below the itinerary once a customer has signed. Passengers/
-      // signature included in full (no sensitive fields on either model —
-      // see their schema doc comments); paymentMethods explicitly
-      // allow-listed to the same safe display fields used everywhere else
+      // page below the itinerary once a customer has signed. Passengers
+      // included in full; the signature only as shown (never its IP address or
+      // browser details - those are read only by the audited reveal action);
+      // paymentMethods explicitly allow-listed to the same safe display fields used everywhere else
       // in this app (last4/brand/expiry/amount) — never encryptedPan, never
       // a CVV column (none exists in this schema at all).
       booking: {
         include: {
           passengers: true,
-          signature: true,
+          signature: { select: { id: true, signedName: true, signedAt: true } },
           paymentMethods: {
             select: { id: true, cardholderName: true, cardBrand: true, last4: true, expiryMonth: true, expiryYear: true, amountAllocated: true, status: true },
           },
@@ -141,8 +145,16 @@ export async function getQuoteDetail(quoteId: string, viewer: Viewer) {
  * needs to reach the customer, add it here explicitly.
  */
 export async function getQuoteByToken(token: string) {
+  // The public pages' only way in. An unknown, expired, replaced or malformed token all answer null; an address that keeps presenting such tokens is refused for a while.
+  if (!(await quoteLinkLookupAllowed())) return null;
+  const quote = isPlausibleQuoteToken(token) ? await findQuoteByActiveToken(token) : null;
+  if (!quote) await recordQuoteLinkMiss();
+  return quote;
+}
+
+function findQuoteByActiveToken(token: string) {
   return prisma.quote.findUnique({
-    where: { secureToken: token },
+    where: activeQuoteLinkWhere(token),
     select: {
       // contactId is used server-side only, to resolve which Company owns
       // this quote for branding purposes (getCompanyForContactId) — never
@@ -194,10 +206,7 @@ export async function getQuoteByToken(token: string) {
               middleName: true,
               lastName: true,
               type: true,
-              dateOfBirth: true,
-              gender: true,
-              tsaKnownTravelerNumber: true,
-              globalEntryNumber: true,
+              // Date of birth, gender and traveller identity numbers are never read for a public page: the cancellation form leaves them blank, and blank keeps what is on file.
             },
           },
         },

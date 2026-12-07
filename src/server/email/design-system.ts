@@ -249,8 +249,8 @@ export function renderPremiumShell(params: {
   const isMarketing = variant === "marketing";
 
   const header = isMarketing
-    ? `<td class="ct-pad" style="padding:26px 40px 22px; background:#ffffff;">${logoOrName(company, 160, 68, 21)}</td>`
-    : `<td class="ct-pad" style="padding:20px 32px 16px; background:#ffffff; border-bottom:1px solid ${EMAIL_TOKENS.hairline};">${logoOrName(company, 120, 50, 17)}</td>`;
+    ? `<td class="ct-pad" style="padding:26px 40px 22px; background:#ffffff;">${logoOrName(company, 144, 61, 21)}</td>`
+    : `<td class="ct-pad" style="padding:20px 32px 16px; background:#ffffff; border-bottom:1px solid ${EMAIL_TOKENS.hairline};">${logoOrName(company, 108, 45, 17)}</td>`;
 
   const hero =
     isMarketing && title

@@ -9,6 +9,7 @@
 import { prisma } from "@/lib/prisma";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { logActivity } from "@/server/activity-log";
+import { isQuoteCancelable } from "@/lib/quote-cancelability";
 import type { BookingStatus, Prisma, QuoteStatus } from "@/generated/prisma/client";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -136,34 +137,40 @@ async function writeQuoteStatus(
   actorId: string | undefined,
   extra?: Record<string, unknown>
 ): Promise<QuoteWithContact | null> {
-  const quote = await db.quote.findUniqueOrThrow({
-    where: { id: quoteId },
-    include: { contact: { select: { firstName: true, lastName: true } } },
-  });
+  // Decided from the current status and written only if the status is still that one. A change committed in between (a cancellation or a signature while the
+  // customer was opening the link) makes the write match nothing, and the decision is taken again from what the quote is now.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const quote = await db.quote.findUniqueOrThrow({
+      where: { id: quoteId },
+      include: { contact: { select: { firstName: true, lastName: true } } },
+    });
 
-  if (toStatus !== "CANCELED") {
-    // Once CANCELED, nothing auto-transitions it back onto the linear
-    // progression. Otherwise, only a strictly-forward move is allowed.
-    if (quote.status === "CANCELED" || STATUS_RANK[toStatus] <= STATUS_RANK[quote.status]) {
-      return null;
+    if (toStatus !== "CANCELED") {
+      // Once CANCELED, nothing auto-transitions it back onto the linear
+      // progression. Otherwise, only a strictly-forward move is allowed.
+      if (quote.status === "CANCELED" || STATUS_RANK[toStatus] <= STATUS_RANK[quote.status]) {
+        return null;
+      }
     }
+
+    const field = TIMESTAMP_FIELD[toStatus];
+    const written = await db.quote.updateMany({
+      where: { id: quoteId, status: quote.status },
+      data: {
+        status: toStatus,
+        lastActivityAt: new Date(),
+        ...(field ? { [field]: new Date() } : {}),
+        ...extra,
+      },
+    });
+    if (written.count === 0) continue;
+    await db.quoteStatusHistory.create({
+      data: { quoteId, fromStatus: quote.status, toStatus, changedById: actorId },
+    });
+
+    return quote;
   }
-
-  const field = TIMESTAMP_FIELD[toStatus];
-  await db.quote.update({
-    where: { id: quoteId },
-    data: {
-      status: toStatus,
-      lastActivityAt: new Date(),
-      ...(field ? { [field]: new Date() } : {}),
-      ...extra,
-    },
-  });
-  await db.quoteStatusHistory.create({
-    data: { quoteId, fromStatus: quote.status, toStatus, changedById: actorId },
-  });
-
-  return quote;
+  throw new Error("The quote was being changed at the same time. Please try again.");
 }
 
 async function fireQuoteStatusSideEffects(quote: QuoteWithContact, toStatus: QuoteStatus, actorId: string | undefined, activityDescription?: string) {
@@ -216,6 +223,41 @@ export async function transitionQuoteStatus(
   const quote = await prisma.$transaction((tx) => writeQuoteStatus(tx, quoteId, toStatus, actorId, options?.extra));
   if (!quote) return;
   await fireQuoteStatusSideEffects(quote, toStatus, actorId, options?.activityDescription);
+}
+
+export type CancelQuoteOutcome = { ok: true; bookingCanceled: boolean } | { ok: false; reason: "not-cancelable" | "ticketed" | "needs-approver" };
+
+/**
+ * The "Cancel Quote" action. A signed quote already has a booking waiting for ticketing: both are cancelled in ONE transaction, so the booking can never stay live
+ * under a cancelled quote. Nothing is deleted: the booking, its passengers, signature and payment records stay exactly as they were, and both status changes are
+ * written to their histories. The quote's row is locked first (a signing in progress is waited for and then seen), and a booking that has already been ticketed or
+ * confirmed is never cancelled this way - that goes through the formal cancellation workflow.
+ */
+export async function cancelQuoteWithBooking(quoteId: string, actorMayCancelBooking: boolean): Promise<CancelQuoteOutcome> {
+  const actorId = (await getCurrentAccount())?.id;
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Quote" WHERE "id" = ${quoteId} FOR UPDATE`;
+    const current = await tx.quote.findUniqueOrThrow({ where: { id: quoteId }, select: { status: true, booking: { select: { id: true, status: true, leadId: true, contactId: true } } } });
+    if (!isQuoteCancelable(current.status)) return { ok: false as const, reason: "not-cancelable" as const };
+    const booking = current.booking;
+    if (booking && (booking.status === "TICKETED" || booking.status === "CONFIRMED")) return { ok: false as const, reason: "ticketed" as const };
+    // Decided here, under the lock, from what the quote is NOW: a quote signed a moment ago has a booking even if the caller saw it unsigned.
+    if (booking && booking.status !== "CANCELED" && !actorMayCancelBooking) return { ok: false as const, reason: "needs-approver" as const };
+    const quote = await writeQuoteStatus(tx, quoteId, "CANCELED", actorId);
+    const cancelBooking = !!booking && booking.status !== "CANCELED";
+    if (booking && cancelBooking) {
+      await tx.booking.update({ where: { id: booking.id }, data: { status: "CANCELED" } });
+      await tx.bookingStatusHistory.create({ data: { bookingId: booking.id, fromStatus: booking.status, toStatus: "CANCELED", changedById: actorId } });
+      await logActivity(
+        { bookingId: booking.id, leadId: booking.leadId, contactId: booking.contactId, actorId, type: "BOOKING_STATUS_CHANGED", description: `Booking status changed from ${booking.status} to CANCELED because its quote was canceled` },
+        tx
+      );
+    }
+    return { ok: true as const, bookingCanceled: cancelBooking, quote };
+  });
+  if (!result.ok) return result;
+  if (result.quote) await fireQuoteStatusSideEffects(result.quote, "CANCELED", actorId);
+  return { ok: true, bookingCanceled: result.bookingCanceled };
 }
 
 // The one authoritative Booking-ticketing-status -> Quote-status mapping.

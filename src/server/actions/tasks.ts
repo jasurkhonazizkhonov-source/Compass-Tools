@@ -9,10 +9,15 @@ import { searchLeadsForTaskLink } from "@/server/queries/tasks";
 import { canViewTasks } from "@/lib/permissions";
 import { runDueTaskNotifications } from "@/server/due-task-notifications";
 import { taskVisibilityWhere, contactVisibilityWhere, leadVisibilityWhere } from "@/server/visibility";
+import { optionalIdArgs, requireIdArgs, requireTextArgs } from "@/server/action-args";
+import { assertAreaAccess } from "@/server/area-access";
 
 /** Thin server-action wrapper so the client-side lead combobox can call the query. */
 export async function searchLeadsForTaskLinkAction(query: string) {
+  requireTextArgs(query);
   const actor = await getCurrentAccount();
+  // A network endpoint: only a role that has the Tasks area may search through it (it returns leads and their customers).
+  if (!actor || !canViewTasks(actor.role)) return [];
   return searchLeadsForTaskLink(query, actor);
 }
 
@@ -24,6 +29,7 @@ const TASK_NOT_FOUND = "Task not found";
  * assignee (Part 18); Admin/Manager/Ticketing Agent act company-wide (see
  * taskVisibilityWhere). */
 async function assertTaskAccess(actor: Awaited<ReturnType<typeof getCurrentAccount>>, taskId: string) {
+  assertAreaAccess(actor, "tasks");
   const task = await prisma.task.findFirst({ where: { id: taskId, ...taskVisibilityWhere(actor) } });
   if (!task) throw new Error(TASK_NOT_FOUND);
   return task;
@@ -51,6 +57,7 @@ export async function createTask(params: z.infer<typeof createTaskSchema>) {
   const data = createTaskSchema.parse(params);
   const actor = await getCurrentAccount();
   if (!actor) throw new Error("Not authenticated");
+  assertAreaAccess(actor, "tasks");
 
   // A task's contactId/leadId are never trusted blindly — same IDOR
   // guarding as every other cross-entity reference in this codebase. A
@@ -159,6 +166,7 @@ export async function updateTask(params: z.infer<typeof updateTaskSchema>) {
 }
 
 export async function reassignTask(taskId: string, assigneeId: string) {
+  requireIdArgs(taskId, assigneeId);
   const actor = await getCurrentAccount();
   await assertTaskAccess(actor, taskId);
   const existing = await prisma.task.findUniqueOrThrow({ where: { id: taskId }, include: { assignee: true } });
@@ -193,6 +201,8 @@ export async function reassignTask(taskId: string, assigneeId: string) {
 
 /** Shared complete/reopen toggle — used by both the embedded per-lead widget and the dedicated Tasks page. */
 export async function toggleTask(taskId: string, path: { contactId?: string | null; leadId?: string | null } = {}) {
+  requireIdArgs(taskId);
+  optionalIdArgs(path?.contactId, path?.leadId);
   const actor = await getCurrentAccount();
   const task = await assertTaskAccess(actor, taskId);
   await prisma.task.update({
@@ -208,6 +218,7 @@ export async function toggleTask(taskId: string, path: { contactId?: string | nu
 }
 
 export async function deleteTask(taskId: string) {
+  requireIdArgs(taskId);
   const actor = await getCurrentAccount();
   const existing = await assertTaskAccess(actor, taskId);
 

@@ -27,9 +27,29 @@ export function inlineScriptHashes(html) {
     const type = (/\stype\s*=\s*["']([^"']*)["']/i.exec(attributes)?.[1] ?? "").trim().toLowerCase();
     if (!EXECUTABLE_TYPES.has(type)) continue;
     if (match[2].trim() === "") continue;
-    hashes.add(`'sha256-${createHash("sha256").update(match[2], "utf8").digest("base64")}'`);
+    hashes.add(cspHash(match[2]));
+    const deferred = beforeInteractiveSource(match[2]);
+    if (deferred !== undefined) hashes.add(cspHash(deferred));
   }
   return [...hashes].sort();
+}
+
+const cspHash = (text) => `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
+
+/**
+ * An inline next/script with strategy "beforeInteractive" (the theme bootstrap) is written into the page as `(self.__next_s=self.__next_s||[]).push([0,{children}])`;
+ * the Next.js runtime then creates a SECOND inline script whose text is exactly `children`. That one needs its own hash, or the browser refuses it (it did, found
+ * 2026-11-28: the theme was not applied before hydration on the pre-rendered pages). Only text that was in the page at BUILD time is ever hashed.
+ */
+export function beforeInteractiveSource(script) {
+  const match = /^\(self\.__next_s=self\.__next_s\|\|\[\]\)\.push\((\[[\s\S]*\])\)$/.exec(script.trim());
+  if (!match) return undefined;
+  try {
+    const [src, props] = JSON.parse(match[1]);
+    return !src && typeof props?.children === "string" && props.children !== "" ? props.children : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The base policy with its script-src replaced: 'self', the hashes, and whatever other sources it had - minus 'unsafe-inline' (and 'strict-dynamic' / nonces, which do not apply here). */

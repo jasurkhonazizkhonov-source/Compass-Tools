@@ -128,7 +128,7 @@ describe("airline logo — end-to-end through the exact reported bug scenario (A
       pricing: { adults: 1, children: 0, infants: 0, adultPrice: 1000, childPrice: 0, infantPrice: 0, taxes: 0, serviceFee: 0, gratuity: 0, total: 1000 },
       paymentMethods: [],
       paymentPaid: true,
-      passengers: [{ firstName: "Andrew", middleName: null, lastName: "Kent", dateOfBirth: null, type: "ADULT" }],
+      passengers: [{ firstName: "Andrew", middleName: null, lastName: "Kent", gender: null, dateOfBirth: null, type: "ADULT" }],
       contactName: "Andrew Kent",
       contactEmail: "andrew@example.com",
       contactPhone: "555-1212",

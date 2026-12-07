@@ -1,6 +1,7 @@
 import { Globe, UserPlus } from "lucide-react";
 import type { LeadSource } from "@/generated/prisma/client";
 import { leadSourceLabel } from "@/lib/status-meta";
+import { originHeading, type LeadOrigin } from "@/lib/lead-origin";
 
 // The CRM's own working clock (the header's clock and the Salesboard periods
 // use the same zone), shown explicitly so the time is never ambiguous.
@@ -38,10 +39,12 @@ export function formatCapturedAt(date: Date): string {
  * Pinned above the timeline rather than appended to it, so it stays in view
  * however long the history is and however much of it has been paged in.
  */
-export function LeadCapturedEvent({ createdAt, source }: { createdAt: Date; source: LeadSource }) {
-  const fromWebsite = source === "WEBSITE";
+export function LeadCapturedEvent({ createdAt, source, origin }: { createdAt: Date; source: LeadSource; origin: LeadOrigin }) {
+  // HOW the lead was created comes from its own history (see lib/lead-origin.ts); `source` is only the channel the customer came through. A lead an agent typed in is
+  // never called a website capture, whatever its source is.
+  const fromWebsite = origin.kind === "website";
   const Icon = fromWebsite ? Globe : UserPlus;
-  const title = fromWebsite ? "Lead Captured from Website" : `Lead Created — ${leadSourceLabel(source)}`;
+  const title = originHeading(origin, leadSourceLabel(source));
   return (
     <div className="mb-5 flex items-start gap-3 rounded-lg border bg-muted/30 px-4 py-3" data-testid="lead-captured-event">
       <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15">
@@ -52,6 +55,13 @@ export function LeadCapturedEvent({ createdAt, source }: { createdAt: Date; sour
         <p className="text-sm">
           <time dateTime={createdAt.toISOString()}>{formatCapturedAt(createdAt)}</time>
         </p>
+        {origin.kind === "manual" && (
+          <p className="text-sm" data-testid="lead-created-by">
+            Created by: <span className="font-medium">{origin.creatorName ?? "not recorded"}</span>
+          </p>
+        )}
+        {origin.kind === "manual" && <p className="text-xs text-muted-foreground">Source: {leadSourceLabel(source)}</p>}
+        {origin.kind === "other" && <p className="text-xs text-muted-foreground">Who created this lead was not recorded.</p>}
         <p className="text-xs text-muted-foreground">Original {fromWebsite ? "submission" : "creation"} time — not when it was accepted, reassigned or last updated.</p>
       </div>
     </div>

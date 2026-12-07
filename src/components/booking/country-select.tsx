@@ -34,10 +34,13 @@ export function CountrySelect({
   value,
   onChange,
   placeholder = "Select country",
+  "aria-labelledby": ariaLabelledBy,
 }: {
   value: string;
   onChange: (countryName: string) => void;
   placeholder?: string;
+  /** Id of the visible label that names the picker; without one it is named by its placeholder. */
+  "aria-labelledby"?: string;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -49,6 +52,8 @@ export function CountrySelect({
           variant="outline"
           role="combobox"
           aria-expanded={open}
+          aria-labelledby={ariaLabelledBy}
+          aria-label={ariaLabelledBy ? undefined : placeholder}
           className="w-full justify-between font-normal"
         >
           <span className={cn("truncate", !value && "text-muted-foreground")}>{value || placeholder}</span>

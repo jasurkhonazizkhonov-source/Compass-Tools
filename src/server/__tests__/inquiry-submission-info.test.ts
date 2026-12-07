@@ -38,10 +38,10 @@ const build = async (headers: Record<string, string>, serverToServer: boolean) =
 };
 
 describe("buildInquirySubmissionInfo - a visitor posting directly (CRM Inquiries)", () => {
-  it("records the trusted-proxy IPv4 and the platform's approximate location, with the capture time and no coordinates", async () => {
+  it("records the trusted-proxy IPv4 and the platform's approximate location, with the capture time and no coordinates the database did not confirm", async () => {
     const info = await build({ "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-city": "Los%20Angeles", "x-vercel-ip-country": "US", "x-vercel-ip-country-region": "CA", "x-vercel-ip-timezone": "America/Los_Angeles" }, false);
     expect(info).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", geoSource: "Vercel edge geolocation (approximate)", capturedAt: NOW });
-    expect(Object.keys(info!).join()).not.toMatch(/lat|lon/i);
+    expect(info).toMatchObject({ latitude: null, longitude: null, postalCode: null, accuracyRadiusKm: null });
   });
 
   it("records an IPv6 client in full, and falls back to the LOCAL database (with its source) when the platform sent no location", async () => {

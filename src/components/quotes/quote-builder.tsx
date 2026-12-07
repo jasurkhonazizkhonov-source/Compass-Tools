@@ -24,7 +24,7 @@ import { hydrateParsedSegments } from "@/lib/itinerary-parse-hydration";
 import { calculatePricing, GRATUITY_PRESETS } from "@/lib/pricing";
 import { createQuote } from "@/server/actions/quotes";
 import { sendQuote } from "@/server/actions/quotes";
-import { SUPPORTED_CURRENCIES, CURRENCY_LABELS, DEFAULT_EXCHANGE_RATES, buildPricingSnapshot, formatMoney, type SupportedCurrency } from "@/lib/currency";
+import { SUPPORTED_CURRENCIES, CURRENCY_LABELS, DEFAULT_EXCHANGE_RATES, buildPricingSnapshot, convertAmount, formatMoney, resolveExchangeRate, type SupportedCurrency } from "@/lib/currency";
 import { calculateFlightDurationMinutes } from "@/lib/flight-duration";
 
 function emptySegment(): EditableSegment {
@@ -481,7 +481,7 @@ export function QuoteBuilder({
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Gratuity</Label>
+              <Label className="text-xs">{currency === "USD" ? "Gratuity" : "Gratuity (entered in USD)"}</Label>
               <div className="flex gap-1.5">
                 {GRATUITY_PRESETS.map((g) => (
                   <Button
@@ -497,6 +497,11 @@ export function QuoteBuilder({
                 ))}
               </div>
               <Input type="number" value={gratuity} onChange={(e) => setGratuity(e.target.value)} className="h-8" placeholder="Custom amount" />
+              {currency !== "USD" && (
+                <p className="text-[11px] text-muted-foreground" data-testid="builder-gratuity-converted">
+                  The customer sees this as {formatMoney(convertAmount(Number(gratuity) || 0, resolveExchangeRate(currency, Number(exchangeRate) || null)), currency)}. On the booking form they choose their own gratuity in {currency}.
+                </p>
+              )}
             </div>
 
             <div className="border-t pt-3 space-y-1.5 text-sm">
