@@ -110,6 +110,7 @@ describe.skipIf(!enabled)("who may do what to somebody else's records - real Pos
     string
   >;
   let airports: number[] = [];
+  const createdAirports: number[] = [];
   const everyContact: string[] = [];
   let round = 0;
   let referrals = 0;
@@ -214,6 +215,12 @@ describe.skipIf(!enabled)("who may do what to somebody else's records - real Pos
     await account("FlightExpert", "FLIGHT_EXPERT", HOME);
     await account("Marketing", "MARKETING_AGENT", HOME);
     airports = (await prisma.airport.findMany({ take: 2, select: { id: true } })).map((a) => a.id);
+    // A freshly migrated database (the CI one) has no reference data: this suite makes the two airports its requests need, and removes them again afterwards.
+    for (let i = airports.length; i < 2; i++) {
+      const made = await prisma.airport.create({ data: { iata: `Z${i}${TAG.slice(-1)}`.slice(0, 3).toUpperCase(), name: `${TAG} airport ${i}`, city: "Testville", country: "Testland" } });
+      airports.push(made.id);
+      createdAirports.push(made.id);
+    }
     expect(airports).toHaveLength(2);
     await seed();
   }, 60_000);
@@ -231,6 +238,7 @@ describe.skipIf(!enabled)("who may do what to somebody else's records - real Pos
     await prisma.note.deleteMany({ where: { authorId: { in: people } } });
     await prisma.task.deleteMany({ where: { OR: [{ contactId: { in: everyContact } }, { assigneeId: { in: people } }] } });
     await prisma.contact.deleteMany({ where: { companyId: { in: [HOME, OTHER] } } });
+    if (createdAirports.length) await prisma.airport.deleteMany({ where: { id: { in: createdAirports } } }).catch(() => undefined);
     await prisma.notification.deleteMany({ where: { accountId: { in: people } } });
     await prisma.leadQueueEntry.deleteMany({ where: { accountId: { in: people } } });
     // The audit log is append-only, so accounts that wrote to it stay (in this disposable database).
