@@ -91,6 +91,7 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
         addresses: [fresh, fresh.toUpperCase(), "not-an-address", "", null, undefined],
         source: "crm_test",
         actorId: actors.Admin.id,
+        wording: "test wording",
         entity: { type: "Company", id: "default-company" },
       });
       expect(out).toEqual({ added: 1, alreadySubscribed: 0, optedOut: 0, skipped: 2 });
@@ -98,12 +99,15 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
       expect(stored?.status).toBe("SUBSCRIBED");
       expect(stored?.email).toBe(fresh.toLowerCase());
       expect(stored?.source).toBe("crm_test");
+      // the evidence of how it arrived: a staff statement, with who made it, when and the exact words
+      expect(stored).toMatchObject({ consentBasis: "STAFF_ATTESTED", consentRecordedById: actors.Admin.id, consentWording: "test wording" });
+      expect(stored?.consentRecordedAt).toBeInstanceOf(Date);
     });
 
     it("an address already subscribed is left exactly as it was, whatever its letter case", async () => {
       const email = addr("already");
       const existing = await prisma.subscriber.create({ data: { companyId: "default-company", email: email.toUpperCase(), source: "website", firstName: "Keep" } });
-      const out = await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [email], source: "crm_test", actorId: actors.Admin.id, entity: { type: "Company", id: "default-company" } });
+      const out = await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [email], source: "crm_test", actorId: actors.Admin.id, wording: "test wording", entity: { type: "Company", id: "default-company" } });
       expect(out).toEqual({ added: 0, alreadySubscribed: 1, optedOut: 0, skipped: 0 });
       const after = await prisma.subscriber.findUnique({ where: { id: existing.id } });
       expect(after).toMatchObject({ email: email.toUpperCase(), source: "website", firstName: "Keep", status: "SUBSCRIBED" });
@@ -115,7 +119,7 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
       const blocked = addr("blocked");
       const unsub = await prisma.subscriber.create({ data: { companyId: "default-company", email: gone, status: "UNSUBSCRIBED", unsubscribedAt: new Date("2026-01-01"), unsubscribeReasonCategory: "too_many" } });
       const supp = await prisma.subscriber.create({ data: { companyId: "default-company", email: blocked, status: "SUPPRESSED", suppressionReason: "COMPLAINT", suppressedAt: new Date("2026-02-02") } });
-      const out = await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [gone, blocked.toUpperCase()], source: "crm_test", actorId: actors.Admin.id, entity: { type: "Company", id: "default-company" } });
+      const out = await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [gone, blocked.toUpperCase()], source: "crm_test", actorId: actors.Admin.id, wording: "test wording", entity: { type: "Company", id: "default-company" } });
       expect(out).toEqual({ added: 0, alreadySubscribed: 0, optedOut: 2, skipped: 0 });
       expect(await prisma.subscriber.findUnique({ where: { id: unsub.id } })).toMatchObject({ status: "UNSUBSCRIBED", unsubscribeReasonCategory: "too_many" });
       expect(await prisma.subscriber.findUnique({ where: { id: supp.id } })).toMatchObject({ status: "SUPPRESSED", suppressionReason: "COMPLAINT" });
@@ -124,7 +128,7 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
     it("is company-scoped: the same address in another company's list is untouched and does not block this company", async () => {
       const shared = addr("shared");
       await prisma.subscriber.create({ data: { companyId: OTHER_COMPANY, email: shared, status: "UNSUBSCRIBED" } });
-      const out = await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [shared], source: "crm_test", actorId: actors.Admin.id, entity: { type: "Company", id: "default-company" } });
+      const out = await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [shared], source: "crm_test", actorId: actors.Admin.id, wording: "test wording", entity: { type: "Company", id: "default-company" } });
       expect(out.added).toBe(1);
       expect((await subscriber(shared, OTHER_COMPANY))?.status).toBe("UNSUBSCRIBED");
       expect((await subscriber(shared, "default-company"))?.status).toBe("SUBSCRIBED");
@@ -132,7 +136,7 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
 
     it("offering the same addresses twice creates nothing the second time", async () => {
       const email = addr("twice");
-      const input = { companyId: "default-company", addresses: [email], source: "crm_test", actorId: actors.Admin.id, entity: { type: "Company" as const, id: "default-company" } };
+      const input = { companyId: "default-company", addresses: [email], source: "crm_test", actorId: actors.Admin.id, wording: "test wording", entity: { type: "Company" as const, id: "default-company" } };
       expect((await optIn.offerAddressesToSubscribers(input)).added).toBe(1);
       expect(await optIn.offerAddressesToSubscribers(input)).toMatchObject({ added: 0, alreadySubscribed: 1 });
       expect(await prisma.subscriber.count({ where: { email: { equals: email, mode: "insensitive" } } })).toBe(1);
@@ -140,7 +144,7 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
 
     it("writes counts, never addresses, to the audit log", async () => {
       const email = addr("audited");
-      await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [email], source: "crm_test", actorId: actors.Admin.id, entity: { type: "Company", id: "default-company" } });
+      await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [email], source: "crm_test", actorId: actors.Admin.id, wording: "test wording", entity: { type: "Company", id: "default-company" } });
       const log = await prisma.auditLog.findFirst({ where: { actorId: actors.Admin.id, action: "SUBSCRIBERS_OFFERED_BY_STAFF" }, orderBy: { createdAt: "desc" } });
       expect(log).toBeTruthy();
       expect(JSON.stringify(log)).not.toContain(email);
@@ -308,6 +312,80 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
       const lead = await prisma.lead.create({ data: { contactId: c.id, status: "NEW", source: "PHONE", assignedAgentId: actors.AgentB.id } });
       expect(await origin.getLeadOrigin(lead.id, actors.AgentA)).toBeNull();
       expect(await origin.getLeadOrigin(lead.id, null)).toBeNull();
+    });
+  });
+
+  describe("consent evidence and who marketing e-mail is sent to", () => {
+    const COMPANY = `consent-${TAG}`;
+    let subs: typeof import("../subscribers");
+    let worker: typeof import("@/server/marketing/campaign-worker");
+    let campaignId = "";
+    const mk = (name: string, data: Record<string, unknown>) => prisma.subscriber.create({ data: { companyId: COMPANY, email: addr(name), ...data } as never });
+
+    beforeAll(async () => {
+      subs = await import("../subscribers");
+      worker = await import("@/server/marketing/campaign-worker");
+      await prisma.company.create({ data: { id: COMPANY, name: "Consent Co", signatureTemplate: "Regards" } });
+      await mk("customer", { source: "website_footer", consentBasis: "CUSTOMER_OPT_IN" });
+      await mk("attested", { source: "bulk_import", consentBasis: "STAFF_ATTESTED", consentRecordedById: actors.Admin.id, consentWording: "x" });
+      await mk("typed", { source: "crm_new_lead", consentBasis: "STAFF_ENTERED" });
+      await mk("legacy", { source: null, consentBasis: "LEGACY_UNVERIFIED" });
+      await mk("default-basis", {}); // a code path that says nothing about how the address arrived
+      await mk("unsub", { consentBasis: "CUSTOMER_OPT_IN", status: "UNSUBSCRIBED", unsubscribedAt: new Date() });
+      await mk("suppressed", { consentBasis: "STAFF_ATTESTED", status: "SUPPRESSED", suppressionReason: "BOUNCE", suppressedAt: new Date() });
+      campaignId = (await prisma.marketingCampaign.create({ data: { companyId: COMPANY, name: `c-${TAG}`, subject: "s", htmlContent: "<p>x</p>" } })).id;
+    });
+    afterAll(async () => {
+      await prisma.marketingCampaignSend.deleteMany({ where: { campaignId } });
+      await prisma.marketingCampaign.deleteMany({ where: { id: campaignId } });
+      await prisma.subscriber.deleteMany({ where: { companyId: COMPANY } });
+      await prisma.company.deleteMany({ where: { id: COMPANY } });
+    });
+
+    it("a row created without saying how the address arrived is NOT sendable (the database default is the safe value)", async () => {
+      expect((await subscriber(addr("default-basis"), COMPANY))?.consentBasis).toBe("STAFF_ENTERED");
+    });
+
+    it("the campaign audience is exactly the active subscribers with a recorded basis: a typed address, an unsubscribed one and a suppressed one are left out", async () => {
+      const created = await worker.snapshotAudienceChunk(campaignId, COMPANY, null);
+      const sends = await prisma.marketingCampaignSend.findMany({ where: { campaignId }, select: { subscriber: { select: { email: true } } } });
+      expect(created).toBe(3);
+      expect(sends.map((s) => s.subscriber.email).sort()).toEqual([addr("attested"), addr("customer"), addr("legacy")].sort());
+    });
+
+    it("MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=true also leaves out older records with no recorded origin; nobody is unsubscribed by it", async () => {
+      process.env.MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS = "true";
+      try {
+        const { marketableSubscriberWhere } = await import("@/lib/subscriber-opt-in");
+        const emails = (await prisma.subscriber.findMany({ where: marketableSubscriberWhere(COMPANY), select: { email: true } })).map((s) => s.email).sort();
+        expect(emails).toEqual([addr("attested"), addr("customer")].sort());
+      } finally {
+        delete process.env.MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS;
+      }
+      expect((await subscriber(addr("legacy"), COMPANY))?.status).toBe("SUBSCRIBED");
+    });
+
+    it("pasting a list needs the Administrator's own statement: without it nothing is created; with it every address records who, when and the exact words", async () => {
+      as("Admin");
+      const list = `${addr("paste-one")}\n${addr("paste-two")}`;
+      await expect(subs.createBulkSubscribers(list, false)).rejects.toThrow(/Confirm that these people have agreed/);
+      await expect(subs.createBulkSubscribers(list, undefined as never)).rejects.toThrow(/Confirm that these people have agreed/);
+      expect(await prisma.subscriber.count({ where: { email: { in: [addr("paste-one"), addr("paste-two")] } } })).toBe(0);
+      const out = await subs.createBulkSubscribers(list, true);
+      expect(out.created).toBe(2);
+      const one = await subscriber(addr("paste-one"), "default-company");
+      expect(one).toMatchObject({ source: "bulk_import", consentBasis: "STAFF_ATTESTED", consentRecordedById: actors.Admin.id, consentWording: "These people have agreed to receive marketing emails from us" });
+      expect(one?.consentRecordedAt).toBeInstanceOf(Date);
+    });
+
+    it("a person's own sign-up is recorded as theirs, and it lifts a staff-typed record to a customer opt-in without touching an unsubscribe", async () => {
+      const typed = await mk("self-signup", { source: "crm_new_lead", consentBasis: "STAFF_ENTERED" });
+      const { POST } = await import("@/app/api/public/subscribe/route");
+      const res = await POST(new Request("http://localhost/api/public/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: typed.email, companyId: COMPANY, source: "website_footer" }) }) as never);
+      expect(res.status).toBeLessThan(500);
+      const after = await subscriber(typed.email, COMPANY);
+      expect(after).toMatchObject({ status: "SUBSCRIBED", consentBasis: "CUSTOMER_OPT_IN", consentRecordedById: null });
+      expect(after?.consentRecordedAt).toBeInstanceOf(Date);
     });
   });
 });

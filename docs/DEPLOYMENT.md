@@ -298,6 +298,38 @@ Four behaviours of the sequence system changed. None of them needs a new environ
 * **Endpoints and switches.** It runs in the in-process poller (disabled by `DISABLE_IN_PROCESS_POLLER`); an external scheduler can call `GET /api/cron/sequence-replies` with the `CRON_SECRET` bearer (counts only in the answer). System Health reports whether it is running.
 * **Data minimisation.** No message body, attachment, subject, recipient list or full mailbox is read or stored. Stored: Gmail ids, the sender address of a reply, times, and the history position.
 
+### "Google hasn't verified this app" - why it appears and what can (and cannot) be done in the code
+
+**Why it appears (checked against Google's documentation, 18 Dec 2026).** The text "You've been given access to an app that's currently being tested" is Google's wording for an OAuth app whose consent-screen **publishing status is Testing**. It is a Google Cloud setting, not something the CRM sets. In Testing: only the listed **test users** (at most 100) can connect; the notice appears for every one of them; and for an External app **refresh tokens expire after 7 days** unless only basic identity scopes are used. The CRM requests Gmail scopes, so every connection stops working about a week after it was made and shows *Reconnect Gmail* (`GmailConnection.status = REVOKED`). That is probably also the cause of "Gmail needs to be reconnected" notices that keep returning.
+
+**What the code requests** (`src/server/auth/gmail-oauth-config.ts`, pinned by `src/lib/__tests__/gmail-permission-copy.test.ts`):
+
+| Scope | Google class | Needed for | Optional for the user |
+|---|---|---|---|
+| `gmail.send` | sensitive | sending quotes, follow-up emails and campaigns from the person's own address | no |
+| `gmail.metadata` | restricted | detecting that a customer replied, to stop a sequence (labels and headers only, never the body) | yes |
+| `openid`, `email` | basic | confirming which Gmail address was granted | - |
+
+Nothing broader (`gmail.readonly`, `gmail.modify`, `gmail.compose`...) is requested, and a test fails if that changes. The scopes are the minimum for the two features; no scope can be removed without removing a feature. Making reply detection a separate, later opt-in would not remove it from the verification, because the app would still request a restricted scope.
+
+**Improvements made in the code (this release):** the privacy policy now describes both permissions accurately and carries Google's Limited Use statement (it previously said Gmail access was "limited to sending mail", which was no longer true); *Connect/Reconnect Gmail* first shows what Google will ask for and says plainly that a notice may appear while Google's review is pending; the same short explanation sits in the sequence "Gmail is not connected" notice. Google's own consent screen is untouched and always shown. Nothing hides, suppresses or pre-empts Google's warning.
+
+**What only the Google Cloud project owner can do.** The warning goes away only when Google changes the app's state. Three real routes (choose one; the first two avoid Google's security assessment):
+
+1. **Internal** (only if the Google Cloud project belongs to a Google Workspace organisation and every person who connects Gmail has an account in that organisation): *Google Auth Platform > Audience > User type: Internal*. No verification, no warning, no test-user list, no 7-day expiry. People with ordinary @gmail.com addresses outside the organisation cannot connect.
+2. **External, published, sending only:** publish to *In production* and complete verification for the sensitive `gmail.send` scope. Reply detection would have to be switched off first, because `gmail.metadata` is restricted. This needs a small code change (stop requesting `gmail.metadata`); it is not made because it removes a working feature - say if you want it.
+3. **External, published, both scopes:** verification plus Google's restricted-scope **security assessment** by an approved assessor, repeated at least every 12 months. The CRM stores and processes Gmail identifiers on its own server, so the exemption for apps that do not use a server does not apply.
+
+**To prepare verification (everything below can be done without changing any code):**
+
+* Consent screen: app name, user-support email, developer contact email, logo, **home page `https://compass-tools.com`**, **privacy policy `https://compass-tools.com/privacy`**, terms `https://compass-tools.com/terms`, **authorized domain `compass-tools.com`** (verified as owned in Google Search Console by the same Google account). The privacy policy must be on an authorized domain; the staff sign-in page currently links to `businessflights.travel/privacy-policy`, so either use the CRM's own `/privacy` on the consent screen or also authorize and verify `businessflights.travel`.
+* The redirect URI and JavaScript origin must be exactly the ones in the table at the top of this guide.
+* Per-scope justification text for each scope in the table above (copy the "Needed for" column), and a short screen recording (unlisted video link) of the whole flow: signing in, *Connect Gmail*, Google's consent screen with the client ID visible, a quote being sent, and a reply stopping a sequence.
+* Confirm the hosting providers named in the privacy policy ("Service providers") are the ones actually in use today; the policy still names Vercel for application hosting.
+* After Google approves (or after the app is switched to Internal): **every user reconnects Gmail once** (tokens issued while the app was in Testing keep their 7-day life), then check that the notice no longer appears. Until someone has really connected through Google's screen after the change, the warning must not be reported as fixed.
+
+Sources: [Using OAuth 2.0 to access Google APIs](https://developers.google.com/identity/protocols/oauth2), [OAuth app state overview](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview), [Choose Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes), [Restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
+
 ### Sending order and capacity - first emails before follow-ups
 
 * Everyone waiting for their **first** email is served before anyone's follow-up (step 2, then 3...), so a limited allowance goes to newly enrolled customers first. Sequences take turns (one 3,000-lead enrollment cannot starve another sequence); within a sequence the longest-waiting goes first. Configured delays are never shortened.

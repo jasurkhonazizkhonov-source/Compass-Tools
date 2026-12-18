@@ -135,7 +135,7 @@ describe.skipIf(!enabled)("a deactivated account sends nothing - real PostgreSQL
   it("a deactivated author's campaign is paused before anything is claimed, and cannot be queued or resumed", async () => {
     const worker = await import("@/server/marketing/campaign-worker");
     const delivery = await import("@/server/actions/campaign-delivery");
-    await prisma.subscriber.create({ data: { companyId: COMPANY, email: `subscriber-${TAG}@example.test` } });
+    await prisma.subscriber.create({ data: { companyId: COMPANY, email: `subscriber-${TAG}@example.test`, consentBasis: "CUSTOMER_OPT_IN" } }); // a marketing subscriber must have a recorded basis to be sent to (the database default is the non-sendable STAFF_ENTERED)
     const make = async (status: "QUEUED" | "DRAFT" | "PAUSED") =>
       (await prisma.marketingCampaign.create({ data: { companyId: COMPANY, name: `${status} ${TAG}`, subject: "News", htmlContent: "<p>News</p>", createdById: ids.leaver, status, queuedAt: new Date(0) } })).id;
     const [queued, draft, paused] = [await make("QUEUED"), await make("DRAFT"), await make("PAUSED")];

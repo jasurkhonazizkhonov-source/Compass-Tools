@@ -69,9 +69,44 @@ export default function PrivacyPage() {
           <p>
             Staff accounts sign in to the CRM with Google Sign-In. We receive the basic profile information Google
             provides (name, email address) to identify the account; we do not receive or store the Google account
-            password. A staff member may separately, explicitly connect their own Gmail account so the CRM can send
-            email (such as a quote) on their behalf — this is a distinct authorization from signing in, limited to
-            sending mail, and can be disconnected at any time.
+            password. A staff member may separately, explicitly connect their own Gmail account — a distinct authorization
+            from signing in that can be disconnected at any time. It is described in full in the next section.
+          </p>
+        </section>
+        <section>
+          <h2>Google user data (Gmail)</h2>
+          <p>
+            When a staff member connects their own Gmail account, Google asks them to allow up to two permissions, each shown on
+            Google&apos;s own consent screen:
+          </p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li>
+              <strong>Send email on your behalf</strong> — so quotes and follow-up emails the staff member chooses to send go out from
+              their own Gmail address.
+            </li>
+            <li>
+              <strong>View email message metadata</strong> (optional) — so the CRM can notice that a customer has replied to an email the
+              CRM itself sent, and stop the automatic follow-ups. Only message labels and basic headers of conversations that the CRM
+              started are read.
+            </li>
+          </ul>
+          <p className="mt-2">
+            The CRM does not read the content of any message or attachment, does not read the rest of the mailbox, and does not delete
+            or change any email. It stores Gmail&apos;s message and conversation identifiers for the emails it sent, the time and sender
+            address of a reply, and the connection&apos;s refresh token (the credential Google issues for it), which is kept encrypted. No Gmail data is sold, used for
+            advertising, or used to develop, improve or train generalized artificial-intelligence or machine-learning models. The
+            connection can be removed at any time from the CRM&apos;s account menu, or from the Google Account permissions page.
+          </p>
+          <p className="mt-2">
+            {PRODUCT_NAME}&apos;s use and transfer to any other app of information received from Google APIs will adhere to the{" "}
+            <a
+              href="https://developers.google.com/terms/api-services-user-data-policy"
+              className="underline underline-offset-4 transition-colors hover:text-foreground"
+              rel="noopener noreferrer"
+            >
+              Google API Services User Data Policy
+            </a>
+            , including the Limited Use requirements.
           </p>
         </section>
         <section>

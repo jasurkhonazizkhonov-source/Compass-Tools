@@ -13,7 +13,7 @@ import { calculatePricing } from "@/lib/pricing";
 import { sendEmail } from "@/server/email/service";
 import { buildQuoteEmail } from "@/server/email/templates";
 import { toEmailSegments } from "@/server/email/segment-mapper";
-import { cancelQuoteWithBooking, transitionQuoteStatus } from "@/server/quote-status";
+import { cancelQuoteWithBooking, recordQuoteLinkIssued, transitionQuoteStatus } from "@/server/quote-status";
 import { getCompanyForAccountId } from "@/server/queries/company";
 import { buildPublicQuoteUrl, resolveBaseUrl } from "@/lib/company-config";
 import { applyLeadStatusChange } from "@/server/lead-status-change";
@@ -384,8 +384,6 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
   // a later (post-send) failure cannot email the customer a second time.
   let emailSent = false;
   const deliverQuote = async () => {
-    // Valid from the moment it is sent; stamped first so the link works as soon as the message arrives.
-    await prisma.quote.update({ where: { id: quote.id }, data: { linkExpiresAt: quoteLinkExpiry() } });
     const baseUrl = resolveBaseUrl();
     const viewDealUrl = buildPublicQuoteUrl(quote.secureToken);
     const trackingPixelUrl = `${baseUrl}/api/track/quote-open/${quote.secureToken}`;
@@ -456,11 +454,20 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
       return { ok: false as const, error: result.error };
     }
 
+    // The link's validity starts now, from a send that really went out (a failed send returned above and changed nothing), and is recorded with its date. Never allowed to
+    // undo the send: the message is already with the customer, so a failure here is logged and the (older) expiry stays.
+    const alreadySent = quote.status !== "DRAFT" && quote.status !== "EXCHANGE_APPROVED";
+    let linkExpiresAt: Date | null | undefined;
+    try {
+      linkExpiresAt = await recordQuoteLinkIssued({ quoteId, quoteNumber: quote.quoteNumber, actorId: actor?.id, kind: alreadySent ? "RESENT" : "SENT" });
+    } catch (err) {
+      console.error(`Failed to record the quote link expiry (quote ${quote.id}) (${safeErrorTag(err)})`);
+    }
     await transitionQuoteStatus(quoteId, "SENT");
 
     // A deliberate resend (the quote had already gone out, so the status above did not move) is its own entry in the history: the status history cannot show it.
     if (quote.status !== "DRAFT" && quote.status !== "EXCHANGE_APPROVED") {
-      await logActivity({ quoteId, leadId: quote.leadId, contactId: quote.contactId, actorId: actor?.id, type: "QUOTE_RESENT", description: `Quote ${quote.quoteNumber} resent to the customer` });
+      await logActivity({ quoteId, leadId: quote.leadId, contactId: quote.contactId, actorId: actor?.id, type: "QUOTE_RESENT", description: `Quote ${quote.quoteNumber} resent to the customer${linkExpiresAt ? `; the link is valid until ${linkExpiresAt.toISOString().slice(0, 10)}` : linkExpiresAt === null ? "; the link does not expire" : ""}` });
     }
 
     // A quote reaching the customer is meaningful activity on the lead and the
@@ -610,13 +617,14 @@ export async function replaceQuoteLink(quoteId: string) {
   requireIdArgs(quoteId);
   const actor = await getCurrentAccount();
   if (!actor || actor.status !== "ACTIVE" || !canViewQuotesPage(actor.role)) throw new ExpectedActionError("You are not authorized to change this quote's link.");
-  const quote = await prisma.quote.findFirst({ where: { id: quoteId, ...quoteVisibilityWhere(actor) }, select: { id: true, quoteNumber: true } });
+  const quote = await prisma.quote.findFirst({ where: { id: quoteId, ...quoteVisibilityWhere(actor) }, select: { id: true, quoteNumber: true, linkExpiresAt: true } });
   if (!quote) throw new ExpectedActionError("Quote not found");
+  const expiresAt = quoteLinkExpiry();
   await prisma.$transaction([
-    prisma.quote.update({ where: { id: quote.id }, data: { secureToken: nanoid(32), linkExpiresAt: quoteLinkExpiry() } }),
+    prisma.quote.update({ where: { id: quote.id }, data: { secureToken: nanoid(32), linkExpiresAt: expiresAt } }),
     // A remembered "just sent" claim must not stop the new link from being sent straight away.
     prisma.quoteSendClaim.deleteMany({ where: { quoteId: quote.id } }),
-    prisma.auditLog.create({ data: { actorId: actor.id, action: "QUOTE_LINK_REPLACED", entityType: "Quote", entityId: quote.id, metadata: { quoteNumber: quote.quoteNumber } } }),
+    prisma.auditLog.create({ data: { actorId: actor.id, action: "QUOTE_LINK_REPLACED", entityType: "Quote", entityId: quote.id, metadata: { quoteNumber: quote.quoteNumber, expiresAt: expiresAt?.toISOString() ?? null, previousExpiresAt: quote.linkExpiresAt?.toISOString() ?? null } } }),
   ]);
   revalidatePath(`/quotes/${quote.id}`);
 }

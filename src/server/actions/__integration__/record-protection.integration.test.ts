@@ -219,7 +219,7 @@ describe.skipIf(!enabled)("record protection - real PostgreSQL", () => {
       const upper = `Opted.Out-${TAG}@Example.test`;
       await prisma.subscriber.create({ data: { companyId: CO, email: upper, status: "UNSUBSCRIBED" } });
       await prisma.subscriber.create({ data: { companyId: CO, email: `blocked-${TAG}@example.test`, status: "SUPPRESSED" } });
-      const r = await subscribers.createBulkSubscribers(`${upper.toLowerCase()}\nblocked-${TAG}@example.test\nfresh-${TAG}@example.test`);
+      const r = await subscribers.createBulkSubscribers(`${upper.toLowerCase()}\nblocked-${TAG}@example.test\nfresh-${TAG}@example.test`, true);
       expect(r.created).toBe(1);
       expect(r.results.filter((x) => x.outcome === "previously_unsubscribed")).toHaveLength(2);
       expect(await prisma.subscriber.count({ where: { companyId: CO, email: { in: [upper], mode: "insensitive" } } })).toBe(1);
@@ -252,7 +252,7 @@ describe.skipIf(!enabled)("record protection - real PostgreSQL", () => {
       expect(await blocked(`abc-${TAG}@example.test`)).toBe(false);
       expect(await blocked(`xyz123-${TAG}@example.test`)).toBe(false);
       expect(await blocked(`A_C-${TAG}@example.test`)).toBe(true);
-      expect((await subscribers.createBulkSubscribers(`a-c-${TAG}@example.test`)).created).toBe(1);
+      expect((await subscribers.createBulkSubscribers(`a-c-${TAG}@example.test`, true)).created).toBe(1);
     });
 
     it("recording an opt-out twice, or for a suppressed address, changes nothing already recorded", async () => {
@@ -313,6 +313,24 @@ describe.skipIf(!enabled)("record protection - real PostgreSQL", () => {
       await payments.confirmPaymentReceived({ bookingId: x.booking.id, paymentMethodId: x.card.id, amount: 750, status: "SUCCEEDED", requestId: randomUUID() });
       expect(await counts(x.card.id, x.booking.id)).toEqual({ charges: 2, activities: 2 });
       expect((await prisma.paymentMethod.findUniqueOrThrow({ where: { id: x.card.id } })).workflowStatus).toBe("CONFIRMED");
+    });
+
+    it("a later FAILED attempt never relabels a card that already has a successful payment; the attempt is still kept in the history", async () => {
+      const x = await makeBooked();
+      as("ADMIN");
+      const status = async () => (await prisma.paymentMethod.findUniqueOrThrow({ where: { id: x.card.id } })).workflowStatus;
+      const record = (amount: number, outcome: "SUCCEEDED" | "FAILED") => payments.confirmPaymentReceived({ bookingId: x.booking.id, paymentMethodId: x.card.id, amount, status: outcome, requestId: randomUUID() });
+      await record(100, "FAILED");
+      expect(await status()).toBe("FAILED"); // no successful payment yet: the card is FAILED, as before
+      await record(100, "SUCCEEDED");
+      expect(await status()).toBe("CONFIRMED");
+      await record(50, "FAILED"); // a second, unsuccessful try for the balance
+      expect(await status()).toBe("CONFIRMED"); // the earlier success is not erased
+      const history = await prisma.paymentCharge.findMany({ where: { paymentMethodId: x.card.id }, orderBy: { createdAt: "asc" }, select: { status: true } });
+      expect(history.map((c) => c.status)).toEqual(["FAILED", "SUCCEEDED", "FAILED"]); // nothing recorded is changed or removed
+      const failedNote = await prisma.activity.findMany({ where: { bookingId: x.booking.id, description: { contains: "recorded as failed" } }, select: { description: true } });
+      expect(failedNote).toHaveLength(2);
+      expect(failedNote.some((a) => /successful payment is already recorded/.test(a.description))).toBe(true);
     });
 
     it("an amount with more than two decimals is compared and stored as the database rounds it", async () => {

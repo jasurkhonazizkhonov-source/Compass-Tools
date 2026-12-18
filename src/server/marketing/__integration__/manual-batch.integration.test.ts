@@ -39,7 +39,7 @@ describe.skipIf(!enabled)("the older manual campaign batch under concurrency - r
     const key = `${TAG}-${++n}`;
     await prisma.company.create({ data: { id: key, name: "Batch Co", signatureTemplate: "Regards" } });
     const admin = await prisma.account.create({ data: { fullName: "Batch Admin", email: `admin-${key}@example.test`, role: "ADMIN", status: "ACTIVE", companyId: key } });
-    await prisma.subscriber.createMany({ data: Array.from({ length: subscribers }, (_, i) => ({ companyId: key, email: `s${i}-${key}@example.test` })) });
+    await prisma.subscriber.createMany({ data: Array.from({ length: subscribers }, (_, i) => ({ companyId: key, email: `s${i}-${key}@example.test`, consentBasis: "CUSTOMER_OPT_IN" as const })) }); // a marketing subscriber must have a recorded basis to be sent to (the database default is the non-sendable STAFF_ENTERED)
     const campaign = await prisma.marketingCampaign.create({ data: { companyId: key, name: key, subject: "News", htmlContent: "<p>News</p>", createdById: admin.id, status: "SENDING" } });
     currentActor = { id: admin.id, role: "ADMIN", companyId: key, status: "ACTIVE", fullName: admin.fullName, email: admin.email };
     return { company: key, admin, campaign: campaign.id };

@@ -8,6 +8,8 @@ import { Loader2, CheckCircle2, XCircle, AlertTriangle, Pencil, ChevronLeft, Che
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { SUBSCRIBE_IMPORT_LABEL } from "@/lib/subscriber-opt-in";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   Dialog,
@@ -58,6 +60,8 @@ const OUTCOME_META: Record<BulkSubscriberRowResult["outcome"], { icon: typeof Ch
 export function BulkSubscriberDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const router = useRouter();
   const [text, setText] = useState("");
+  // The Administrator's own statement that these people agreed to marketing e-mail. Never pre-ticked, and the server refuses the list without it.
+  const [attested, setAttested] = useState(false);
   const [results, setResults] = useState<BulkSubscriberRowResult[] | null>(null);
   // Keyed by row index — only rows the user has actually edited get an
   // entry here. Only "invalid" rows render an editable Input at all (see
@@ -70,6 +74,7 @@ export function BulkSubscriberDialog({ open, onOpenChange }: { open: boolean; on
   const [isPending, startTransition] = useTransition();
 
   function reset() {
+    setAttested(false);
     setText("");
     setResults(null);
     setEdits({});
@@ -115,7 +120,7 @@ export function BulkSubscriberDialog({ open, onOpenChange }: { open: boolean; on
   function handleCreate() {
     startTransition(async () => {
       try {
-        const summary = await createBulkSubscribers(effectiveText);
+        const summary = await createBulkSubscribers(effectiveText, attested);
         toast.success(`${summary.created} subscriber${summary.created === 1 ? "" : "s"} added`);
         router.refresh();
         handleOpenChange(false);
@@ -280,11 +285,20 @@ export function BulkSubscriberDialog({ open, onOpenChange }: { open: boolean; on
           </div>
         )}
 
+        {results && (
+          <label className="flex items-start gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm" htmlFor="bulk-subscribers-attest">
+            <Checkbox id="bulk-subscribers-attest" checked={attested} onCheckedChange={(v) => setAttested(v === true)} className="mt-0.5" />
+            <span>
+              {SUBSCRIBE_IMPORT_LABEL}. <span className="text-muted-foreground">Your name, the time and this statement are saved with each address added.</span>
+            </span>
+          </label>
+        )}
+
         <DialogFooter>
           {results ? (
             <>
               <Button variant="outline" onClick={() => { setResults(null); setEdits({}); }} disabled={isPending}>Back to Edit</Button>
-              <Button onClick={handleCreate} disabled={isPending || newCount === 0} className="gap-1.5">
+              <Button onClick={handleCreate} disabled={isPending || newCount === 0 || !attested} className="gap-1.5">
                 {isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Add {newCount} Subscriber{newCount === 1 ? "" : "s"}
               </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { LogOut, UserCircle2, Mail, MailCheck, MailWarning } from "lucide-react";
 import {
   DropdownMenu,
@@ -11,6 +11,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/crm/confirm-dialog";
+import { GmailPermissionsExplainer } from "@/components/crm/gmail-permissions-explainer";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ROLE_LABELS } from "@/lib/permissions";
 import { initials } from "@/lib/account-format";
@@ -34,6 +36,7 @@ type AccountOption = { id: string; fullName: string; email: string; role: Accoun
  */
 export function AccountMenu({ current, gmailStatus }: { current: AccountOption | null; gmailStatus: GmailConnectionState }) {
   const [isPending, startTransition] = useTransition();
+  const [connectOpen, setConnectOpen] = useState(false);
 
   function handleSignOut() {
     startTransition(async () => {
@@ -44,10 +47,13 @@ export function AccountMenu({ current, gmailStatus }: { current: AccountOption |
     });
   }
 
+  // Choosing Connect/Reconnect first shows what will be asked of Google (permissions, in plain words); only "Continue to Google" starts the real consent flow.
   function handleConnectGmail() {
-    startTransition(async () => {
-      await startGmailConnect(); // redirects to Google's consent screen
-    });
+    setConnectOpen(true);
+  }
+
+  async function continueToGoogle() {
+    await startGmailConnect(); // redirects to Google's consent screen
   }
 
   function handleDisconnectGmail() {
@@ -57,6 +63,7 @@ export function AccountMenu({ current, gmailStatus }: { current: AccountOption |
   }
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
@@ -124,5 +131,15 @@ export function AccountMenu({ current, gmailStatus }: { current: AccountOption |
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    <ConfirmDialog
+      open={connectOpen}
+      onOpenChange={setConnectOpen}
+      title={gmailStatus === "REVOKED" ? "Reconnect your Gmail" : "Connect your Gmail"}
+      description={<GmailPermissionsExplainer />}
+      confirmLabel="Continue to Google"
+      variant="default"
+      onConfirm={continueToGoogle}
+    />
+    </>
   );
 }

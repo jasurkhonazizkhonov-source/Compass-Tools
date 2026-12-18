@@ -424,6 +424,19 @@ an **unauthenticated `POST /api/cron/cvv-cleanup` is refused**, and `www.compass
 Also by hand, once: sign in with Google; open **System Health**; save any record (proves Server Actions work through the tunnel);
 connect Gmail.
 
+### 9.4 HTTPS-only public addresses: what the code now guarantees, and the Cloudflare settings it cannot set (18 Dec 2026)
+
+**In the code:** every public address is built from `APP_BASE_URL` (`resolveBaseUrl()`). In production a public host written with `http://` is **used as `https://`** (and logged); only `localhost`, `127.0.0.1`, `[::1]` and `*.localhost` may stay on `http`. That value feeds the canonical tags, the sitemap, JSON-LD, the Gmail OAuth redirect URI, every e-mailed link and the quote link. `PUBLIC_QUOTE_BASE_URL` must be `https://` in production. `http://` requests that reached Cloudflare are answered with a `308` to `https://` (query string kept) by `src/lib/https-redirect.ts`, and `http://www.` is a single hop to the apex. Cookies are `Secure` in production and `Strict-Transport-Security: max-age=63072000` is sent. Nothing trusts `X-Forwarded-Proto`: the only evidence is Cloudflare's own `CF-Visitor` header.
+
+**Cloudflare, to be set by you (not changed by this work; check each in the dashboard, then run `bash deploy/verify.sh`):**
+
+1. SSL/TLS > Edge Certificates: **Always Use HTTPS = On** (this also covers `/_next/static/*`, which the app cannot redirect), **Automatic HTTPS Rewrites = On**, **Minimum TLS = 1.2**.
+2. Rules > Redirect Rules: `www.compass-tools.com` -> `https://compass-tools.com` as a **dynamic 308 that keeps the path and query string** (§7); with Always Use HTTPS on, `http://www.` is then at most two hops at the edge.
+3. DNS: both `compass-tools.com` and `www.compass-tools.com` must exist and be proxied (the www record is required for the redirect to be reachable).
+4. For the quote address: the `businessflights.travel` zone needs its own Always Use HTTPS and the forwarding rules in `docs/PUBLIC_QUOTE_URL.md`.
+5. Verify from outside: `curl -sI http://compass-tools.com/features?x=1` -> `301/308` to `https://compass-tools.com/features?x=1`; `curl -sI https://www.compass-tools.com/features` -> `308` to the apex; `curl -sI https://compass-tools.com/login | grep -i strict-transport`.
+6. **Live read-only check, 18 Dec 2026:** `http://compass-tools.com/features?x=1` and `http://www.compass-tools.com/features?x=1` both answered **200 with no redirect to HTTPS**, and `https://www.compass-tools.com/features` also answered 200 (no redirect to the apex). So today neither Cloudflare's *Always Use HTTPS* nor the application's own redirects are acting on production: the deployed build predates `src/lib/https-redirect.ts` and `src/lib/canonical-host.ts`. Turn *Always Use HTTPS* on now (it needs no deployment); the application-level redirects and the www-to-apex rule take effect once this release is deployed. HSTS (`max-age=63072000`) and the HTTPS pages themselves are already correct.
+
 ## 10. Daily CVV cleanup
 
 ### 10.1 What is guaranteed regardless of this job

@@ -15,6 +15,7 @@ import { SAMPLE_RECIPIENT, hasErrors, parseStoredDesign, personalizeHtml, person
 import { dailyLimit, getCampaignStats, processCampaignNow, sendsPerMinute, type CampaignStats } from "@/server/marketing/campaign-worker";
 import { optionalIdArgs, optionalTextArgs, requireIdArgs, requireTextArgs } from "@/server/action-args";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
+import { marketableSubscriberWhere } from "@/lib/subscriber-opt-in";
 
 // Durable campaign delivery controls and the block builder's server side. Admin / Marketing Agent only, company-scoped; every action re-checks that itself.
 // Returned failures are ordinary `{ ok: false, error }` values (a thrown message reaches the browser as an opaque production digest); only an authorization failure throws.
@@ -156,8 +157,8 @@ export async function queueCampaign(campaignId: string, scheduledAt?: string | n
   const sender = campaign.createdById ?? admin.id;
   if (campaign.createdBy?.status === "INACTIVE") return fail(DEACTIVATED_SENDER);
   if ((await getGmailConnectionState(sender)) !== "CONNECTED") return fail("The sending account has no connected Gmail. Connect Gmail (or have the campaign's author do so) before queueing.");
-  const audience = await prisma.subscriber.count({ where: { companyId: admin.companyId, status: "SUBSCRIBED" } });
-  if (audience === 0) return fail("There are no active subscribers to send this campaign to right now.");
+  const audience = await prisma.subscriber.count({ where: marketableSubscriberWhere(admin.companyId) });
+  if (audience === 0) return fail("There are no active subscribers with a recorded consent basis to send this campaign to right now.");
 
   const status = when ? "SCHEDULED" : "QUEUED";
   const res = await prisma.marketingCampaign.updateMany({

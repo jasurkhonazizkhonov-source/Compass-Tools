@@ -36,3 +36,20 @@ cannot tell a marketing opt-in from a plain flight request, stop and ask for a d
    losing the lead.
 
 Until you answer step 1, the safe state is the current one.
+
+## Update 2026-12-18 - staff-entered and customer-entered subscribers are now kept apart, with evidence
+
+**Implemented (additive migration `20261218000100_subscriber_consent_evidence`, tested over existing rows on a disposable database; not applied anywhere else):**
+
+* `Subscriber.consentBasis`: `CUSTOMER_OPT_IN` (the person signed up themselves), `STAFF_ATTESTED` (a staff member stated the person agreed, with their name, the time and the exact wording they confirmed in `consentRecordedById`, `consentRecordedAt`, `consentWording`), `STAFF_ENTERED` (a staff member only typed the address), `LEGACY_UNVERIFIED` (older record, origin not recorded). The database default is the non-sendable `STAFF_ENTERED`, so a future code path must say how an address arrived.
+* The staff tick boxes (New Lead, bulk contacts) now start **unticked**, and their wording is the staff member's statement ("This customer has agreed to receive marketing emails: ..."). Ticking it records `STAFF_ATTESTED`. The Administrator's pasted list needs the same statement (the server refuses it without).
+* Marketing campaigns are sent only to active subscribers whose basis is `CUSTOMER_OPT_IN` or `STAFF_ATTESTED`, plus `LEGACY_UNVERIFIED` unless `MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=true`. `STAFF_ENTERED` is never sent to. Unsubscribe and suppression still win and are still re-checked at send time. Sequence follow-ups (one-to-one e-mail) are not marketing campaigns and are unaffected.
+* How existing rows were classified: added by the old pre-ticked boxes (`crm_new_lead`, `crm_bulk_contacts`) -> `STAFF_ENTERED` (they will no longer receive campaigns); the Administrator's old pasted lists, rows with no source and the records created by an opt-out -> `LEGACY_UNVERIFIED`; every other source (the public sign-up form) -> `CUSTOMER_OPT_IN`. **No existing status changed.**
+* A person who signs up on the website themselves becomes `CUSTOMER_OPT_IN` even when a staff member had typed the address first.
+
+**Still your decision (not a technical question):**
+
+1. Whether a staff member's statement is enough in law for your customers and countries. The record is evidence, not proof; ask your adviser. The website's flight-request form still carries no consent field (see above), so website leads are still never offered to the list.
+2. What to do with the `LEGACY_UNVERIFIED` records: keep sending (today's behaviour), or set `MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=true` until each is re-confirmed. This is why the setting exists and is off.
+3. The `STAFF_ENTERED` records from the old pre-ticked boxes: they stop receiving campaigns after deployment. Nobody can re-qualify one from the CRM yet (an "ask them to confirm" e-mail or a staff re-attestation action would be a follow-up; the evidence fields already support both).
+4. Wording for the public sign-up form is set on the website, which records no wording today (`consentWording` is empty for those rows).

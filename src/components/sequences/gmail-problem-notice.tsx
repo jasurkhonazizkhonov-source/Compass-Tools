@@ -3,6 +3,7 @@
 import { useTransition } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { GmailPermissionsExplainer } from "@/components/crm/gmail-permissions-explainer";
 import { startGmailConnect } from "@/server/actions/gmail-connect";
 import type { GmailBlock } from "@/server/actions/sequences";
 
@@ -30,6 +31,7 @@ export function GmailProblemNotice({ gmail, message, leadId, onCheckAgain, check
         <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden /> {TITLE[gmail.problem]}
       </p>
       <p className="text-muted-foreground">{message}</p>
+      {canConnect && <GmailPermissionsExplainer compact />}
       <div className="flex flex-wrap items-center gap-2">
         {canConnect && (
           <Button

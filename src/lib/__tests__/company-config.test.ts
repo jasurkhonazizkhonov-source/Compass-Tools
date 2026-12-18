@@ -139,6 +139,34 @@ describe("resolveBaseUrl — production misconfiguration warning", () => {
     vi.unstubAllEnvs();
   });
 
+  it("in production a public host configured with http:// is used as https:// everywhere (links, OAuth redirect, canonical), and the operator is told", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    process.env.APP_BASE_URL = "http://compass-tools.com/";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { resolveBaseUrl, absoluteUrl } = await import("../company-config");
+    expect(resolveBaseUrl()).toBe("https://compass-tools.com");
+    expect(absoluteUrl("/api/auth/gmail/callback")).toBe("https://compass-tools.com/api/auth/gmail/callback");
+    expect(warnSpy.mock.calls.flat().join(" ")).toContain("APP_BASE_URL");
+    warnSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("a loopback address may stay on http (a local production build or smoke test) - and only a loopback address", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { resolveBaseUrl } = await import("../company-config");
+    for (const local of ["http://localhost:3001", "http://127.0.0.1:3000", "http://[::1]:3000", "http://crm.localhost:3000"]) {
+      process.env.APP_BASE_URL = local;
+      expect(resolveBaseUrl(), local).toBe(local);
+    }
+    for (const lookalike of ["http://localhost.example.com", "http://127.0.0.1.example.com", "http://notlocalhost.com"]) {
+      process.env.APP_BASE_URL = lookalike;
+      expect(resolveBaseUrl(), lookalike).toBe(lookalike.replace("http://", "https://"));
+    }
+    warnSpy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
   it("stays silent for a correctly configured https production APP_BASE_URL", async () => {
     vi.stubEnv("NODE_ENV", "production");
     process.env.APP_BASE_URL = "https://www.compass-tools.com";

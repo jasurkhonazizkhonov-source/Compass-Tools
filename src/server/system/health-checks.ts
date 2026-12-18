@@ -279,7 +279,15 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
     // Contact-only enrollments are sent from the contact's owner, else from the account that enrolled them (see server/sequence-sender.ts): those mailboxes are watched too.
     const contactOnly = await prisma.sequenceEnrollment.findMany({ where: { leadId: null, status: { in: ["ACTIVE", "FAILED"] } }, distinct: ["contactId"], take: 5000, select: { enrolledById: true, contact: { select: { ownerId: true } } } });
     const senderIds = [...new Set([...watched.map((l) => l.assignedAgentId), ...contactOnly.map((e) => e.contact.ownerId ?? e.enrolledById)].filter((id): id is string => !!id))];
-    const connections = senderIds.length ? await prisma.gmailConnection.findMany({ where: { accountId: { in: senderIds }, status: "CONNECTED" }, select: { scopes: true, inboundError: true, inboundCheckedAt: true, account: { select: { fullName: true } } } }) : [];
+    const connections = senderIds.length ? await prisma.gmailConnection.findMany({ where: { accountId: { in: senderIds }, status: "CONNECTED" }, select: { accountId: true, scopes: true, inboundError: true, inboundCheckedAt: true, account: { select: { fullName: true } } } }) : [];
+    // A sender whose Gmail is revoked, or was never connected, can neither SEND nor detect a reply: that is a different (and worse) problem from a working mailbox that merely lacks
+    // the reply permission, so it is listed by name on its own line and reported first.
+    const connectedIds = new Set(connections.map((c) => c.accountId));
+    const disconnected = senderIds.length ? await prisma.gmailConnection.findMany({ where: { accountId: { in: senderIds }, status: { not: "CONNECTED" } }, select: { accountId: true, account: { select: { fullName: true } } } }) : [];
+    const neverConnectedIds = senderIds.filter((id) => !connectedIds.has(id) && !disconnected.some((d) => d.accountId === id));
+    const neverConnected = neverConnectedIds.length ? await prisma.account.findMany({ where: { id: { in: neverConnectedIds } }, select: { fullName: true } }) : [];
+    const cannotSendNames = [...new Set([...disconnected.map((d) => d.account.fullName), ...neverConnected.map((a) => a.fullName)])].sort();
+    const cannotSendList = cannotSendNames.length === 0 ? "None" : cannotSendNames.length > 10 ? `${cannotSendNames.slice(0, 10).join(", ")} and ${cannotSendNames.length - 10} more` : cannotSendNames.join(", ");
     const missing = connections.filter((c) => !hasReplyDetectionScope(c.scopes));
     const without = missing.length;
     // Who must reconnect (staff names only: this page is for Administrators, and a name is what makes the instruction actionable), and how many connected mailboxes in total lack the
@@ -302,6 +310,7 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
       { label: "Mailboxes sending active sequences", value: String(senderIds.length) },
       { label: "Mailboxes that can detect replies", value: String(connections.length - without) },
       { label: "Mailboxes without the permission", value: String(without) },
+      { label: "Sending mailboxes with no working Gmail connection (cannot send or detect replies)", value: cannotSendList },
       { label: "Who must reconnect Gmail", value: mustReconnect },
       { label: "All connected mailboxes without the permission", value: String(allWithout) },
       { label: "Mailboxes whose last check failed", value: String(erroring) },
@@ -311,6 +320,15 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
       { label: "Last mailbox check", value: lastChecked ? new Date(lastChecked).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "None yet" },
     ];
     if (senderIds.length === 0) return { state: "HEALTHY", summary: "No sequence is running, so there is nothing to watch for replies.", facts };
+    if (cannotSendNames.length > 0) {
+      return {
+        state: "WARNING",
+        classification: "manual_action",
+        summary: `${cannotSendNames.length} person(s) who send sequence emails have no working Gmail connection, so their emails cannot be sent and their replies cannot be detected.`,
+        facts,
+        action: "Each person listed connects or reconnects Gmail from their account menu and allows both permissions. Until then their sequence steps fail and nothing they sent is watched for replies.",
+      };
+    }
     if (without > 0) {
       return {
         state: "WARNING",

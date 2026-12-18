@@ -2239,6 +2239,15 @@ enum SubscriberStatus {
   SUPPRESSED
 }
 
+// How an address came to be on the subscribers list (evidence, not a legal conclusion). Only CUSTOMER_OPT_IN and STAFF_ATTESTED (and, until the owner decides otherwise,
+// LEGACY_UNVERIFIED) are sent marketing e-mail; STAFF_ENTERED never is. See migration 20261218000100_subscriber_consent_evidence.
+enum SubscriberConsentBasis {
+  CUSTOMER_OPT_IN
+  STAFF_ATTESTED
+  STAFF_ENTERED
+  LEGACY_UNVERIFIED
+}
+
 model Subscriber {
   id        String  @id @default(cuid())
   companyId String
@@ -2254,6 +2263,13 @@ model Subscriber {
   lastCampaignSentAt DateTime?
   source          String?
   subscribedAt    DateTime         @default(now())
+  // Consent evidence. The default is the NON-sendable value on purpose: a code path that creates a subscriber must say how the address arrived.
+  consentBasis        SubscriberConsentBasis @default(STAFF_ENTERED)
+  consentRecordedAt   DateTime?
+  // The staff member who recorded the person's agreement (STAFF_ATTESTED); null for a customer's own sign-up. Plain id, no relation: deleting an account must not touch the list.
+  consentRecordedById String?
+  // The exact wording the staff member confirmed (or the sign-up text), so a later review can see what was asserted.
+  consentWording      String?          @db.VarChar(500)
   unsubscribedAt  DateTime?
   // Opaque token embedded in the one-click unsubscribe link — never the
   // subscriber's own id/email, so the link can't be used to probe/enumerate.
@@ -2278,6 +2294,7 @@ model Subscriber {
   @@index([companyId])
   @@index([companyId, status])
   @@index([status])
+  @@index([companyId, status, consentBasis])
 }
 
 enum CampaignStatus {

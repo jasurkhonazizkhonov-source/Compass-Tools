@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { logActivity } from "@/server/activity-log";
 import { isQuoteCancelable } from "@/lib/quote-cancelability";
+import { quoteLinkExpiry } from "@/lib/quote-link";
 import type { BookingStatus, Prisma, QuoteStatus } from "@/generated/prisma/client";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -214,6 +215,33 @@ async function fireQuoteStatusSideEffects(quote: QuoteWithContact, toStatus: Quo
  * returns a callback you invoke for the side effects once your transaction
  * has actually committed.
  */
+/**
+ * Starts a new period of validity for a quote's customer link, and records it. Call it ONLY after the message carrying the link was really accepted for delivery: a
+ * failed send must leave the expiry exactly as it was (a failed retry must not keep an old link alive). The new expiry and the one it replaced are written to the audit
+ * log in the same transaction (dates only: no address, subject or token). Returns the new expiry (null when expiry is switched off).
+ *
+ * Transition: a link stamped under the old, longer rule that still has more time than a fresh period keeps its later date; a routine resend never shortens a link the
+ * customer already holds. Under the current rule a new send is always later than the previous one, so this only ever applies to those older links.
+ */
+export async function recordQuoteLinkIssued(input: { quoteId: string; quoteNumber: string; actorId: string | null | undefined; kind: "SENT" | "RESENT" | "CANCELLATION_FORM_SENT" }): Promise<Date | null> {
+  const before = await prisma.quote.findUnique({ where: { id: input.quoteId }, select: { linkExpiresAt: true } });
+  const fresh = quoteLinkExpiry();
+  const expiresAt = fresh && before?.linkExpiresAt && before.linkExpiresAt.getTime() > fresh.getTime() ? before.linkExpiresAt : fresh;
+  await prisma.$transaction([
+    prisma.quote.update({ where: { id: input.quoteId }, data: { linkExpiresAt: expiresAt } }),
+    prisma.auditLog.create({
+      data: {
+        actorId: input.actorId ?? null,
+        action: `QUOTE_LINK_${input.kind}`,
+        entityType: "Quote",
+        entityId: input.quoteId,
+        metadata: { quoteNumber: input.quoteNumber, expiresAt: expiresAt?.toISOString() ?? null, previousExpiresAt: before?.linkExpiresAt?.toISOString() ?? null },
+      },
+    }),
+  ]);
+  return expiresAt;
+}
+
 export async function transitionQuoteStatus(
   quoteId: string,
   toStatus: QuoteStatus,

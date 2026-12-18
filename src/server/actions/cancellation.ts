@@ -22,7 +22,9 @@ import { isSupportedCurrency } from "@/lib/currency";
 import type { AccountRole, Prisma, QuoteStatus } from "@/generated/prisma/client";
 import { checkAccountRateLimit, checkPublicRateLimitFromRequest, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import { requireIdArgs } from "@/server/action-args";
-import { activeQuoteLinkWhere, quoteLinkExpiry } from "@/lib/quote-link";
+import { activeQuoteLinkWhere } from "@/lib/quote-link";
+import { recordQuoteLinkIssued } from "@/server/quote-status";
+import { safeErrorTag } from "@/lib/safe-error-log";
 
 const ALREADY_REVIEWED = "This cancellation request has already been reviewed.";
 
@@ -258,7 +260,7 @@ async function getApprovedCancellationRequest(cancellationRequestId: string, act
  * Quote.status — callers decide separately whether a status transition is
  * appropriate (only the first send transitions APPROVED -> FORM_SENT).
  */
-async function buildAndSendCancellationFormEmail(request: Awaited<ReturnType<typeof getApprovedCancellationRequest>>) {
+async function buildAndSendCancellationFormEmail(request: Awaited<ReturnType<typeof getApprovedCancellationRequest>>, actorId: string) {
   const quote = request.quote;
   if (!quote.agent || !quote.contact) {
     throw new ExpectedActionError("This quote has no agent or contact on file — cannot send the cancellation form.");
@@ -277,7 +279,6 @@ async function buildAndSendCancellationFormEmail(request: Awaited<ReturnType<typ
   // already the same permanently-valid, per-quote link the customer's
   // original email carried — nothing to regenerate.
   const viewDealUrl = buildPublicQuoteUrl(quote.secureToken);
-  await prisma.quote.update({ where: { id: quote.id }, data: { linkExpiresAt: quoteLinkExpiry() } });
   const currency = isSupportedCurrency(quote.currency) ? quote.currency : "USD";
 
   const { subject, html } = buildCancellationScheduledEmail({
@@ -310,6 +311,12 @@ async function buildAndSendCancellationFormEmail(request: Awaited<ReturnType<typ
 
   if (!result.ok) {
     throw new ExpectedActionError(result.error || "Could not send the cancellation form — please try again.");
+  }
+  // The link's validity starts from a send that really went out; a failed send (above) changes nothing. Recording it never undoes the send.
+  try {
+    await recordQuoteLinkIssued({ quoteId: quote.id, quoteNumber: quote.quoteNumber, actorId, kind: "CANCELLATION_FORM_SENT" });
+  } catch (err) {
+    console.error(`Failed to record the quote link expiry (quote ${quote.id}) (${safeErrorTag(err)})`);
   }
   return { quote };
 }
@@ -399,7 +406,7 @@ export async function sendCancellationForm(cancellationRequestId: string) {
   // Cancellation Form" (no CANCELLATION_APPROVED precondition), not a
   // second call to this action (which would now correctly reject with
   // "already sent").
-  await buildAndSendCancellationFormEmail(request);
+  await buildAndSendCancellationFormEmail(request, actor.id);
 
   await prisma.quoteStatusHistory.create({
     data: { quoteId: quote.id, fromStatus: "CANCELLATION_APPROVED", toStatus: "CANCELLATION_FORM_SENT", changedById: actor.id },
@@ -444,7 +451,7 @@ export async function resendCancellationForm(cancellationRequestId: string) {
     throw new ExpectedActionError("Only an Admin, Manager, or the quote's responsible agent can resend the cancellation form.");
   }
 
-  const { quote } = await buildAndSendCancellationFormEmail(request);
+  const { quote } = await buildAndSendCancellationFormEmail(request, actor.id);
 
   await logActivity({
     quoteId: quote.id,

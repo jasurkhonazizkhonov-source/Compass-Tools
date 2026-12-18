@@ -8,6 +8,7 @@ import { getCurrentAccount } from "@/lib/dev-session";
 import { canBulkImportContacts } from "@/lib/permissions";
 import { logActivity } from "@/server/activity-log";
 import { offerAddressesToSubscribers } from "@/server/subscriber-opt-in";
+import { SUBSCRIBE_BULK_LABEL } from "@/lib/subscriber-opt-in";
 import type { SubscribeOutcome } from "@/lib/subscriber-opt-in";
 import { MAX_BULK_CONTACT_ROWS, TOO_MANY_BULK_CONTACT_ROWS, validateBulkContactRow, type BulkContactFieldIssue } from "@/lib/bulk-contact-validation";
 
@@ -281,6 +282,7 @@ export async function bulkCreateContacts(rows: BulkContactRowInput[], options?: 
         addresses: parsedRows.flatMap((row) => byClientId.get(row.clientId)?.normalizedEmails ?? []),
         source: "crm_bulk_contacts",
         actorId: actor.id,
+        wording: SUBSCRIBE_BULK_LABEL,
         entity: { type: "Company", id: actor.companyId },
       });
     } catch (err) {

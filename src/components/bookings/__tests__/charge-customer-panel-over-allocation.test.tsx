@@ -12,7 +12,7 @@ vi.mock("@/server/actions/payment-methods", () => ({ confirmPaymentReceived }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const OVER = { needsConfirmation: true, message: "This card is allocated $750.00; the successful payments already recorded on it total $700.00. Recording $100.00 would bring that to $800.00, which is $50.00 more than the allocation. Record it anyway?", overAllocation: { allocated: 750, alreadyRecorded: 700, overBy: 50 } };
-const REPEAT = { needsConfirmation: true, message: "This card already has a successful charge of $100.00 recorded on 2026-12-01 10:00 UTC. Record a second one?" };
+const REPEAT = { needsConfirmation: true, message: "This card already has a successful payment of $100.00 recorded on 2026-12-01 10:00 UTC. Record a second one?" };
 
 beforeEach(() => vi.clearAllMocks());
 const panel = () => render(<ChargeCustomerPanel bookingId="b1" paymentMethodId="pm1" defaultAmount={100} currency="USD" canConfirm charges={[]} />);
@@ -46,7 +46,7 @@ describe("ChargeCustomerPanel, payments past the card's allocation", () => {
     confirmPaymentReceived.mockResolvedValueOnce(REPEAT).mockResolvedValueOnce(OVER).mockResolvedValueOnce({ id: "c2", status: "SUCCEEDED", replayed: false });
     panel();
     await userEvent.click(screen.getByRole("button", { name: /record payment/i }));
-    await userEvent.click(await screen.findByRole("button", { name: "Record second charge" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Record second payment" }));
     await userEvent.click(await screen.findByRole("button", { name: "Record anyway" }));
     expect(confirmPaymentReceived).toHaveBeenCalledTimes(3);
     expect(confirmPaymentReceived.mock.calls[1][0]).toMatchObject({ confirmRepeat: true });

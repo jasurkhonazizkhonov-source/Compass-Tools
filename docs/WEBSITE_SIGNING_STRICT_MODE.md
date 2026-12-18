@@ -94,3 +94,19 @@ requests; production with the switch empty or `false`; a missing or short secret
 (`website-signature-replay.integration.test.ts`); the pre-flight rules and its place in `deploy.sh`.
 
 **Not verified: any production configuration, and a submission from the production website to the production CRM.** Both need the deployment.
+
+## Read-only production check: is the secret set, long enough, and the same on both sides? (18 Dec 2026)
+
+Prints only the secret's **length** and the first 8 hex characters of `HMAC-SHA256(secret, "ct-secret-match-check-v1")`. The message is a fixed public string, so the 8 characters are a short tag that can be compared between the two servers; they do not reveal the secret and cannot be turned back into it. Nothing is changed, written or logged. Run it on each side and compare:
+
+```bash
+# CRM server (read-only: runs inside the running app container, prints two values)
+docker compose exec -T app node -e 'const c=require("crypto");const s=process.env.LEAD_INGEST_SECRET||"";console.log("length="+s.length,"tag="+(s?c.createHmac("sha256",s).update("ct-secret-match-check-v1").digest("hex").slice(0,8):"NOT SET"))'
+
+# Website server: the same command in the website's environment (its variable is also named LEAD_INGEST_SECRET)
+node -e 'const c=require("crypto");const s=process.env.LEAD_INGEST_SECRET||"";console.log("length="+s.length,"tag="+(s?c.createHmac("sha256",s).update("ct-secret-match-check-v1").digest("hex").slice(0,8):"NOT SET"))'
+```
+
+Read the result: `length=` must be **32 or more** (shorter is refused by the CRM); `tag=` must be **identical** on both sides, and not `NOT SET`. The check proves only that the two values are equal; it says nothing about their strength beyond the length, and it does not prove the website sends the right company id or a correct clock. For those, `bash deploy/verify.sh` and a single signed test request from the website's staging are the evidence. While `LEAD_INGEST_SECRET_PREVIOUS` is set during a rotation, run the same command with that variable on the CRM and compare it with the website's *old* value. Do not paste the output anywhere public; the tag is not a secret but there is no reason to publish it.
+
+What can be verified without any server: the known-answer vector, the exact-bytes, method, path, company, timestamp-window, one-time-nonce, v1-refusal, minimum-length and rotation behaviour are all covered by `src/server/__tests__/website-request-signature.test.ts`, `src/app/api/public/lead-capture/__tests__/signature.test.ts` and `src/__tests__/website-signing-preflight.test.ts`, and the same vector is used by the website repository.

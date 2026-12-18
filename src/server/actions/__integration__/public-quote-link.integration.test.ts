@@ -78,7 +78,10 @@ describe.skipIf(!enabled)("the customer's quote link - real PostgreSQL", () => {
   const statusOf = async (id: string) => (await prisma.quote.findUniqueOrThrow({ where: { id }, select: { status: true } })).status;
   const page = async (name: "quote" | "book" | "confirmation", token: string) => {
     const mod = name === "quote" ? await import("@/app/quote/[token]/page") : name === "book" ? await import("@/app/quote/[token]/book/page") : await import("@/app/quote/[token]/confirmation/page");
-    return mod.default({ params: Promise.resolve({ token }) });
+    // The pages hand a dead link to ExpiredQuoteOrNotFound (an async server component): render that one level, as Next.js does.
+    let out = (await mod.default({ params: Promise.resolve({ token }) })) as { type?: { name?: string; (props: unknown): unknown }; props?: unknown };
+    while (out && typeof out.type === "function" && out.type.name === "ExpiredQuoteOrNotFound") out = (await out.type(out.props)) as typeof out;
+    return out;
   };
 
   it("a link that was never stamped, and one still in date, open the quote", async () => {
@@ -92,7 +95,8 @@ describe.skipIf(!enabled)("the customer's quote link - real PostgreSQL", () => {
     const expired = await newQuote(new Date(Date.now() - 1000));
     const token = expired.secureToken;
     expect(await queries.getQuoteByToken(token)).toBeNull();
-    for (const name of ["quote", "book", "confirmation"] as const) await expect(page(name, token)).rejects.toThrow("NOT_FOUND");
+    // an expired link shows the expiry notice (no quote data; see the dedicated test below), an unknown one the plain "not available" page
+    for (const name of ["quote", "book", "confirmation"] as const) expect(((await page(name, token)) as { type: { name: string } }).type.name).toBe("ExpiredQuoteNotice");
     for (const name of ["quote", "book", "confirmation"] as const) await expect(page(name, "no-such-token-anywhere")).rejects.toThrow("NOT_FOUND");
     await booking.trackQuoteView(token);
     await booking.trackViewDealClicked(token);
@@ -119,9 +123,94 @@ describe.skipIf(!enabled)("the customer's quote link - real PostgreSQL", () => {
     const result = await quotes.sendQuote(quote.id);
     expect(result.ok, JSON.stringify(result)).toBe(true);
     const { linkExpiresAt } = await prisma.quote.findUniqueOrThrow({ where: { id: quote.id }, select: { linkExpiresAt: true } });
-    expect(linkExpiresAt!.getTime()).toBeGreaterThanOrEqual(before + 30 * DAY - 1000);
-    expect(linkExpiresAt!.getTime()).toBeLessThanOrEqual(Date.now() + 30 * DAY + 1000);
+    expect(linkExpiresAt!.getTime()).toBeGreaterThanOrEqual(before + 20 * DAY - 1000);
+    expect(linkExpiresAt!.getTime()).toBeLessThanOrEqual(Date.now() + 20 * DAY + 1000);
     expect(sendEmail).toHaveBeenCalled();
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: "QUOTE_LINK_SENT", entityId: quote.id } });
+    expect(audit.actorId).toBe(actors.TRAVEL_AGENT!.id);
+    expect(audit.metadata).toMatchObject({ quoteNumber: quote.quoteNumber, expiresAt: linkExpiresAt!.toISOString(), previousExpiresAt: null });
+    expect(JSON.stringify(audit.metadata)).not.toMatch(/@|tok-/); // dates and the quote number only: no address, no token
+  });
+
+  it("the e-mailed View Deal link is exactly https://businessflights.travel/quote/<token> once the public address is set, the pixel stays on the CRM, and the token is unchanged", async () => {
+    const quote = await newQuote(null, "DRAFT");
+    currentActor = actors.TRAVEL_AGENT!;
+    const previous = { quote: process.env.PUBLIC_QUOTE_BASE_URL, app: process.env.APP_BASE_URL };
+    process.env.PUBLIC_QUOTE_BASE_URL = "https://businessflights.travel/quote";
+    process.env.APP_BASE_URL = "https://compass-tools.com";
+    sendEmail.mockClear();
+    try {
+      expect((await quotes.sendQuote(quote.id)).ok).toBe(true);
+    } finally {
+      if (previous.quote === undefined) delete process.env.PUBLIC_QUOTE_BASE_URL;
+      else process.env.PUBLIC_QUOTE_BASE_URL = previous.quote;
+      if (previous.app === undefined) delete process.env.APP_BASE_URL;
+      else process.env.APP_BASE_URL = previous.app;
+    }
+    const html = String((sendEmail.mock.calls[0] as unknown as [{ html: string }])[0].html);
+    expect(html).toContain(`href="https://businessflights.travel/quote/${quote.secureToken}"`);
+    expect(html).not.toMatch(/https?:\/\/[^"' ]*\/quotes\//);
+    expect(html).toContain(`src="https://compass-tools.com/api/track/quote-open/${quote.secureToken}"`);
+    expect(html).not.toMatch(/(href|src)="http:\/\//); // every link and image in the e-mail is https (the only "http://" is the XML namespace in the document header)
+  });
+
+  it("a send that FAILS never extends the link: the expiry and the token stay exactly as they were, and nothing is recorded as issued", async () => {
+    const wasExpiring = new Date(Date.now() + 5 * DAY);
+    const quote = await newQuote(wasExpiring, "SENT");
+    currentActor = actors.TRAVEL_AGENT!;
+    sendEmail.mockResolvedValueOnce({ ok: false, error: "Gmail refused the message" } as never);
+    const result = await quotes.sendQuote(quote.id);
+    expect(result.ok).toBe(false);
+    const after = await prisma.quote.findUniqueOrThrow({ where: { id: quote.id }, select: { linkExpiresAt: true, secureToken: true } });
+    expect(after.linkExpiresAt!.getTime()).toBe(wasExpiring.getTime());
+    expect(after.secureToken).toBe(quote.secureToken);
+    expect(await prisma.auditLog.count({ where: { entityId: quote.id, action: { in: ["QUOTE_LINK_SENT", "QUOTE_LINK_RESENT"] } } })).toBe(0);
+    // ... and the retry that works is the one that starts the new 20 days, recorded with the date it replaced.
+    const retry = await quotes.sendQuote(quote.id);
+    expect(retry.ok, JSON.stringify(retry)).toBe(true);
+    const renewed = await prisma.quote.findUniqueOrThrow({ where: { id: quote.id }, select: { linkExpiresAt: true } });
+    expect(renewed.linkExpiresAt!.getTime()).toBeGreaterThan(Date.now() + 19 * DAY);
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityId: quote.id, action: "QUOTE_LINK_RESENT" } });
+    expect(audit.metadata).toMatchObject({ expiresAt: renewed.linkExpiresAt!.toISOString(), previousExpiresAt: wasExpiring.toISOString() });
+    const note = await prisma.activity.findFirstOrThrow({ where: { quoteId: quote.id, type: "QUOTE_RESENT" } });
+    expect(note.description).toContain(`valid until ${renewed.linkExpiresAt!.toISOString().slice(0, 10)}`);
+  });
+
+  it("a link stamped under the old 30-day rule is never shortened by a routine resend, and one that was never stamped gets its first 20 days", async () => {
+    const legacy = await newQuote(new Date(Date.now() + 29 * DAY), "SENT");
+    const unstamped = await newQuote(null, "SENT");
+    currentActor = actors.TRAVEL_AGENT!;
+    expect((await quotes.sendQuote(legacy.id)).ok).toBe(true);
+    expect((await quotes.sendQuote(unstamped.id)).ok).toBe(true);
+    const keep = await prisma.quote.findUniqueOrThrow({ where: { id: legacy.id }, select: { linkExpiresAt: true } });
+    expect(keep.linkExpiresAt!.getTime()).toBe(legacy.linkExpiresAt!.getTime());
+    const first = await prisma.quote.findUniqueOrThrow({ where: { id: unstamped.id }, select: { linkExpiresAt: true } });
+    expect(first.linkExpiresAt!.getTime()).toBeGreaterThan(Date.now() + 19 * DAY);
+    expect(first.linkExpiresAt!.getTime()).toBeLessThan(Date.now() + 21 * DAY);
+  });
+
+  it("an expired link shows the expiry notice with the agent's contact details and NOTHING from the quote; unknown and replaced links stay the plain 'not available' page", async () => {
+    const quote = await newQuote(new Date(Date.now() - 1000));
+    const token = quote.secureToken;
+    for (const name of ["quote", "book", "confirmation"] as const) {
+      const out = (await page(name, token)) as { type: { name: string }; props: { data: Record<string, unknown> } };
+      expect(out.type.name, name).toBe("ExpiredQuoteNotice");
+      expect(Object.keys(out.props.data).sort()).toEqual(["agent", "companyName", "companyPhone", "logoUrl"]);
+      expect(Object.keys(out.props.data.agent as object).sort()).toEqual(["email", "fullName", "phone"]);
+      const text = JSON.stringify(out.props.data);
+      for (const secret of [quote.quoteNumber, "Casey", "500", token, quote.id, quote.contactId]) expect(text, `${name}: ${secret}`).not.toContain(secret);
+    }
+    expect(await queries.getExpiredQuoteNotice("no-such-token-anywhere")).toBeNull();
+    expect(await queries.getExpiredQuoteNotice("a b/../x")).toBeNull();
+    const live = await newQuote(new Date(Date.now() + DAY));
+    expect(await queries.getExpiredQuoteNotice(live.secureToken), "a working link is not an expired one").toBeNull();
+    const never = await newQuote(null);
+    expect(await queries.getExpiredQuoteNotice(never.secureToken), "a link without an expiry never expires").toBeNull();
+    // replacing an expired link kills the old token completely: it is "not available", not "expired"
+    currentActor = actors.TRAVEL_AGENT!;
+    await quotes.replaceQuoteLink(quote.id);
+    expect(await queries.getExpiredQuoteNotice(token)).toBeNull();
+    await expect(page("quote", token)).rejects.toThrow("NOT_FOUND");
   });
 
   it("replacing the link kills the old address at once, gives a fresh one and is recorded; people without access cannot do it", async () => {
@@ -140,6 +229,8 @@ describe.skipIf(!enabled)("the customer's quote link - real PostgreSQL", () => {
     expect(await queries.getQuoteByToken(quote.secureToken)).toBeNull();
     expect(await queries.getQuoteByToken(after.secureToken)).not.toBeNull();
     expect(await prisma.auditLog.count({ where: { action: "QUOTE_LINK_REPLACED", entityId: quote.id, actorId: actors.TRAVEL_AGENT!.id } })).toBe(1);
+    const replaced = await prisma.auditLog.findFirstOrThrow({ where: { action: "QUOTE_LINK_REPLACED", entityId: quote.id } });
+    expect(replaced.metadata).toMatchObject({ quoteNumber: quote.quoteNumber, expiresAt: after.linkExpiresAt!.toISOString(), previousExpiresAt: quote.linkExpiresAt!.toISOString() });
   });
 
   it("an address that keeps presenting dead links is refused for a while; one using a working link is never counted", async () => {

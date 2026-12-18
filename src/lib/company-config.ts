@@ -39,6 +39,16 @@ export type ResolvedCompanyBranding = {
   signatureTemplate: string;
 };
 
+/** localhost, 127.0.0.1, [::1] and *.localhost: the only addresses that may be served over plain http (local development and the documented local production test). */
+function isLoopbackHost(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1" || host.endsWith(".localhost");
+  } catch {
+    return false;
+  }
+}
+
 // Resolves the app's own base URL for building absolute links/images (email
 // content has no "current page" to resolve a relative URL against, so this
 // must never be relative). Prefers an explicitly configured APP_BASE_URL,
@@ -82,6 +92,11 @@ export function resolveBaseUrl(): string {
       console.warn(
         `resolveBaseUrl(): NODE_ENV=production but APP_BASE_URL is not an https:// URL (got "${explicit}"). Gmail's OAuth redirect_uri, customer-facing links, and the booking page's secure-context behaviour are all derived from this value and will be broken. Set APP_BASE_URL to this deployment's real https:// origin.`
       );
+    }
+    // HTTPS is the only public protocol in production: a public host configured with http:// is used as https:// (every link, canonical tag, sitemap entry, OAuth redirect
+    // and e-mail is built from this value), and the warning above says so. Only a loopback address (a local production build or smoke test) may stay on http.
+    if (process.env.NODE_ENV === "production" && explicit.toLowerCase().startsWith("http://") && !isLoopbackHost(explicit)) {
+      return "https://" + explicit.slice("http://".length);
     }
     return explicit;
   }

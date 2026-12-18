@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { getQuoteByToken } from "@/server/queries/quotes";
+import { ExpiredQuoteOrNotFound } from "@/components/customer/expired-quote-notice";
 import { FlightItineraryDisplay } from "@/components/quotes/flight-itinerary-display";
 import { BOOKING_STATUS_META } from "@/lib/status-meta";
 import { StatusBadge } from "@/components/crm/status-badge";
@@ -17,7 +18,8 @@ export default async function BookingConfirmationPage({
 }) {
   const { token } = await params;
   const quote = await getQuoteByToken(token);
-  if (!quote || !quote.booking) notFound();
+  if (!quote) return <ExpiredQuoteOrNotFound token={token} />;
+  if (!quote.booking) notFound();
 
   const segments = quote.itinerary?.segments ?? [];
   const company = await getCompanyForContactId(quote.contactId);

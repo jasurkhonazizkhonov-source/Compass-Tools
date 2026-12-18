@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { getQuoteByToken } from "@/server/queries/quotes";
+import { ExpiredQuoteOrNotFound } from "@/components/customer/expired-quote-notice";
 import { BookingFlow } from "@/components/booking/booking-flow";
 import { CustomerHeader } from "@/components/customer/customer-header";
 import { getCompanyForContactId } from "@/server/queries/company";
@@ -31,7 +32,8 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
 export default async function BookingPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const quote = await getQuoteByToken(token);
-  if (!quote || quote.status === "CANCELED") notFound();
+  if (!quote) return <ExpiredQuoteOrNotFound token={token} />;
+  if (quote.status === "CANCELED") notFound();
   // Pass 26 §2 — same allow-list submitBooking itself enforces (see its own
   // doc comment) — a superseded/disapproved/not-yet-sent quote's booking
   // form must never even render, not merely reject on final submit. Routes

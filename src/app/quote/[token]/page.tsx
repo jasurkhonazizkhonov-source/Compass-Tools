@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { getQuoteByToken } from "@/server/queries/quotes";
 import { getCompanyForContactId } from "@/server/queries/company";
@@ -7,6 +7,7 @@ import { FlightItineraryDisplay } from "@/components/quotes/flight-itinerary-dis
 import { CustomerHeader } from "@/components/customer/customer-header";
 import { CloseBookingButton } from "@/components/customer/close-booking-button";
 import { ViewDealButton } from "@/components/customer/view-deal-button";
+import { ExpiredQuoteOrNotFound } from "@/components/customer/expired-quote-notice";
 import { CancellationConfirmPanel } from "@/components/quotes/cancellation-confirm-panel";
 import { resolvePricingSnapshot, formatMoney } from "@/lib/currency";
 import { segmentsForQuotePage } from "@/lib/quote-page-segments";
@@ -34,7 +35,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
 export default async function PublicQuotePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const quote = await getQuoteByToken(token);
-  if (!quote) notFound();
+  if (!quote) return <ExpiredQuoteOrNotFound token={token} />;
 
   // Already signed — send straight to the existing confirmation page
   // rather than showing the itinerary/View Deal button again. Determined

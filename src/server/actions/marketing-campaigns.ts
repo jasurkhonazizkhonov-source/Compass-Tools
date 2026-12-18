@@ -15,6 +15,7 @@ import { firstUnfilledPlaceholder } from "@/lib/campaign-starters";
 import { requireIdArgs } from "@/server/action-args";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import { claimManualRecipient, manualSendBlock, withManualBatchLease } from "@/server/marketing/manual-batch";
+import { marketableSubscriberWhere } from "@/lib/subscriber-opt-in";
 
 /** Admin or Marketing Agent — the two roles Part 11 grants Subscriptions
  * access to. Every action below re-asserts this independently of the page
@@ -164,7 +165,7 @@ export async function sendMarketingCampaign(campaignId: string) {
   }
 
   // A recipient skipped as unsubscribed or suppressed for THIS campaign is settled, like one already sent.
-  const stillNeedsAttempt = { companyId: admin.companyId, status: "SUBSCRIBED" as const, sends: { none: { campaignId, status: { in: ["SENT", "SKIPPED_UNSUBSCRIBED", "SKIPPED_SUPPRESSED"] satisfies Array<"SENT" | "SKIPPED_UNSUBSCRIBED" | "SKIPPED_SUPPRESSED"> } } } };
+  const stillNeedsAttempt = { ...marketableSubscriberWhere(admin.companyId), sends: { none: { campaignId, status: { in: ["SENT", "SKIPPED_UNSUBSCRIBED", "SKIPPED_SUPPRESSED"] satisfies Array<"SENT" | "SKIPPED_UNSUBSCRIBED" | "SKIPPED_SUPPRESSED"> } } } };
   const nothingSent = async (reason: { dailyLimitReached?: boolean; paceLimitReached?: boolean; busy?: boolean }) => ({
     sent: 0, failed: 0, skipped: 0, remaining: await prisma.subscriber.count({ where: stillNeedsAttempt }), done: false, dailyLimitReached: false, paceLimitReached: false, busy: false, ...reason,
   });
@@ -189,7 +190,7 @@ export async function sendMarketingCampaign(campaignId: string) {
     // re-attemptable once subscribers exist) rather than being claimed
     // into SENDING and immediately falling straight through to a
     // zero-recipient "SENT" below.
-    const eligibleCount = await prisma.subscriber.count({ where: { companyId: admin.companyId, status: "SUBSCRIBED" } });
+    const eligibleCount = await prisma.subscriber.count({ where: marketableSubscriberWhere(admin.companyId) });
     if (eligibleCount === 0) {
       throw new Error("There are no active subscribers to send this campaign to right now.");
     }

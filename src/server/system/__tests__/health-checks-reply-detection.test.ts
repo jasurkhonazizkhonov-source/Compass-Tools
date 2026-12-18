@@ -8,14 +8,17 @@ const SEND = "https://www.googleapis.com/auth/gmail.send";
 const state = {
   leadsWithEnrollments: [] as Array<{ assignedAgentId: string }>,
   contactOnly: [] as Array<{ enrolledById: string; contact: { ownerId: string | null } }>,
+  accounts: {} as Record<string, string>,
   connections: [] as Array<{ accountId: string; status: string; scopes: string[]; inboundError: string | null; inboundCheckedAt: Date | null; account: { fullName: string } }>,
 };
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     lead: { findMany: vi.fn(async () => state.leadsWithEnrollments) },
     sequenceEnrollment: { findMany: vi.fn(async () => state.contactOnly) },
+    account: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, fullName: state.accounts[id] ?? "Unknown Person" }))) },
     gmailConnection: {
-      findMany: vi.fn(async ({ where }: { where: { accountId: { in: string[] }; status: string } }) => state.connections.filter((c) => where.accountId.in.includes(c.accountId) && c.status === where.status)),
+      findMany: vi.fn(async ({ where }: { where: { accountId: { in: string[] }; status: string | { not: string } } }) =>
+        state.connections.filter((c) => where.accountId.in.includes(c.accountId) && (typeof where.status === "string" ? c.status === where.status : c.status !== where.status.not))),
       count: vi.fn(async () => state.connections.filter((c) => c.status === "CONNECTED" && !c.scopes.includes(METADATA)).length),
     },
   },
@@ -34,6 +37,7 @@ beforeEach(() => {
   state.leadsWithEnrollments = [];
   state.contactOnly = [];
   state.connections = [];
+  state.accounts = {};
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -124,6 +128,31 @@ describe("System Health - Reply detection", () => {
     expect(r.state).toBe("WARNING");
     expect(r.summary).toMatch(/have not completed a reply check for over 30 minutes/);
     expect(fact(r, "Mailboxes not checked for over 30 minutes")).toBe("1");
+  });
+
+  it("a sender whose Gmail was revoked, or never connected, is named and reported first: they can neither send nor detect replies", async () => {
+    state.leadsWithEnrollments = [{ assignedAgentId: "a1" }, { assignedAgentId: "a2" }, { assignedAgentId: "a3" }];
+    state.accounts = { a3: "Never Connected" };
+    state.connections = [connection("a1", "Revoked Person", [SEND, METADATA], { status: "REVOKED" }), connection("a2", "Fine", [SEND, METADATA])];
+    markPollerStarted(NOW - 10 * 60_000);
+    markSweepFinished("replies", { ok: true }, NOW - 30_000);
+    const r = await checkSequenceReplyDetection(NOW);
+    expect(r.state).toBe("WARNING");
+    expect(r.classification).toBe("manual_action");
+    expect(r.summary).toMatch(/2 person\(s\) who send sequence emails have no working Gmail connection.*cannot be sent.*replies cannot be detected/);
+    expect(fact(r, "Sending mailboxes with no working Gmail connection (cannot send or detect replies)")).toBe("Never Connected, Revoked Person");
+    expect(r.action).toMatch(/connects or reconnects Gmail/);
+    expect(JSON.stringify(r)).not.toMatch(/@/);
+  });
+
+  it("everyone connected: the disconnected line says None", async () => {
+    state.leadsWithEnrollments = [{ assignedAgentId: "a1" }];
+    state.connections = [connection("a1", "Fine", [SEND, METADATA])];
+    markPollerStarted(NOW - 10 * 60_000);
+    markSweepFinished("replies", { ok: true }, NOW - 30_000);
+    const r = await checkSequenceReplyDetection(NOW);
+    expect(r.state).toBe("HEALTHY");
+    expect(fact(r, "Sending mailboxes with no working Gmail connection (cannot send or detect replies)")).toBe("None");
   });
 
   it("a revoked connection is not counted as a working sender", async () => {

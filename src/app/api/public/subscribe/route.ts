@@ -81,7 +81,11 @@ export async function POST(req: Request) {
     }
     // Re-subscribing also retires the previous unsubscribe's reason/follow-up: they
     // described a state that no longer exists, and must never read as the current one.
+    // The person's own sign-up is the evidence: nobody on staff vouched for it (consentRecordedById stays empty), and a staff-typed address that the person later signs up
+    // themselves becomes a customer opt-in.
+    const consent = { consentBasis: "CUSTOMER_OPT_IN" as const, consentRecordedAt: new Date(), consentRecordedById: null, consentWording: null };
     const subscribed = {
+      ...consent,
       status: "SUBSCRIBED" as const,
       unsubscribedAt: null,
       unsubscribeReasonCategory: null,
@@ -92,7 +96,7 @@ export async function POST(req: Request) {
       ...(source ? { source } : {}),
     };
     if (existing.length === 0) {
-      await prisma.subscriber.upsert({ where: { companyId_email: { companyId, email } }, create: { companyId, email, source }, update: subscribed });
+      await prisma.subscriber.upsert({ where: { companyId_email: { companyId, email } }, create: { companyId, email, source, ...consent }, update: subscribed });
     } else {
       const lifted = existing.filter((s) => s.status === "UNSUBSCRIBED");
       await prisma.$transaction([

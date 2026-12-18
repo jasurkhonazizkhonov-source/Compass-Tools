@@ -5,6 +5,7 @@ import { SEGMENT_SELECT } from "@/server/queries/segment-select";
 import { resolvePageSize } from "@/lib/pagination";
 import { activeQuoteLinkWhere, isPlausibleQuoteToken } from "@/lib/quote-link";
 import { quoteLinkLookupAllowed, recordQuoteLinkMiss } from "@/server/security/quote-link-lookups";
+import { getCompanyForContactId } from "@/server/queries/company";
 
 export async function getQuotes(params: {
   status?: QuoteStatus | QuoteStatus[];
@@ -150,6 +151,30 @@ export async function getQuoteByToken(token: string) {
   const quote = isPlausibleQuoteToken(token) ? await findQuoteByActiveToken(token) : null;
   if (!quote) await recordQuoteLinkMiss();
   return quote;
+}
+
+export type ExpiredQuoteNoticeData = {
+  companyName: string;
+  logoUrl: string;
+  companyPhone: string | null;
+  agent: { fullName: string; email: string; phone: string | null } | null;
+};
+
+/**
+ * For the "this link has expired" page ONLY, and only after getQuoteByToken answered null. It answers for a token that exists and whose expiry has passed, and reads nothing but
+ * what the customer needs to reach their agent: the company's name, logo and phone and the agent's name, e-mail address and phone (the same details every quote e-mail carries).
+ * No price, itinerary, passenger, customer name or status is selected. Unknown, replaced and malformed tokens answer null, and it shares the lookup throttle with getQuoteByToken.
+ */
+export async function getExpiredQuoteNotice(token: string): Promise<ExpiredQuoteNoticeData | null> {
+  if (!isPlausibleQuoteToken(token)) return null;
+  if (!(await quoteLinkLookupAllowed())) return null;
+  const quote = await prisma.quote.findFirst({
+    where: { secureToken: token, linkExpiresAt: { lte: new Date() } },
+    select: { contactId: true, agent: { select: { fullName: true, email: true, phone: true } } },
+  });
+  if (!quote) return null;
+  const company = await getCompanyForContactId(quote.contactId);
+  return { companyName: company.name, logoUrl: company.logoWebUrl, companyPhone: company.phone, agent: quote.agent ? { fullName: quote.agent.fullName, email: quote.agent.email, phone: quote.agent.phone } : null };
 }
 
 function findQuoteByActiveToken(token: string) {

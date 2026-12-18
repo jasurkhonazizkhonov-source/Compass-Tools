@@ -188,7 +188,7 @@ describe.skipIf(!enabled)("who may do what to somebody else's records - real Pos
     v.pendingAttachment = await file("bb", "PENDING");
     v.campaign = (await prisma.marketingCampaign.create({ data: { companyId: HOME, name: SECRET, subject: SECRET, htmlContent: `<p>${SECRET}</p>`, createdById: actors.Colleague.id } })).id;
     v.subscriber = (await prisma.subscriber.create({ data: { companyId: HOME, email: `${TAG}-${n}-gone@example.test`, status: "UNSUBSCRIBED" } })).id;
-    v.subscriber2 = (await prisma.subscriber.create({ data: { companyId: HOME, email: `${TAG}-${n}-here@example.test` } })).id;
+    v.subscriber2 = (await prisma.subscriber.create({ data: { companyId: HOME, email: `${TAG}-${n}-here@example.test`, consentBasis: "CUSTOMER_OPT_IN" } })).id;
     v.send = (await prisma.marketingCampaignSend.create({ data: { campaignId: v.campaign, subscriberId: v.subscriber2 } })).id;
     v.inquiry = (await prisma.contactInquiry.create({ data: { companyId: HOME, firstName: SECRET, lastName: "Inquiry", email: `${TAG}-${n}-inquiry@example.test`, subject: "OTHER", message: SECRET } })).id;
     v.notification = (await prisma.notification.create({ data: { accountId: actors.Colleague.id, type: "LEAD_ASSIGNED", title: SECRET } })).id;
@@ -499,7 +499,7 @@ describe.skipIf(!enabled)("who may do what to somebody else's records - real Pos
       ["sessions.signOutAllUsers", () => m.sessions.signOutAllUsers()],
       ["subscribers.getSubscriberCountForFilter", () => m.subscribers.getSubscriberCountForFilter()],
       ["subscribers.previewBulkSubscribers", () => m.subscribers.previewBulkSubscribers("planted@example.test")],
-      ["subscribers.createBulkSubscribers", () => m.subscribers.createBulkSubscribers(`planted-${TAG}@example.test`)],
+      ["subscribers.createBulkSubscribers", () => m.subscribers.createBulkSubscribers(`planted-${TAG}@example.test`, true)],
     ];
     const anyone: Attack[] = [
       ["session.heartbeat", () => m.session.heartbeat()],

@@ -10,6 +10,8 @@ import { sendCrmEmail } from "@/server/email/crm-email";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import type { SubscriberStatus } from "@/generated/prisma/client";
 import { getEmailViewer } from "@/server/privacy/customer-email";
+import { ExpectedActionError } from "@/lib/expected-action-error";
+import { SUBSCRIBE_IMPORT_LABEL } from "@/lib/subscriber-opt-in";
 import { subscriberSearchWhere } from "@/server/search/subscriber-search";
 import { optionalTextArgs, requireIdArgs, requireIdListArgs, requireTextArgs } from "@/server/action-args";
 
@@ -214,11 +216,15 @@ export async function previewBulkSubscribers(rawText: string) {
  * someone else in the moments between preview and this call is still
  * handled correctly rather than blindly created from stale client state.
  */
-export async function createBulkSubscribers(rawText: string) {
+export async function createBulkSubscribers(rawText: string, attestedConsent: boolean) {
   requireTextArgs(rawText);
   const admin = await assertMarketingAccess();
+  // The Administrator must state that these people agreed to marketing e-mail: the statement, their name, the time and these exact words are stored with every address added.
+  // Pasting a list is not consent; without the statement nothing is created.
+  if (attestedConsent !== true) throw new ExpectedActionError("Confirm that these people have agreed to receive marketing emails before adding them.");
   const results = await classifyBulkSubscribers(rawText, admin.companyId);
-  const toCreate = results.filter((r) => r.outcome === "new").map((r) => ({ companyId: admin.companyId, email: r.email, source: "bulk_import" }));
+  const recordedAt = new Date();
+  const toCreate = results.filter((r) => r.outcome === "new").map((r) => ({ companyId: admin.companyId, email: r.email, source: "bulk_import", consentBasis: "STAFF_ATTESTED" as const, consentRecordedAt: recordedAt, consentRecordedById: admin.id, consentWording: SUBSCRIBE_IMPORT_LABEL }));
 
   if (toCreate.length > 0) {
     await prisma.subscriber.createMany({ data: toCreate, skipDuplicates: true }); // an address added meanwhile is left as it is

@@ -46,7 +46,7 @@ describe.skipIf(!enabled)("campaign worker - real PostgreSQL", () => {
   const COMPANY = "default-company";
 
   const subscribers = async (n: number, prefix: string) => {
-    await prisma.subscriber.createMany({ data: Array.from({ length: n }, (_, i) => ({ companyId: COMPANY, email: `${prefix}${String(i).padStart(4, "0")}-${TAG}@example.test`, source: "test" })) });
+    await prisma.subscriber.createMany({ data: Array.from({ length: n }, (_, i) => ({ companyId: COMPANY, email: `${prefix}${String(i).padStart(4, "0")}-${TAG}@example.test`, source: "test", consentBasis: "CUSTOMER_OPT_IN" as const })) }); // a marketing subscriber must have a recorded basis to be sent to (the database default is the non-sendable STAFF_ENTERED)
   };
   const newCampaign = async (name: string) => {
     const c = await prisma.marketingCampaign.create({

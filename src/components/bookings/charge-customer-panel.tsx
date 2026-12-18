@@ -145,9 +145,9 @@ export function ChargeCustomerPanel({
       <ConfirmDialog
         open={repeatWarning !== null}
         onOpenChange={(open) => !open && setRepeatWarning(null)}
-        title="Record a second identical charge?"
+        title="Record a second identical payment?"
         description={repeatWarning ?? ""}
-        confirmLabel="Record second charge"
+        confirmLabel="Record second payment"
         onConfirm={recordSecondCharge}
       />
 
@@ -180,7 +180,7 @@ export function ChargeCustomerPanel({
           })}
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">No charges yet.</p>
+        <p className="text-xs text-muted-foreground">No payments recorded yet.</p>
       )}
     </div>
   );

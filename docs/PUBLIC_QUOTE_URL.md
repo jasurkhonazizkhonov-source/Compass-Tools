@@ -3,6 +3,31 @@
 Status: the **setting is implemented and off by default**. Nothing about routing has been changed anywhere (no Cloudflare, DNS, tunnel or website change). Until the
 setting is used, every quote e-mail and every "Copy Quote Link" uses the CRM's own address, exactly as before.
 
+## Update 2026-12-18 - the approved address is `https://businessflights.travel/quote/<token>` (singular), expiry is 20 days
+
+This update **supersedes** the plural `/quotes/` address and the 30-day statements further down, which are kept below as history.
+
+* **Address.** `https://businessflights.travel/quote/<token>`. The path is the same `/quote/<token>` the CRM already serves, so the website needs **no path rewrite**: it forwards `/quote/*` to the CRM unchanged.
+  `quotes.businessflights.travel` and `/quotes/` are not used anywhere.
+* **CRM side (done, still OFF by default).** `PUBLIC_QUOTE_BASE_URL="https://businessflights.travel/quote"` makes every customer link use that address: the quote e-mail, Copy Quote Link, and the cancellation e-mail all
+  call the one builder `buildPublicQuoteUrl` (`src/lib/company-config.ts`; `src/lib/__tests__/public-quote-url.test.ts` fails if any other file assembles a `/quote/<token>` link from a host name). The
+  link is HTTPS only: an `http://` value is refused in production. The tracking pixel in the e-mail deliberately stays on the CRM's own address (`https://compass-tools.com/api/track/quote-open/<token>`): it works whatever the website forwards,
+  so **`/api/track/*` does not need forwarding**.
+* **Why it is not the built-in default.** With the setting unset the CRM keeps building `https://compass-tools.com/quote/<token>`, which works today. Switching the default in code would send customers to an address that does not serve
+  the quote page until the website work below exists (the page would open without its scripts, and "View Deal" would not work). Setting it is a one-line production configuration change, made only when the checklist below passes.
+  If you want the code default changed instead, say so: it is a one-line change, but it should ship only after the rehearsal.
+* **Live read-only check, 18 Dec 2026 (plain HTTPS GETs, nothing changed).** (1) `https://www.businessflights.travel/quote/<token>` answers **404**: the website has no `/quote` route today, so activating the setting now would send customers to a dead page. (2) `https://businessflights.travel/...` answers **308 to `https://www.businessflights.travel/...`**: the website's canonical host is `www`. A link built as `https://businessflights.travel/quote/<token>` therefore costs the customer one redirect, and the quote page would be served from the **`www`** host: the forwarding rule, the `Host`/`Origin` handling for the booking form's server action and the asset path must be set up for `www.businessflights.travel` (and for the apex if it ever answers directly). Decision for you: keep the approved apex link (one extra redirect, nothing else changes) or use `https://www.businessflights.travel/quote/<token>` as the e-mailed address (no redirect). The CRM accepts either value in `PUBLIC_QUOTE_BASE_URL`.
+* **Existing links.** Links already sent (`https://compass-tools.com/quote/<token>`) keep working: the CRM route is unchanged and the token is the same under both addresses. Setting the new address never changes a token or an expiry.
+* **What the website / edge must do (documented only; nothing applied, the website repository is untouched).**
+  1. Forward `GET` and `POST` for `/quote/<token>`, `/quote/<token>/book`, `/quote/<token>/confirmation` to the CRM origin, token shape `[A-Za-z0-9_-]{32}` only; everything else under `/quote` stays the website's 404. Forward the public `Host` (or `X-Forwarded-Host`): the booking form's server action is rejected when `Origin` and `Host` differ. Do not disable that check (a narrow `experimental.serverActions.allowedOrigins` entry for `businessflights.travel` is the fallback, to be reviewed first).
+  2. **`/_next/static/*` collides.** The quote page loads its scripts and styles from `/_next/static/...` on the host that served it; on `businessflights.travel` those paths belong to the *website's* build. The supported fix is Next.js's multi-zone pattern: give the CRM an `assetPrefix` (for example `/crm-static`) and forward that prefix to the CRM (<https://nextjs.org/docs/app/guides/multi-zones>). That is a CRM build change affecting every page's asset URLs; it is **not made here** because it cannot be proven without the website's routing, and it must be rehearsed first.
+  3. Pass the CRM's response headers through unchanged: `Cache-Control: no-store` (no "cache everything" rule), `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, and its CSP.
+  4. The website must not publish a `/quote` page of its own, and must not list `/quote/*` in its sitemap.
+  5. Rehearse on a staging host with a test quote: open, View Deal, booking form with test data, assets load, headers present. Then set `PUBLIC_QUOTE_BASE_URL`, and send one real test quote.
+* **Rollback.** Unset `PUBLIC_QUOTE_BASE_URL` and restart: new links use the CRM's address again. Keep the website route in place until links already sent with the new prefix have expired.
+* **Expiry (owner decision, 18 Dec 2026): 20 days.** A link is valid for 20 days from its last **successful** send; a failed send changes nothing. A link already stamped under the old 30-day rule keeps its later date on a resend (it is never shortened); a link that was never stamped has no expiry until it is sent again. Staff see the date on the quote page; every send, resend, cancellation-form send and Replace Link is written to the audit log with the new and the replaced expiry. A customer opening an expired link sees a notice and the agent's contact details, never the quote. If your production `.env` still sets `QUOTE_LINK_TTL_DAYS=30`, that value overrides the new default.
+
+
 ## What was asked
 
 Customers should receive `https://businessflights.travel/quotes/<token>` instead of `https://<crm host>/quote/<token>`. Links already sent

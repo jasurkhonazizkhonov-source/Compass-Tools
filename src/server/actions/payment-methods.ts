@@ -332,7 +332,7 @@ export async function confirmPaymentReceived(input: z.infer<typeof confirmPaymen
   if (outcome.kind === "repeat") {
     return {
       needsConfirmation: true,
-      message: `This card already has a successful charge of ${formatMoney(amount, chargeCurrency)} recorded on ${outcome.recordedAt.toISOString().slice(0, 16).replace("T", " ")} UTC. Record a second one only if the card was really charged twice.`,
+      message: `This card already has a successful payment of ${formatMoney(amount, chargeCurrency)} recorded on ${outcome.recordedAt.toISOString().slice(0, 16).replace("T", " ")} UTC. Record a second one only if the customer was really charged twice.`,
     };
   }
   // A successful charge is terminal: the retained security code is destroyed now (best-effort, never blocks recording the payment; repeating it is harmless).

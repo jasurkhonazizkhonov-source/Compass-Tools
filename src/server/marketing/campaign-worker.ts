@@ -26,6 +26,7 @@ import { getCompanyForAccountId } from "@/server/queries/company";
 import { resolveBaseUrl } from "@/lib/company-config";
 import { personalizeHtml, personalizeText } from "@/lib/campaign-blocks";
 import { countSequenceSends, dailyLimit, intEnv, senderLockKey } from "@/server/sender-quota";
+import { marketableSubscriberWhere } from "@/lib/subscriber-opt-in";
 
 export const MAX_ATTEMPTS = 3;
 export const AUDIENCE_CHUNK = 1_000;
@@ -235,7 +236,7 @@ export async function claimWithinQuota(senderId: string, row: { id: string; atte
 /** Takes one keyset chunk of the CURRENT subscribers and creates their (idempotent) send rows. Returns the number of rows created. */
 export async function snapshotAudienceChunk(campaignId: string, companyId: string, cursor: string | null, chunk = AUDIENCE_CHUNK): Promise<number> {
   const subs = await prisma.subscriber.findMany({
-    where: { companyId, status: "SUBSCRIBED", ...(cursor ? { id: { gt: cursor } } : {}) },
+    where: { ...marketableSubscriberWhere(companyId), ...(cursor ? { id: { gt: cursor } } : {}) },
     orderBy: { id: "asc" },
     take: chunk,
     select: { id: true },

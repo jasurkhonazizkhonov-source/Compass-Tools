@@ -16,8 +16,9 @@ const MAX_ADDRESSES = 2000;
  *     retrying after a failure, creates nothing new;
  *   * an address that UNSUBSCRIBED or is SUPPRESSED (bounce, complaint, invalid, manual block) is never added again and is never changed: that row is the record that
  *     the person must not be e-mailed, whatever else the CRM knows about them. Having a contact or a lead is not consent and does not undo it;
- *   * only brand-new addresses are inserted, with a source that says where they came from (so a later review can tell a list import from a hand-typed lead), and the
- *     person who made the choice is written to the audit log with the counts (never the addresses);
+ *   * only brand-new addresses are inserted, with a source that says where they came from, and the consent evidence: STAFF_ATTESTED, the staff member, the time and the
+ *     exact wording they confirmed (an address a staff member only typed is never offered here, and never sent marketing e-mail). The choice is also written to the audit
+ *     log with the counts (never the addresses);
  *   * the company is the caller's own: addresses can never be offered to another company's list.
  *
  * It throws nothing the caller must undo: the contacts or the lead are already saved before this runs, and the caller reports a failure here as a failure to subscribe,
@@ -28,6 +29,8 @@ export async function offerAddressesToSubscribers(input: {
   addresses: Array<string | null | undefined>;
   source: string;
   actorId: string;
+  /** The exact words the staff member confirmed (the label next to the tick box). Stored with each new subscriber as evidence of what was asserted. */
+  wording: string;
   /** Written to the audit entry: what the choice was made about. */
   entity: { type: "Contact" | "Lead" | "Company"; id: string };
 }): Promise<SubscribeOutcome> {
@@ -65,7 +68,7 @@ export async function offerAddressesToSubscribers(input: {
     }
     if (toCreate.length > 0) {
       // An address another request added in the meantime is left as it is (skipDuplicates), and is counted by what was really inserted.
-      const created = await prisma.subscriber.createMany({ data: toCreate.map((email) => ({ companyId: input.companyId, email, source: input.source })), skipDuplicates: true });
+      const created = await prisma.subscriber.createMany({ data: toCreate.map((email) => ({ companyId: input.companyId, email, source: input.source, consentBasis: "STAFF_ATTESTED" as const, consentRecordedAt: new Date(), consentRecordedById: input.actorId, consentWording: input.wording.slice(0, 500) })), skipDuplicates: true });
       outcome.added = created.count;
       outcome.alreadySubscribed += toCreate.length - created.count;
     }

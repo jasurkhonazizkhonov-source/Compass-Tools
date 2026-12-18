@@ -20,6 +20,8 @@ import { EmptyState } from "@/components/crm/empty-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { buildPublicQuoteUrl } from "@/lib/company-config";
+import { staffQuoteLinkNote } from "@/lib/quote-link";
+import { formatExactDateTime } from "@/lib/relative-time";
 import { isSupportedCurrency, formatMoney } from "@/lib/currency";
 import { CancellationDialog } from "@/components/quotes/cancellation-dialog";
 import { ExchangeApprovalActions } from "@/components/quotes/exchange-approval-actions";
@@ -48,6 +50,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
 
   const meta = QUOTE_STATUS_META[quote.status];
   const viewDealUrl = buildPublicQuoteUrl(quote.secureToken);
+  const linkNote = staffQuoteLinkNote(quote.status, quote.linkExpiresAt, (d) => formatExactDateTime(d));
   const currency = isSupportedCurrency(quote.currency) ? quote.currency : "USD";
   const canApprove = canApproveExchangeOrCancellation(currentAccount?.role);
   // Pass 13 §30 — sending/resending the cancellation form is also open to
@@ -124,6 +127,9 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
             </div>
             <p className="text-sm text-muted-foreground mt-1">
               {quote.contact.firstName} {quote.contact.lastName} · Agent: {quote.agent?.fullName ?? "Unassigned"}
+            </p>
+            <p className={`text-xs mt-0.5 ${linkNote.tone === "warning" ? "text-warning-foreground font-medium" : "text-muted-foreground"}`} data-testid="quote-link-expiry">
+              {linkNote.text}
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap justify-end">

@@ -97,8 +97,10 @@ services:
       APP_BASE_URL: ${APP_BASE_URL}
       # Optional address customers' quote links start with (src/lib/company-config.ts). Leave EMPTY until the public address really serves the quote pages: docs/PUBLIC_QUOTE_URL.md.
       PUBLIC_QUOTE_BASE_URL: ${PUBLIC_QUOTE_BASE_URL:-}
-      # How long a customer's quote link works after it was last e-mailed (src/lib/quote-link.ts). Empty = 30 days; 0 = no expiry.
+      # How long a customer's quote link works after it was last SUCCESSFULLY e-mailed (src/lib/quote-link.ts). Empty = 20 days; 0 = no expiry.
       QUOTE_LINK_TTL_DAYS: ${QUOTE_LINK_TTL_DAYS:-}
+      # "true" = marketing e-mail is not sent to subscribers whose origin was never recorded (consentBasis LEGACY_UNVERIFIED). Empty = they are still sent to.
+      MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: ${MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS:-}
       # The ONLY way to reach this container is through cloudflared, which receives Cloudflare's CF-Connecting-IP. Never publish the
       # app port on the host: with a reachable port a client could forge that header. See the guide, "Trusted proxy".
       TRUSTED_PROXY: cloudflare

@@ -7,7 +7,7 @@ import { getCurrentAccount } from "@/lib/dev-session";
 import { logActivity } from "@/server/activity-log";
 import { safeErrorTag } from "@/lib/safe-error-log";
 import { offerAddressesToSubscribers } from "@/server/subscriber-opt-in";
-import type { SubscribeOutcome } from "@/lib/subscriber-opt-in";
+import { SUBSCRIBE_LEAD_LABEL, type SubscribeOutcome } from "@/lib/subscriber-opt-in";
 import { flexibilityDaysAfterToggle } from "@/lib/date-flexibility";
 import { distributeNewWebsiteLead } from "@/server/actions/lead-queue";
 import { addContactPhone, addContactEmail } from "@/server/actions/contacts";
@@ -399,7 +399,7 @@ export async function createLead(input: CreateLeadInput) {
       // The address typed on the form, or (for a lead on an existing customer) the customer's own primary address on file.
       const address = parsed.email.trim() || customer?.primaryEmail || customer?.emails[0]?.email || null;
       if (customer && actor) {
-        subscription = await offerAddressesToSubscribers({ companyId: customer.companyId, addresses: [address], source: "crm_new_lead", actorId: actor.id, entity: { type: "Lead", id: lead.id } });
+        subscription = await offerAddressesToSubscribers({ companyId: customer.companyId, addresses: [address], source: "crm_new_lead", actorId: actor.id, wording: SUBSCRIBE_LEAD_LABEL, entity: { type: "Lead", id: lead.id } });
         revalidatePath("/subscriptions");
       }
     } catch (err) {
