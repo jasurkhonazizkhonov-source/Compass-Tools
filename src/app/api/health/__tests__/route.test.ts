@@ -102,7 +102,7 @@ describe("GET /api/health - the detailed report (internal secret required)", () 
     expect(body.pool).toEqual({ max: 5, total: 2, idle: 1, waiting: 0 });
   });
 
-  const KEYS = ["APP_ENV", "TRUSTED_PROXY", "CARD_ENCRYPTION_KEY", "CARD_ENCRYPTION_KEYS", "CARD_ENCRYPTION_KEY_ID", "CARD_VAULT_MODE", "VERCEL", "VERCEL_ENV", "NODE_ENV", "LEAD_INGEST_SECRET", "WEBSITE_SIGNATURE_REQUIRED"];
+  const KEYS = ["APP_ENV", "TRUSTED_PROXY", "CARD_ENCRYPTION_KEY", "CARD_ENCRYPTION_KEYS", "CARD_ENCRYPTION_KEY_ID", "CARD_VAULT_MODE", "NODE_ENV", "LEAD_INGEST_SECRET", "WEBSITE_SIGNATURE_REQUIRED"];
   async function withEnv(vars: Record<string, string | undefined>, fn: (get: () => Promise<{ readiness: Record<string, unknown> }>) => Promise<void>) {
     const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
     for (const k of KEYS) delete process.env[k];
@@ -126,7 +126,7 @@ describe("GET /api/health - the detailed report (internal secret required)", () 
 
   it("reports whether a customer's Finish Booking can store a card RIGHT NOW (categories only): explicit vault enablement, environment and the key ring", async () => {
     queryRaw.mockResolvedValue([{}]);
-    await withEnv({ APP_ENV: "staging", TRUSTED_PROXY: "vercel", CARD_ENCRYPTION_KEY: GOOD_KEY }, async (get) => {
+    await withEnv({ APP_ENV: "staging", TRUSTED_PROXY: "cloudflare", CARD_ENCRYPTION_KEY: GOOD_KEY }, async (get) => {
       expect((await get()).readiness).toEqual({
         bookingCardStorage: "available",
         cardVaultKey: "configured",
@@ -234,17 +234,19 @@ describe("GET /api/health - the detailed report (internal secret required)", () 
     });
   });
 
-  it("on Vercel the signer-IP capture is reported enabled without any TRUSTED_PROXY setting; an explicit none turns it off", async () => {
+  it("the signer-IP capture is reported enabled only when a trusted proxy is configured; unset or an explicit none reports it off", async () => {
     queryRaw.mockResolvedValue([{}]);
-    const original = { TRUSTED_PROXY: process.env.TRUSTED_PROXY, VERCEL: process.env.VERCEL };
+    const original = { TRUSTED_PROXY: process.env.TRUSTED_PROXY };
     try {
-      delete process.env.TRUSTED_PROXY;
-      process.env.VERCEL = "1";
+      process.env.TRUSTED_PROXY = "cloudflare";
       const { resetHealthCacheForTests } = await import("@/lib/health-check");
       resetHealthCacheForTests();
       const { GET } = await import("../route");
       expect((await (await GET(detail())).json()).readiness.signerIpCapture).toBe("enabled");
       process.env.TRUSTED_PROXY = "none";
+      resetHealthCacheForTests();
+      expect((await (await GET(detail())).json()).readiness.signerIpCapture).toBe("disabled");
+      delete process.env.TRUSTED_PROXY;
       resetHealthCacheForTests();
       expect((await (await GET(detail())).json()).readiness.signerIpCapture).toBe("disabled");
     } finally {

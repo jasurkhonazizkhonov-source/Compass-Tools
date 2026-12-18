@@ -18,14 +18,14 @@ import { Prisma } from "@/generated/prisma/client";
 // requiring very different fixes. Directly modeled on a real, CONFIRMED
 // production incident on this deployment's sibling application (the
 // public Business Flights Travel website, which shares this exact same
-// Postgres database): its own Vercel Runtime Logs, once actually read,
+// Postgres database): its own runtime logs, once actually read,
 // showed `PrismaClientKnownRequestError P2021 — the table public.Company
 // does not exist in the current database`, meaning ITS production
 // DATABASE_URL was pointing at a database without this app's schema
 // applied — a wrong-database/misconfigured-environment-variable problem,
 // not a connectivity one, and one that a bare class-name log could never
 // have distinguished from a transient connection failure. This CRM is a
-// SEPARATE Vercel project with its own independently-configured
+// SEPARATE deployment with its own independently-configured
 // DATABASE_URL, so that specific incident does not by itself prove this
 // app has the same misconfiguration — but it is a real, evidenced
 // precedent for exactly this failure class existing in this deployment
@@ -72,8 +72,8 @@ export function safeErrorTag(err: unknown): string {
 /** Safe metadata ONLY — hostname, port, and database name, read via the
  * standard URL accessors that never touch `.username`/`.password`. Answers
  * "which database is this runtime actually pointed at?" from inside
- * Vercel's own runtime logs, without requiring anyone to separately open
- * the dashboard's Environment Variables page and compare by hand — the
+ * the application's own logs, without requiring anyone to separately open
+ * the host's environment settings and compare by hand — the
  * exact gap the sibling website's own incident above sat blocked on for
  * several exchanges before someone thought to log this alongside the
  * error itself. Never include this string, or any part of it, in a

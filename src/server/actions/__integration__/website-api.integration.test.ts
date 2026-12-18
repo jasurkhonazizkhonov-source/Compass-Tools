@@ -540,8 +540,8 @@ describe.skipIf(!enabled)("website API — real PostgreSQL", () => {
     });
 
     it("never records the connection's own addresses: this is the website's server, not the visitor", async () => {
-      vi.stubEnv("TRUSTED_PROXY", "vercel");
-      const res = await call(payload(), { headers: { "x-vercel-forwarded-for": "198.51.100.77", "x-forwarded-for": "198.51.100.78", "x-real-ip": "198.51.100.79", "x-vercel-ip-city": "Nowhere", "x-vercel-ip-country": "US" } });
+      vi.stubEnv("TRUSTED_PROXY", "cloudflare");
+      const res = await call(payload(), { headers: { "forwarded": "for=198.51.100.77", "x-forwarded-for": "198.51.100.78", "x-real-ip": "198.51.100.79", "cf-ipcity": "Nowhere", "cf-ipcountry": "US" } });
       const j = await json(res);
       track(j.leadId);
       expect(await prisma.leadSubmissionInfo.count({ where: { leadId: j.leadId } })).toBe(0);

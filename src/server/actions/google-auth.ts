@@ -66,7 +66,7 @@ export type GoogleSignInResult =
 // never the ID token), but the server log now carries a specific category
 // (matching this project's existing console.warn/[google-auth] logging
 // convention, not a new logging framework) so a real occurrence of this
-// is actually diagnosable from Vercel's own log viewer instead of being a
+// is actually diagnosable from the server's own logs instead of being a
 // silent dead end. safeErrorTag() (src/lib/safe-error-log.ts) deliberately
 // logs only the error's constructor name (e.g.
 // "PrismaClientInitializationError"), never `err.message` — some Prisma

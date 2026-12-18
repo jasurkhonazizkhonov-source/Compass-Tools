@@ -56,8 +56,8 @@ export function resolveDisposableDatabase(env: Env = process.env): DisposableTar
 }
 
 // ---- The ONE narrow exception: the admin URL --------------------------------------------------------------------------------------------
-// scripts/__integration__/vercel-build.integration.test.ts must connect to the server's maintenance database (`postgres`) to CREATE and DROP its
-// own scratch databases (recovery_it_<timestamp>). That is the only test that needs it, and the exception is exactly this wide:
+// The backup/restore integration tests and scripts/fresh-database-check.ts must connect to the server's maintenance database (`postgres`) to CREATE and
+// DROP their own scratch databases. Only those need it, and the exception is exactly this wide:
 //   * INTEGRATION_DATABASE_URL must ALSO be configured and approved (so an admin URL can never be used on its own);
 //   * every rule above applies unchanged (loopback literal host, explicit port and user, no fragment, only the three safe sslmode values);
 //   * the database must be exactly `postgres`;

@@ -130,7 +130,14 @@ it("the upload directory setting is read in exactly one place, and is never expo
     const listing = readdirSync(publicDir, { recursive: true }).map(String);
     expect(listing.filter((p) => /upload|attachment/i.test(p))).toEqual([]);
     const next = readFileSync(path.join(root, "next.config.ts"), "utf-8");
-    expect(strip(next)).not.toMatch(/rewrites|UPLOAD_STORAGE_DIR|local-uploads|\/var\/lib\/compass-tools/);
+    expect(strip(next)).not.toMatch(/UPLOAD_STORAGE_DIR|local-uploads|\/var\/lib\/compass-tools/);
+    // The one rewrite there is maps the build's own script/style files (a path under ASSET_PREFIX) back to /_next, and nothing else: its source and destination are fixed in
+    // src/lib/canonical-host.ts, built from the validated prefix only, and neither can name an upload, a storage path or an API route.
+    expect(strip(next).match(/rewrites/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(strip(next)).toContain("beforeFiles: assetPrefixRewrites(assetPrefix)");
+    const helper = readFileSync(path.join(SRC, "lib", "canonical-host.ts"), "utf-8");
+    expect(helper).toContain('destination: "/_next/:path+"');
+    expect(strip(helper.slice(helper.indexOf("export function assetPrefixRewrites")))).not.toMatch(/attachment|upload|storage|\/api\//i);
     expect(readFileSync(path.join(root, ".gitignore"), "utf-8")).toMatch(/\.local-uploads/);
   });
 

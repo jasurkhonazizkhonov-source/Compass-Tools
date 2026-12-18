@@ -16,6 +16,7 @@ import { BulkSubscriberDialog } from "@/components/subscriptions/bulk-subscriber
 import { UnsubscribeDetails } from "@/components/subscriptions/unsubscribe-details";
 import type { SubscriberStatus } from "@/generated/prisma/client";
 import { safeActionMessage } from "@/lib/safe-action-message";
+import { describeSubscriberConsent, type SubscriberConsentBasisName } from "@/lib/subscriber-opt-in";
 
 type Subscriber = {
   id: string;
@@ -30,6 +31,11 @@ type Subscriber = {
   unsubscribeRespondedAt?: Date | null;
   lastCampaignName?: string | null;
   suppressionReason?: string | null;
+  /** How the address arrived (consent evidence). Optional so older callers still render; a missing value is shown as unknown. */
+  consentBasis?: SubscriberConsentBasisName;
+  consentRecordedAt?: Date | null;
+  consentRecordedByName?: string | null;
+  consentWording?: string | null;
 };
 
 /**
@@ -76,6 +82,7 @@ export function SubscriberList({
   filteredTotal,
   q = "",
   emailMasked = false,
+  excludeUnverified = true,
 }: {
   subscribers: Subscriber[];
   counts: { total: number; subscribed: number; unsubscribed: number; suppressed?: number };
@@ -98,6 +105,8 @@ export function SubscriberList({
   q?: string;
   /** True when this viewer sees masked addresses (no unlimited customer-email access): the search then needs a COMPLETE address. */
   emailMasked?: boolean;
+  /** Whether older records with no recorded origin are left out of marketing e-mail right now (the safe default). */
+  excludeUnverified?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -382,6 +391,7 @@ export function SubscriberList({
                 <TableHead>Email</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Source</TableHead>
+                <TableHead>Marketing consent</TableHead>
                 <TableHead>Subscribed</TableHead>
                 <TableHead>Unsubscribe details</TableHead>
                 <TableHead className="w-10 sticky right-0 z-10 bg-card shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]"><span className="sr-only">Remove</span></TableHead>
@@ -410,6 +420,25 @@ export function SubscriberList({
                     )}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{s.source ?? "—"}</TableCell>
+                  <TableCell className="align-top text-xs" data-testid="consent-cell">
+                    {(() => {
+                      const consent = describeSubscriberConsent(s.consentBasis ?? "LEGACY_UNVERIFIED", { excludeUnverified });
+                      const recorded = s.consentBasis === "STAFF_ATTESTED" || s.consentBasis === "CUSTOMER_OPT_IN";
+                      return (
+                        <div className="space-y-0.5">
+                          <span title={consent.note} className={`inline-flex items-center rounded-full border px-2 py-0.5 font-medium ${consent.receivesMarketing ? "border-success/30 bg-success/15" : "border-warning/40 bg-warning/10"}`}>
+                            {consent.label}
+                          </span>
+                          {recorded && s.consentRecordedAt ? (
+                            <p className="text-muted-foreground">
+                              {s.consentBasis === "STAFF_ATTESTED" ? `${s.consentRecordedByName ?? "Staff"} · ` : ""}
+                              {format(s.consentRecordedAt, "MMM d, yyyy")}
+                            </p>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
+                  </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{format(s.subscribedAt, "MMM d, yyyy")}</TableCell>
                   <TableCell className="align-top">
                     {s.status === "UNSUBSCRIBED" ? (

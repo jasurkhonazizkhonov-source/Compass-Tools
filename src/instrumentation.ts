@@ -1,6 +1,6 @@
 // Starts the in-process task-due notification poller when the Next.js
 // server boots. This is the dev-environment stand-in for a real scheduler
-// (Vercel Cron, a queue worker, etc.) — see api/cron/tasks/route.ts, which
+// (a host cron job or systemd timer, a queue worker, etc.) — see api/cron/tasks/route.ts, which
 // remains the entry point a real external scheduler should hit in
 // production. Guarded by a globalThis flag (same pattern as
 // src/lib/prisma.ts) so Next dev's fast-refresh never double-registers the

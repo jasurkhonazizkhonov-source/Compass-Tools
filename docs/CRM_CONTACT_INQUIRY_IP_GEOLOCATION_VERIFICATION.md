@@ -11,9 +11,9 @@ Date: 2026-11-13. CRM project `compass-tools-updated`. Local unit-level verifica
 
 ## The change made here
 
-The CRM stored every verified signed location with the label for Vercel data. The website now says where the location came from, so:
+The CRM stored every verified signed location with the label for a hosted platform's edge data. The website now says where the location came from, so:
 
-* `lead-ingest-context.ts`: a `source` value in the payload is accepted only from an allow-list (`vercel`, `cloudflare`) and mapped to the CRM's own label; any other value (including `__proto__`, `constructor`) or no value falls back to the previous default. `VisitorContextResult.verified` gains an optional `locationSource`.
+* `lead-ingest-context.ts`: a `source` value in the payload is accepted only from an allow-list (`cloudflare`) and mapped to the CRM's own label; any other value (including `__proto__`, `constructor`) or no value falls back to the previous default. `VisitorContextResult.verified` gains an optional `locationSource`.
 * `inquiry-submission-info.ts` and `lead-submission-info.ts` store that label as `geoSource`.
 * Nothing else changed: authenticity rules, size and age limits, validation, permissions, and the schema are as before. **No migration.**
 

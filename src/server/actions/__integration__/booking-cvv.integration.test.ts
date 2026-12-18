@@ -13,7 +13,7 @@ const enabled = !!URL_UNDER_TEST;
 if (enabled) {
   process.env.DATABASE_URL = URL_UNDER_TEST;
   process.env.APP_ENV = "test";
-  process.env.TRUSTED_PROXY = "vercel";
+  process.env.TRUSTED_PROXY = "cloudflare";
   // The suite runs as a production-class environment (so the recent-sign-in step-up is enforced); the card vault opens there only with this explicit owner setting.
   process.env.CARD_VAULT_MODE = "application-encryption-risk-accepted";
   process.env.CARD_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");

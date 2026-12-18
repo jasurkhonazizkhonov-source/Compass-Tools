@@ -43,7 +43,7 @@ export type HealthGroup = "critical" | "warning" | "informational";
  *   security_advisory   a known, standing security/compliance limitation of a
  *                        deliberate architectural choice — not a malfunction
  *   manual_action        needs an operator to configure something outside the
- *                        code (an env var, a certificate, a Vercel setting)
+ *                        code (an env var, a certificate, a host setting)
  *   informational       healthy, or intentionally not in use
  */
 export type HealthClassification = "blocking" | "recommended" | "security_advisory" | "manual_action" | "informational";
@@ -144,7 +144,7 @@ async function checkMigrations(): Promise<HealthCheckResult> {
       return {
         state: "CRITICAL",
         summary: `${status.pending.length} migration(s) this version needs have not been applied. Features that use the new columns will fail.`,
-        action: "Run `prisma migrate deploy` (the Vercel build does this automatically). See docs/DEPLOYMENT.md.",
+        action: "Run `prisma migrate deploy` (deploy/deploy.sh runs it before the new version starts). See docs/DEPLOYMENT.md.",
         facts: [{ label: "Pending", value: status.pending.slice(0, 5).join(", ") + (status.pending.length > 5 ? ", …" : "") }],
       };
     }
@@ -279,7 +279,7 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
     // Contact-only enrollments are sent from the contact's owner, else from the account that enrolled them (see server/sequence-sender.ts): those mailboxes are watched too.
     const contactOnly = await prisma.sequenceEnrollment.findMany({ where: { leadId: null, status: { in: ["ACTIVE", "FAILED"] } }, distinct: ["contactId"], take: 5000, select: { enrolledById: true, contact: { select: { ownerId: true } } } });
     const senderIds = [...new Set([...watched.map((l) => l.assignedAgentId), ...contactOnly.map((e) => e.contact.ownerId ?? e.enrolledById)].filter((id): id is string => !!id))];
-    const connections = senderIds.length ? await prisma.gmailConnection.findMany({ where: { accountId: { in: senderIds }, status: "CONNECTED" }, select: { accountId: true, scopes: true, inboundError: true, inboundCheckedAt: true, account: { select: { fullName: true } } } }) : [];
+    const connections = senderIds.length ? await prisma.gmailConnection.findMany({ where: { accountId: { in: senderIds }, status: "CONNECTED" }, select: { accountId: true, scopes: true, inboundError: true, inboundCheckedAt: true, updatedAt: true, account: { select: { fullName: true } } } }) : [];
     // A sender whose Gmail is revoked, or was never connected, can neither SEND nor detect a reply: that is a different (and worse) problem from a working mailbox that merely lacks
     // the reply permission, so it is listed by name on its own line and reported first.
     const connectedIds = new Set(connections.map((c) => c.accountId));
@@ -303,7 +303,8 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
     const needReconnect = [...new Set(failing.filter((c) => /^(AUTH|SCOPE)/i.test(c.inboundError ?? "")).map((c) => c.account.fullName))].sort();
     // A mailbox that has the permission and reports no error, but whose last SUCCESSFUL check is old, is not being checked even though nothing says why.
     const STALE_MS = 30 * 60_000;
-    const stale = connections.filter((c) => hasReplyDetectionScope(c.scopes) && !c.inboundError && c.inboundCheckedAt && now - c.inboundCheckedAt.getTime() > STALE_MS);
+    // ...and so is one that has the permission, has reported nothing, and has NEVER completed a check although it was connected (or reconnected) more than 30 minutes ago.
+    const stale = connections.filter((c) => hasReplyDetectionScope(c.scopes) && !c.inboundError && (c.inboundCheckedAt ? now - c.inboundCheckedAt.getTime() > STALE_MS : now - c.updatedAt.getTime() > STALE_MS));
     const lastChecked = connections.map((c) => c.inboundCheckedAt?.getTime() ?? 0).reduce((a, b) => Math.max(a, b), 0);
     const job = backgroundJobReport("replies", inProcessPollerDisabled(), now);
     const facts = [
@@ -363,6 +364,48 @@ export async function checkSequenceReplyDetection(now = Date.now()): Promise<Hea
  * run or has been silent; Warning when the poller is switched off (it simply waits: nothing is lost); Unknown right after a restart.
  * Reported per server process, error CATEGORY only. It reads state; it never starts, runs or schedules anything.
  */
+/**
+ * Who marketing e-mail can reach. READ-ONLY and counts only (no address): active subscribers by how they arrived. Typed-by-staff addresses are never sent to; older records with no recorded
+ * origin are left out unless the business set MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=false. Whether sending to older records is lawful is the business's own question, not this page's.
+ */
+export async function checkMarketingConsent(): Promise<HealthCheckResult> {
+  return guarded("marketing.consent", "email", "Marketing consent records", async () => {
+    const { excludesUnverifiedSubscribers } = await import("@/lib/subscriber-opt-in");
+    const rows = await prisma.subscriber.groupBy({ by: ["consentBasis"], where: { status: "SUBSCRIBED" }, _count: { _all: true } });
+    const count = (basis: string) => rows.find((r) => r.consentBasis === basis)?._count._all ?? 0;
+    const signedUp = count("CUSTOMER_OPT_IN");
+    const attested = count("STAFF_ATTESTED");
+    const typed = count("STAFF_ENTERED");
+    const legacy = count("LEGACY_UNVERIFIED");
+    const excluding = excludesUnverifiedSubscribers();
+    const facts = [
+      { label: "Active, signed up themselves", value: String(signedUp) },
+      { label: "Active, recorded by staff (who, when, wording kept)", value: String(attested) },
+      { label: "Active, typed by staff with no agreement recorded (never sent to)", value: String(typed) },
+      { label: "Active, older record with no recorded origin", value: `${legacy} (${excluding ? "not sent to" : "STILL sent to"})` },
+    ];
+    if (legacy > 0 && !excluding) {
+      return {
+        state: "WARNING",
+        classification: "manual_action",
+        summary: `${legacy} active subscriber(s) with no recorded origin are still being sent marketing e-mail because MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=false is set.`,
+        facts,
+        action: "Confirm with your adviser that sending to them is lawful for your customers, or remove the setting so they wait until an agreement is recorded.",
+      };
+    }
+    if (typed + (excluding ? legacy : 0) > 0) {
+      return {
+        state: "HEALTHY",
+        classification: "informational",
+        summary: `${typed + (excluding ? legacy : 0)} active subscriber(s) are not sent marketing e-mail because no agreement is recorded for them. Nobody was unsubscribed.`,
+        facts,
+        action: "Where you do know a person agreed, add the address again with the 'agreed' box ticked (Subscriptions, or a lead or contact): that records you, the time and the wording.",
+      };
+    }
+    return { state: "HEALTHY", summary: "Every active subscriber has a recorded way of arriving that marketing e-mail may use.", facts };
+  });
+}
+
 export async function checkMarketingWorkers(now = Date.now()): Promise<HealthCheckResult> {
   return guarded("marketing.workers", "email", "Campaign delivery", async () => {
     const { inProcessPollerDisabled } = await import("@/lib/poller-config");
@@ -411,7 +454,7 @@ async function checkCardVault(): Promise<HealthCheckResult> {
         state: "CRITICAL",
         classification: "blocking",
         summary: "Customers cannot complete bookings: this is a production-class environment and the card vault has not been explicitly enabled (nothing is charged, no booking is recorded).",
-        action: `Enabling the CRM's own application-level card vault is a deliberate decision: set CARD_VAULT_MODE to exactly "${CARD_VAULT_MODE_ACCEPTED}" (and a valid key ring) in Vercel, then redeploy. A generic setting such as APP_ENV=staging does NOT enable it. The vault uses application-managed keys and is NOT PCI DSS-grade — see docs/CARD_VAULT_SECURITY.md.`,
+        action: `Enabling the CRM's own application-level card vault is a deliberate decision: set CARD_VAULT_MODE to exactly "${CARD_VAULT_MODE_ACCEPTED}" (and a valid key ring) in the production environment file, then redeploy. A generic setting such as APP_ENV=staging does NOT enable it. The vault uses application-managed keys and is NOT PCI DSS-grade — see docs/CARD_VAULT_SECURITY.md.`,
         facts,
       };
     }
@@ -468,7 +511,7 @@ async function checkSignerIp(): Promise<HealthCheckResult> {
     ];
     if (cfg.mode === "none") {
       if (isProductionEnvironment()) {
-        return { state: "WARNING", summary: "Signer IP addresses are NOT being recorded: no trusted proxy is configured (or it was explicitly set to none).", facts, action: "Set TRUSTED_PROXY to describe the real proxy in front of the app (vercel / cloudflare / nginx / generic). See docs/DEPLOYMENT.md." };
+        return { state: "WARNING", summary: "Signer IP addresses are NOT being recorded: no trusted proxy is configured (or it was explicitly set to none).", facts, action: "Set TRUSTED_PROXY to describe the real proxy in front of the app (cloudflare / nginx / generic). See docs/DEPLOYMENT.md." };
       }
       return { state: "HEALTHY", summary: "Local/development: there is no proxy, so no IP is recorded (expected).", facts };
     }
@@ -696,6 +739,7 @@ export async function runHealthChecks(): Promise<HealthCheckResult[]> {
     checkGmail(),
     checkSequenceScheduler(),
     checkMarketingWorkers(),
+    checkMarketingConsent(),
     checkSequenceReplyDetection(),
     checkCardVault(),
     checkSignerIp(),

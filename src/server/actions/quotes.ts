@@ -15,7 +15,7 @@ import { buildQuoteEmail } from "@/server/email/templates";
 import { toEmailSegments } from "@/server/email/segment-mapper";
 import { cancelQuoteWithBooking, recordQuoteLinkIssued, transitionQuoteStatus } from "@/server/quote-status";
 import { getCompanyForAccountId } from "@/server/queries/company";
-import { buildPublicQuoteUrl, resolveBaseUrl } from "@/lib/company-config";
+import { buildPublicQuoteUrl, buildQuoteOpenPixelUrl } from "@/lib/company-config";
 import { applyLeadStatusChange } from "@/server/lead-status-change";
 import { SEGMENT_SELECT } from "@/server/queries/segment-select";
 import { parseAirportDateTimeString } from "@/lib/airport-datetime";
@@ -384,9 +384,8 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
   // a later (post-send) failure cannot email the customer a second time.
   let emailSent = false;
   const deliverQuote = async () => {
-    const baseUrl = resolveBaseUrl();
     const viewDealUrl = buildPublicQuoteUrl(quote.secureToken);
-    const trackingPixelUrl = `${baseUrl}/api/track/quote-open/${quote.secureToken}`;
+    const trackingPixelUrl = buildQuoteOpenPixelUrl(quote.secureToken);
     // Extra Leg segments are a "bonus" the customer only sees once they click
     // through to View Deal — the initial quote email never includes them.
     // The segment stays untouched in the DB; this only affects what's mapped

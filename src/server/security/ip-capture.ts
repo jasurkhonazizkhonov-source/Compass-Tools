@@ -20,7 +20,7 @@ import type { IpCaptureFormType } from "@/generated/prisma/client";
 
 /**
  * The geo columns stored with a signing event. The platform's own location (read only behind the trusted proxy) wins; when it supplied none, the
- * LOCAL geolocation database is asked about the already-validated, trusted-path IP - so a booking signed from behind a non-Vercel proxy still gets an
+ * LOCAL geolocation database is asked about the already-validated, trusted-path IP - so a booking signed from behind a proxy that supplies no location still gets an
  * approximate location, with its source recorded. When the platform supplied only PART of a location (a country with no city) the database fills what is missing,
  * if it agrees, together with the postal code, estimated coordinates and radius it has for that place and what the lookup answered. A lookup failure
  * leaves the columns as they were (never an error, never a guess).

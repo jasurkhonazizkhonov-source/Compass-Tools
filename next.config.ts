@@ -1,13 +1,13 @@
 import type { NextConfig } from "next";
 import { buildBaseCsp } from "./src/lib/csp";
 import { HTTPS_UPGRADE_REDIRECT } from "./src/lib/https-redirect";
-import { canonicalHostRedirects } from "./src/lib/canonical-host";
+import { assetPrefixRewrites, canonicalHostRedirects, resolveAssetPrefix, serverActionAllowedOrigins } from "./src/lib/canonical-host";
 
 // Content-Security-Policy, two tiers (src/lib/csp.ts). Every signed-in CRM page, the customer card-entry pages and the sign-in page get the STRICT per-request-nonce
 // policy from src/proxy.ts: no 'unsafe-inline' and no 'unsafe-eval' for scripts. This BASE policy is what remains for the routes proxy.ts does not run on: the public
 // marketing pages, which Next.js pre-renders at build time (no per-request nonce can exist for their inline hydration scripts). After `next build`, scripts/static-page-csp.mjs gives each
 // of those pre-rendered pages its own rule with the SHA-256 of its inline scripts instead of 'unsafe-inline' (docs/CSP.md); 'unsafe-inline' on script-src remains only where that step
-// cannot run (API routes, error pages, Cloudflare/Vercel builds). frame-ancestors, object-src and base-uri apply everywhere.
+// cannot run (API routes, error pages, Cloudflare builds). frame-ancestors, object-src and base-uri apply everywhere.
 // Every other directive is scoped as tightly as verified to still work. Re-verify this policy (via the browser tools,
 // checking read_console_messages for CSP violations) after any change to
 // which third-party origins the app loads from.
@@ -25,7 +25,7 @@ const SECURITY_HEADERS = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), display-capture=(), interest-cohort=()" },
   // Isolates the page from windows it did not open, while still letting Google's sign-in popup talk back to it (same-origin-allow-popups; plain same-origin would break Google sign-in).
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
-  // Vercel already sends this on custom domains; stated here so the policy does
+  // Cloudflare can also send this at the edge; stated here so the policy does
   // not depend on the platform. Deliberately no includeSubDomains/preload: this
   // app does not control every subdomain of its parent domain.
   { key: "Strict-Transport-Security", value: "max-age=63072000" },
@@ -54,7 +54,7 @@ const NO_INDEX = [{ key: "X-Robots-Tag", value: "noindex, nofollow" }];
 
 // Cloudflare Workers build only (scripts/cloudflare-build.mjs sets CLOUDFLARE_BUILD=1): `sharp` is a native Node addon that a Worker
 // cannot load and that OpenNext's bundler cannot inline, so it is replaced by a stub that throws when called. Its only callers are
-// the company-logo pipeline (src/lib/logo-processing.ts), which already handles failure. The Vercel / Node build is unaffected.
+// the company-logo pipeline (src/lib/logo-processing.ts), which already handles failure. The regular Node build is unaffected.
 const cloudflareBuild = process.env.CLOUDFLARE_BUILD === "1";
 
 // `pg-cloudflare` is the socket layer `pg` uses on Workers (it loads it only when it detects the Workers runtime). It ships two builds
@@ -66,9 +66,12 @@ const cloudflareBuild = process.env.CLOUDFLARE_BUILD === "1";
 const CLOUDFLARE_WORKERD_PACKAGES = ["pg-cloudflare"];
 
 // Self-hosted Docker image (the Dockerfile sets NEXT_OUTPUT=standalone): trace only the files the server needs into
-// .next/standalone so the runtime image does not carry the whole dependency tree. Off by default, so the Vercel build and the
+// .next/standalone so the runtime image does not carry the whole dependency tree. Off by default, so the regular build and the
 // Cloudflare/OpenNext build (which sets its own standalone mode) are unaffected.
 const standaloneOutput = process.env.NEXT_OUTPUT === "standalone";
+
+// Quote pages served under the company website's host (src/lib/canonical-host.ts, docs/PUBLIC_QUOTE_URL.md). Both are unset by default and then change nothing.
+const assetPrefix = resolveAssetPrefix(process.env.ASSET_PREFIX);
 
 const nextConfig: NextConfig = {
   // outputFileTracingRoot is pinned (not inferred from lockfiles found in parent directories) so server.js is always at the top of
@@ -77,6 +80,7 @@ const nextConfig: NextConfig = {
   // Do not advertise the framework in an `X-Powered-By: Next.js` response header: it tells a scanner which stack (and which advisories) to try. This
   // is the whole fix - every response (pages, API routes, redirects, error pages) is served by Next, which adds the header from this one switch.
   poweredByHeader: false,
+  ...(assetPrefix ? { assetPrefix } : {}),
   ...(cloudflareBuild
     ? {
         serverExternalPackages: CLOUDFLARE_WORKERD_PACKAGES,
@@ -87,6 +91,9 @@ const nextConfig: NextConfig = {
   // at build time). Listed first so `http://www.…` needs a single hop. A visitor who reached Cloudflare over plain HTTP is then sent to HTTPS (src/lib/https-redirect.ts).
   async redirects() {
     return [...canonicalHostRedirects(process.env.APP_BASE_URL), HTTPS_UPGRADE_REDIRECT];
+  },
+  async rewrites() {
+    return { beforeFiles: assetPrefixRewrites(assetPrefix), afterFiles: [], fallback: [] };
   },
   async headers() {
     return [
@@ -102,6 +109,8 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     serverActions: {
+      // The company website's host, when it forwards /quote/* here: the booking form's Origin is that host (see canonical-host.ts). Empty by default.
+      allowedOrigins: serverActionAllowedOrigins(process.env.PUBLIC_QUOTE_BASE_URL),
       // Default is 1MB, which a real-world Bulk Subscriber paste can
       // exceed (e.g. a messy multi-thousand-row Excel copy with extra
       // whitespace/columns) — Next then rejects the request at the

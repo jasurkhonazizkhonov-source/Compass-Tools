@@ -166,20 +166,16 @@ describe("robots", () => {
   });
 
   it("production robots allows the site and references the sitemap", () => {
-    vi.stubEnv("VERCEL_ENV", "production");
     const r = robots();
     const rule = Array.isArray(r.rules) ? r.rules[0] : r.rules;
     expect(rule.allow).toBe("/");
     expect(r.sitemap).toMatch(/^https?:\/\/[^/]+\/sitemap\.xml$/);
   });
 
-  it("a preview deployment disallows everything and publishes no sitemap", () => {
-    vi.stubEnv("VERCEL_ENV", "preview");
+  it("robots advertises the configured https origin as the sitemap host", () => {
+    vi.stubEnv("APP_BASE_URL", "https://compass-tools.com");
     const r = robots();
-    const rule = Array.isArray(r.rules) ? r.rules[0] : r.rules;
-    expect(rule.disallow).toBe("/");
-    expect(rule.allow).toBeUndefined();
-    expect(r.sitemap).toBeUndefined();
+    expect(r.sitemap).toBe("https://compass-tools.com/sitemap.xml");
   });
 });
 
@@ -249,7 +245,7 @@ describe("public pages keep the two businesses separate and make no unsupported 
 
   it("no localhost / preview URL is hardcoded in public SEO code", () => {
     for (const f of [...publicFiles, ["app", "sitemap.ts"], ["app", "robots.ts"], ["lib", "marketing", "crawl-rules.ts"]]) {
-      expect(readCode(...f), f.join("/")).not.toMatch(/localhost|127\.0\.0\.1|vercel\.app/i);
+      expect(readCode(...f), f.join("/")).not.toMatch(/localhost|127\.0\.0\.1/i);
     }
   });
 

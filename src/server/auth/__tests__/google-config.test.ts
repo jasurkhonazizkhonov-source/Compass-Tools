@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // Pass 36 — real bug found and fixed: a GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET
-// value pasted into Vercel's environment-variable UI (or a shell-exported
+// value pasted into a host's environment settings (or a shell-exported
 // .env) can silently pick up a leading/trailing newline or space. Neither
 // Google's Identity Services script nor google-auth-library strips this —
 // a client_id with a trailing "\n" is a DIFFERENT string than the one
@@ -32,7 +32,7 @@ describe("getGoogleClientId / getGoogleClientSecret", () => {
     expect(getGoogleClientId()).toBe("abc123.apps.googleusercontent.com");
   });
 
-  it("trims a trailing newline (the classic copy-paste-into-Vercel corruption)", async () => {
+  it("trims a trailing newline (the classic copy-paste corruption)", async () => {
     process.env.GOOGLE_CLIENT_ID = "abc123.apps.googleusercontent.com\n";
     const { getGoogleClientId } = await import("../google-config");
     expect(getGoogleClientId()).toBe("abc123.apps.googleusercontent.com");

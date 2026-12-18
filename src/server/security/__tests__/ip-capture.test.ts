@@ -203,7 +203,7 @@ describe("recordIpCapture — approximate location", () => {
     geoLookup.mockResolvedValueOnce(found);
     const { recordIpCapture } = await import("../ip-capture");
     await recordIpCapture({ ip: "203.0.113.42", userAgent: undefined, location: { city: "Los Angeles", countryCode: "US", country: "United States" }, formType: "NEW_BOOKING", bookingId: "b1" });
-    expect(createCalls[0].data).toMatchObject({ geoCity: "Los Angeles", geoCountryCode: "US", geoSource: "Vercel edge geolocation (approximate)", geoLatitude: null, geoLongitude: null, geoPostalCode: null, geoStatus: "disagrees" });
+    expect(createCalls[0].data).toMatchObject({ geoCity: "Los Angeles", geoCountryCode: "US", geoSource: "Edge geolocation (approximate)", geoLatitude: null, geoLongitude: null, geoPostalCode: null, geoStatus: "disagrees" });
   });
 
   it("with no platform location the LOCAL database supplies it, recording its source and estimated point", async () => {

@@ -22,10 +22,10 @@ import type { AccountRole } from "@/generated/prisma/client";
 // for CSRF protection (proving this request followed a redirect this app
 // actually issued), not identity.
 export async function GET(request: NextRequest) {
-  // Same Vercel-aware resolution as getGmailRedirectUri() (which built the
+  // Same resolution as getGmailRedirectUri() (which built the
   // redirect_uri Google was actually given) — must never diverge from it,
-  // or a production deployment relying on Vercel's auto-injected URL
-  // (APP_BASE_URL unset) would send the user back to a broken localhost
+  // or a production deployment with APP_BASE_URL unset would send the
+  // user back to a broken localhost
   // link after they already completed Google's consent screen.
   const baseUrl = resolveBaseUrl();
   const url = new URL(request.url);

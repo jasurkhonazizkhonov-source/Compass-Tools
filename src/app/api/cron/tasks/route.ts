@@ -6,12 +6,12 @@ import { runScheduledCardRetention } from "@/server/security/card-retention-sche
 import { destroyExpiredCvvs } from "@/server/security/booking-cvv";
 import { sweepStalePendingAttachments } from "@/server/attachments/cleanup";
 
-// Entry point for a real scheduler (Vercel Cron, GitHub Actions schedule,
+// Entry point for a real scheduler (a host cron job or systemd timer, GitHub Actions schedule,
 // an external queue worker, etc.) to trigger task-due notifications. In
 // this dev environment the actual trigger is src/instrumentation.ts's
 // in-process poller (started when the server boots) plus the "Process Due
 // Tasks" button on the Tasks page — this route is what a production
-// scheduler should call instead once one is configured (see vercel.json).
+// scheduler should call instead once one is configured (see deploy/run-daily-maintenance.sh).
 //
 // If CRON_SECRET is set, requests must carry it as a bearer token. If it is NOT set the route is
 // DISABLED (503) in a production-class environment (cron-auth.ts fails closed); it stays open only

@@ -336,9 +336,9 @@ export async function submitBooking(input: SubmitBookingInput): Promise<SubmitBo
         type: "BOOKING_PAYMENT_UNAVAILABLE",
         category: "payment",
         severity: "CRITICAL",
-        message: "A customer tried to finish a booking but the card vault is unavailable (production guard closed, or CARD_ENCRYPTION_KEY missing/invalid — see System Health). Nothing was charged or stored.",
+        message: "A customer tried to finish a booking but the card vault is unavailable (production guard closed, or CARD_ENCRYPTION_KEY missing/invalid — see System Health). No payment details were stored and no booking was recorded.",
       });
-      return { ok: false, error: "We couldn't securely process your payment details right now. Nothing was charged and no booking was recorded. Please try again shortly or contact your travel agent." };
+      return { ok: false, error: "We couldn't securely handle your payment details right now. No payment details were saved and no booking was recorded. Please try again shortly or contact your travel agent." };
     }
     pendingCvvs.push({ id: paymentMethodId, cvv: submittedCvv });
     preparedCards.push({

@@ -10,7 +10,7 @@ import { CustomerThemeProvider } from "../customer-theme-provider";
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NOT_FOUND"); } }));
 vi.mock("@/server/queries/quotes", () => ({ getExpiredQuoteNotice: vi.fn() }));
 
-const DATA: ExpiredQuoteNoticeData = { companyName: "Sample Travel", logoUrl: "/logo.png", companyPhone: "+1 212 555 0100", agent: { fullName: "Alex Agent", email: "alex@sample-travel.test", phone: "+1 212 555 0199" } };
+const DATA: ExpiredQuoteNoticeData = { companyName: "Sample Travel", logoUrl: "/logo.png", companyPhone: "+1 212 555 0100", agent: { fullName: "Alex Agent", email: "alex@sample-travel.test", phone: "+1 212 555 0199" }, hasBooking: false };
 const show = (data: ExpiredQuoteNoticeData = DATA) => render(<CustomerThemeProvider><ExpiredQuoteNotice data={data} /></CustomerThemeProvider>);
 
 describe("ExpiredQuoteNotice", () => {
@@ -33,6 +33,14 @@ describe("ExpiredQuoteNotice", () => {
     show({ ...DATA, agent: null });
     expect(screen.queryByRole("link", { name: /Contact your travel agent/ })).toBeNull();
     expect(screen.getByRole("link", { name: /\+1 212 555 0100/ })).toBeInTheDocument();
+  });
+
+  it("a quote that already has a booking gets booking-details wording, not 'prices may have changed', and the same contact action", () => {
+    const { container } = show({ ...DATA, hasBooking: true });
+    expect(screen.getByRole("heading", { level: 1, name: "This link has expired" })).toBeInTheDocument();
+    expect(container.textContent).toContain("Please contact your travel agent for a copy of your booking confirmation.");
+    expect(container.textContent).not.toMatch(/prices may have changed|updated flight itinerary/i);
+    expect(screen.getByRole("link", { name: /Contact your travel agent/ })).toHaveAttribute("href", "mailto:alex@sample-travel.test?subject=Booking%20confirmation%20request");
   });
 
   it("shows no price, itinerary or booking control", () => {

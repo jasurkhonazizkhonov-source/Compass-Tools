@@ -16,6 +16,9 @@ const MAX_ADDRESSES = 2000;
  *     retrying after a failure, creates nothing new;
  *   * an address that UNSUBSCRIBED or is SUPPRESSED (bounce, complaint, invalid, manual block) is never added again and is never changed: that row is the record that
  *     the person must not be e-mailed, whatever else the CRM knows about them. Having a contact or a lead is not consent and does not undo it;
+ *   * an address already SUBSCRIBED whose origin was never recorded (STAFF_ENTERED or LEGACY_UNVERIFIED) is the one thing that is changed: the staff member's tick is the explicit
+ *     statement that the person agreed, so that row's consent evidence becomes STAFF_ATTESTED (who, when, the exact wording) and nothing else about it changes. This is the only way an
+ *     existing address becomes sendable; an unsubscribed or suppressed row is never touched;
  *   * only brand-new addresses are inserted, with a source that says where they came from, and the consent evidence: STAFF_ATTESTED, the staff member, the time and the
  *     exact wording they confirmed (an address a staff member only typed is never offered here, and never sent marketing e-mail). The choice is also written to the audit
  *     log with the counts (never the addresses);
@@ -50,7 +53,7 @@ export async function offerAddressesToSubscribers(input: {
   if (usable.length > 0) {
     const existing = await prisma.subscriber.findMany({
       where: { companyId: input.companyId, email: { in: usable, mode: "insensitive" } },
-      select: { email: true, status: true },
+      select: { id: true, email: true, status: true, consentBasis: true },
     });
     // One answer per address whatever the stored letter case; an opt-out wins over an active duplicate.
     const byAddress = new Map<string, SubscriberStatus>();
@@ -58,6 +61,15 @@ export async function offerAddressesToSubscribers(input: {
       const key = row.email.trim().toLowerCase();
       const known = byAddress.get(key);
       if (known === undefined || known === "SUBSCRIBED") byAddress.set(key, row.status);
+    }
+    // Already on the list with no recorded agreement: this tick is the staff member's statement that the person agreed (see above). Only SUBSCRIBED rows, re-checked in the update itself.
+    const toQualify = existing.filter((row) => row.status === "SUBSCRIBED" && (row.consentBasis === "STAFF_ENTERED" || row.consentBasis === "LEGACY_UNVERIFIED")).map((row) => row.id);
+    if (toQualify.length > 0) {
+      const done = await prisma.subscriber.updateMany({
+        where: { id: { in: toQualify }, companyId: input.companyId, status: "SUBSCRIBED", consentBasis: { in: ["STAFF_ENTERED", "LEGACY_UNVERIFIED"] } },
+        data: { consentBasis: "STAFF_ATTESTED", consentRecordedAt: new Date(), consentRecordedById: input.actorId, consentWording: input.wording.slice(0, 500) },
+      });
+      if (done.count > 0) outcome.qualified = done.count; // present only when something was recorded, so every other answer keeps its shape
     }
     const toCreate: string[] = [];
     for (const address of usable) {

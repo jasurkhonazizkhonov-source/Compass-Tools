@@ -121,7 +121,7 @@ export function BulkSubscriberDialog({ open, onOpenChange }: { open: boolean; on
     startTransition(async () => {
       try {
         const summary = await createBulkSubscribers(effectiveText, attested);
-        toast.success(`${summary.created} subscriber${summary.created === 1 ? "" : "s"} added`);
+        toast.success(`${summary.created} subscriber${summary.created === 1 ? "" : "s"} added${summary.qualified ? `; agreement recorded for ${summary.qualified} already on the list` : ""}`);
         router.refresh();
         handleOpenChange(false);
       } catch (err) {

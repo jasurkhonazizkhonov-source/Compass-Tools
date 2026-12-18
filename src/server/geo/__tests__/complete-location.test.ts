@@ -78,15 +78,15 @@ describe("what it adds", () => {
 describe("what it refuses to do", () => {
   it("a location that already names a city keeps its place names; a database that puts the address elsewhere adds nothing", async () => {
     lookup.mockResolvedValue(resolved({ postalCode: "60311", accuracyRadiusKm: 20 }));
-    const r = await completeLocationFromDatabase(IP, { city: "Los Angeles", countryCode: "US" }, "Vercel");
-    expect(r).toMatchObject({ city: "Los Angeles", region: null, completedFromDatabase: false, source: "Vercel", postalCode: null, latitude: null, accuracyRadiusKm: null, geoStatus: "disagrees" });
+    const r = await completeLocationFromDatabase(IP, { city: "Los Angeles", countryCode: "US" }, "Cloudflare");
+    expect(r).toMatchObject({ city: "Los Angeles", region: null, completedFromDatabase: false, source: "Cloudflare", postalCode: null, latitude: null, accuracyRadiusKm: null, geoStatus: "disagrees" });
   });
 
   it("when the database names the same city, only postal code, coordinates and radius are added to a platform location", async () => {
     lookup.mockResolvedValue(resolved({ postalCode: "60311", accuracyRadiusKm: 20 }));
-    const r = await completeLocationFromDatabase(IP, { city: "frankfurt am main", countryCode: "DE" }, "Vercel");
+    const r = await completeLocationFromDatabase(IP, { city: "frankfurt am main", countryCode: "DE" }, "Cloudflare");
     expect(r).toMatchObject({ city: "frankfurt am main", region: null, country: null, timeZone: null, postalCode: "60311", latitude: 50.1, accuracyRadiusKm: 20, geoStatus: "resolved", completedFromDatabase: true });
-    expect(r.source).toBe("Vercel + DBIP-City-Lite (2026-11-01)");
+    expect(r.source).toBe("Cloudflare + DBIP-City-Lite (2026-11-01)");
   });
 
   it("different countries are never blended: the edge says Germany, the database says France -> the edge value stands, nothing is merged", async () => {

@@ -112,9 +112,9 @@ describe("resolveVisitorContext: the location and its source", () => {
     expect(r.locationSource).toBe(CLOUDFLARE_GEO_SOURCE);
   });
 
-  it("keeps the long-standing label for a context without a source (an older website) and for 'vercel'", () => {
+  it("keeps the default label for a context without a source (an older website) and for a source this CRM does not name", () => {
     expect(verified({ country: "AU", city: "Sydney" }).locationSource).toBe(GEO_SOURCE);
-    expect(verified({ country: "AU", source: "vercel" }).locationSource).toBe(GEO_SOURCE);
+    expect(verified({ country: "AU", source: "another-edge" }).locationSource).toBe(GEO_SOURCE);
   });
 
   it("the source is looked up in an allow-list, never copied: anything else keeps the default label and cannot inject text", () => {

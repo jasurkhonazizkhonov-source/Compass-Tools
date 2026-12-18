@@ -27,8 +27,7 @@ Local development can leave `TRUSTED_PROXY` and `CRON_SECRET` unset — see
 
 See `.env.example` for the full list with generation instructions, and
 `docs/DEPLOYMENT.md` for a complete deployment walkthrough (provisioning a
-database, required Google OAuth setup, the production bootstrap process,
-and Vercel-specific configuration).
+database, required Google OAuth setup, and the production bootstrap process).
 
 ## Scripts
 
@@ -47,7 +46,7 @@ and Vercel-specific configuration).
 - `docs/UPDATED_PROJECT.md` — this checkout (`compass-tools-updated`, dev port 3001): setup, checks, included features,
   where the IP-geolocation database lives, and how the working tree was assembled.
 - `docs/DEPLOYMENT.md` — full deployment walkthrough (database, environment
-  variables, Google OAuth, bootstrap, Vercel cron/config).
+  variables, Google OAuth, bootstrap, scheduled jobs).
 - `docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md` — self-hosted production on an OVHcloud VPS: Docker Compose,
   PostgreSQL in a private network, Cloudflare Tunnel, controlled deploys, backups, rollback, daily CVV cleanup.
 - `docs/LEAD_ATTACHMENTS.md` — Lead documents stored on the VPS disk (persistent bind mount): permissions, security

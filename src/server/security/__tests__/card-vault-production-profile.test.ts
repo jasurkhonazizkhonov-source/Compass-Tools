@@ -20,7 +20,7 @@ function legacyCard(keyB64: string) {
 }
 
 function setEnv(env: Record<string, string>) {
-  for (const k of ["APP_ENV", "NODE_ENV", "VERCEL_ENV", "CARD_ENCRYPTION_KEY", "CARD_ENCRYPTION_KEYS", "CARD_ENCRYPTION_KEY_ID", "CARD_VAULT_MODE"]) vi.stubEnv(k, env[k] ?? "");
+  for (const k of ["APP_ENV", "NODE_ENV", "CARD_ENCRYPTION_KEY", "CARD_ENCRYPTION_KEYS", "CARD_ENCRYPTION_KEY_ID", "CARD_VAULT_MODE"]) vi.stubEnv(k, env[k] ?? "");
 }
 const mods = async () => {
   vi.resetModules();

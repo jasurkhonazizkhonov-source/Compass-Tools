@@ -56,7 +56,7 @@ async function requestContext(): Promise<{ ip: string | null; userAgent: string 
     return {
       ip: getClientIp(h) ?? null,
       userAgent: (h.get("user-agent") ?? "").slice(0, 160) || null,
-      correlationId: (h.get("x-vercel-id") ?? h.get("x-request-id") ?? crypto.randomUUID()).slice(0, 100),
+      correlationId: (h.get("x-request-id") ?? crypto.randomUUID()).slice(0, 100),
     };
   } catch {
     // headers() throws outside a request (scripts, some test harnesses) — an audit event must still be written.

@@ -31,7 +31,7 @@ describe("safeErrorTag", () => {
   // deployment's sibling application (the public website sharing this
   // same database), where exactly that ambiguity — logged only as a bare
   // class name — cost several exchanges before someone read the actual
-  // Prisma error code (P2021) from Vercel's logs. Including the code here
+  // Prisma error code (P2021) from the server logs. Including the code here
   // means any future incident is immediately distinguishable from the log
   // line alone.
   it("includes the Prisma error's own stable code for a PrismaClientKnownRequestError, never its message", () => {

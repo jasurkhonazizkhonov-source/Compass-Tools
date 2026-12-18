@@ -7,7 +7,7 @@ except SSH.
 > **Pushing to GitHub does not deploy anything.** The VPS only changes when a person runs `deploy/deploy.sh` on it. CI
 > (`.github/workflows/ci.yml`) checks code; it has no access to the VPS, Cloudflare or any secret.
 
-Not covered here: Vercel ([DEPLOYMENT.md](DEPLOYMENT.md)) and Cloudflare **Workers** ([CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) —
+Not covered here: the per-company checklist ([DEPLOYMENT.md](DEPLOYMENT.md), which this guide builds on) and Cloudflare **Workers** ([CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) —
 a different hosting model that is *not* production-ready and is *not* what this guide uses; the Worker files can stay in the repository
 and are ignored by the Docker build).
 
@@ -62,16 +62,16 @@ internet *or even from other hosts on the VPS's network*.
 |---|---|---|
 | 1 | The repository had **no** Dockerfile, Compose file, deploy scripts or CI. The VPS-only TLS change (`DATABASE_SSL_MODE`) was **not** in GitHub. | All added on branch `feature/vps-docker-cloudflare-tunnel`. The VPS copy of `db-tls.ts` was *not* copied over: the option was re-implemented (see §0.1) after reviewing the repo version. |
 | 2 | The app always sent TLS options to PostgreSQL, so a plaintext Docker database failed with *"The server does not support SSL connections"* (reproduced). | `DATABASE_SSL_MODE=disable`, guarded (§0.1). |
-| 3 | Three operational scripts (`prisma/seed.ts`, `scripts/backfill-airport-timezones.ts`, `scripts/find-incomplete-bookings.ts`) hard-coded `rejectUnauthorized:false`, ignoring `DATABASE_SSL_CA` and unusable against a plaintext database. | Now use the same resolver as the app. (`scripts/vercel-build.mjs`, `fresh-database-check.ts` and `migration-safety-check.ts` still hard-code it; they are Vercel/CI tools that talk to test or managed databases.) |
+| 3 | Three operational scripts (`prisma/seed.ts`, `scripts/backfill-airport-timezones.ts`, `scripts/find-incomplete-bookings.ts`) hard-coded `rejectUnauthorized:false`, ignoring `DATABASE_SSL_CA` and unusable against a plaintext database. | Now use the same resolver as the app. (`fresh-database-check.ts` and `migration-safety-check.ts` still hard-code it; they are CI tools that talk to test or managed databases. The former hosted-platform build script that also hard-coded it has been removed.) |
 | 4 | `sharp` (native image library) was imported at module load, on the server's **start-up path** (`instrumentation.ts` → tasks → company queries). Next's file tracer does not always copy sharp's libvips libraries into a standalone build. Reproduced on a Windows build, where the traced output lacked sharp's DLLs: the server **failed to start** and every request returned 500. The Linux libvips files are not guaranteed to be traced either, and Docker could not be run where this was developed. | `sharp` is now loaded on first use (`src/lib/logo-processing.ts`), the Dockerfile copies the complete `@img` packages, and a test proves the server boots with sharp absent. |
 | 5 | `destroyExpiredCvvs()` swallowed errors and returned `{deleted: 0}`, so "failed" looked like "nothing to delete". | Returns `failed: true`; used by the new dedicated endpoint. |
 | 6 | The repository had no way to run only the CVV cleanup. `/api/cron/tasks` also sends notifications, runs the opt-in card-number purge and other maintenance. | New `POST /api/cron/cvv-cleanup` + the `cvv-cleanup` scheduler container (§10). |
 | 7 | The System Health page said the card security code is *"Never collected or stored"* — outdated since the 24-hour retention was added. | Corrected to the real behaviour. |
 | 8 | `pg_dump` backups would keep retained CVV ciphertext for as long as the backup lives. | `deploy/backup-db.sh` excludes that table's data (§12). |
-| 9 | `src/instrumentation.ts` starts a task-notification poller (every 60 s) in **every** server process, including production. On Vercel that is mostly inert; on a long-running VPS it is the thing that delivers task-due notifications. | No change. Documented in §10.3. |
+| 9 | `src/instrumentation.ts` starts a task-notification poller (every 60 s) in **every** server process, including production. On a serverless runtime that would be mostly inert; on a long-running VPS it is the thing that delivers task-due notifications. | No change. Documented in §10.3. |
 | 10 | Migrations vs `schema.prisma`: the migrated database differs by exactly two leftover enum labels (`PaymentChargeStatus.REFUNDED`, `PARTIALLY_REFUNDED`) — intentional, PostgreSQL cannot drop enum values (migration `20260926000300`). | CI tolerates exactly that and fails on any **new** difference (`deploy/check-migration-drift.sh`, proven both ways). |
-| 11 | Approximate visitor **location** is read only from Vercel headers (`x-vercel-ip-*`). | On the VPS the signer's **IP** is still captured (via `CF-Connecting-IP`); the approximate location is not. See §16. |
-| 12 | On 2026-10-09 `www.compass-tools.com` returned **NXDOMAIN** from public resolvers and the Vercel status for the latest commit read *"Account is blocked"*. | Not caused by this work and not changed. §7 covers the records to create. |
+| 11 | Approximate visitor **location** was read only from a hosted platform's edge headers. | On the VPS the signer's **IP** is still captured (via `CF-Connecting-IP`); the approximate location is not. See §16. |
+| 12 | On 2026-10-09 `www.compass-tools.com` returned **NXDOMAIN** from public resolvers and the previous hosting platform's status for the latest commit read *"Account is blocked"*. | Not caused by this work and not changed. §7 covers the records to create. |
 
 ### 0.1 Database TLS: which mode where
 
@@ -337,10 +337,10 @@ redirect today would break Google sign-in and Connect Gmail.
 
 | Record | Needed for the website? | Action |
 |---|---|---|
-| `www` CNAME → `<TUNNEL_ID>.cfargotunnel.com` (proxied) | yes (so the redirect rule can run) | Created by step 2 of §6. If a `www` record already exists (for example pointing at Vercel), the dashboard will refuse to overwrite it: identify what it is, then *edit* that record deliberately. |
+| `www` CNAME → `<TUNNEL_ID>.cfargotunnel.com` (proxied) | yes (so the redirect rule can run) | Created by step 2 of §6. If a `www` record already exists (for example pointing at the previous hosting platform), the dashboard will refuse to overwrite it: identify what it is, then *edit* that record deliberately. |
 | `@` (apex) CNAME → the same target (proxied) | **yes** (the canonical host) | Created by step 2 of §6, subject to the same caveat. |
 | `MX`, `TXT` (SPF `v=spf1…`, DKIM, DMARC `_dmarc`), `google-site-verification`, any `CNAME` for an email/marketing provider | **no — unrelated to hosting** | **Do not touch.** These keep email and domain verification working. |
-| Any old `A`/`AAAA`/`CNAME` on `@` or `www` pointing at Vercel (e.g. `76.76.21.21`, `cname.vercel-dns.com`) | replaced by the tunnel records | Remove **only after** you have confirmed what each one is and that the site works through the tunnel. |
+| Any old `A`/`AAAA`/`CNAME` on `@` or `www` pointing at the previous hosting platform | replaced by the tunnel records | Remove **only after** you have confirmed what each one is and that the site works through the tunnel. |
 | Any record that exposes the VPS IP (e.g. an `A` record to the VPS, a grey-cloud "DNS only" record) | **no** | Do not create one: it would bypass the tunnel and Cloudflare's protections. |
 
 Observation to be aware of (2026-10-09, from public resolvers): `www.compass-tools.com` had **no record** (NXDOMAIN) while the apex resolved
@@ -468,11 +468,11 @@ period.
 
 ### 10.3 Daily maintenance (stale upload sweep) — a timer you install deliberately (decision 2)
 
-Vercel Cron ran `/api/cron/tasks` daily. On the VPS:
+A scheduled job used to run `/api/cron/tasks` daily on the previous hosting platform. On the VPS:
 
 * **Task-due notifications** are delivered by the in-process poller in `src/instrumentation.ts` (every 60 s, with an atomic
   `dueNotifiedAt` claim so duplicates are impossible).
-* **`/api/cron/sequences`** and **`/api/cron/leads`** were never scheduled on Vercel either (sequence steps are processed from the UI; leads are
+* **`/api/cron/sequences`** and **`/api/cron/leads`** were never scheduled on the previous platform either (sequence steps are processed from the UI; leads are
   distributed on creation).
 * **The daily maintenance in `/api/cron/tasks`** deletes expired rate-limit counters and sweeps abandoned lead-document uploads (the
   partial file first, the record only once the file is gone; a completed attachment is never touched). Cancelled and failed uploads clean up
@@ -555,6 +555,7 @@ docker run --rm --entrypoint node compass-tools:<previous version> -e 'const m=r
 
 * **everything** the application stores, including the **encrypted** card numbers, Gmail refresh-token ciphertext, IP-vault ciphertext and
   all personal data → *a backup is exactly as sensitive as the database*;
+* **checked before it is written**: `backup-db.sh` refuses to start when the backup folder's free space is less than the database's own size (the dump is compressed, so that is a safe upper bound) and touches no existing backup when it refuses; when encryption is on, it also checks that the output really is an age file (its 21-byte header; no key is needed) before removing the plaintext. Reading it back needs the private key, which is deliberately not on the server;
 * **not** the data of the `PaymentMethodCvv` table. Retained security codes are destroyed 24 h after the signed form; a backup that kept them
   would keep them as long as the backup lives. The script verifies (`pg_restore --list`) that the file is readable **and** that no CVV data
   is in it, and refuses to keep it otherwise. A restore therefore comes back with no retained codes (they would have expired within a day).
@@ -734,6 +735,8 @@ script and by running its shell quoting against a stand-in. Do a full rehearsal 
 
 **CI gap, stated plainly:** the CI test job (`.github/workflows/ci.yml`, "Unit + real-database integration tests") does **not** set `PG_DUMP_BIN` / `PG_RESTORE_BIN`, so the backup round-trip integration test is *skipped* there (it needs PostgreSQL **17** client tools; the runner's default client is older). The only automated rehearsal of dump and restore in CI is the Docker smoke job (`deploy/ci-smoke.sh`), which uses the app image's own `pg_dump` 17 - and that job has never run. Until it has, the backup tests run only where someone sets those two variables (as was done for the table above).
 
+**Rehearsal result, 18 Dec 2026 (third pass).** `deploy/rehearsal/restore-rehearsal.sh` against a real PostgreSQL 17: **142 passed, 0 failed** (adds a low-disk backup that is refused with the backup folder untouched, and the age-header check); `uploads-restore-test.sh` 18/0 and `backup-retention-test.sh` 31/0. Still a stand-in for `docker`, not a Docker run; the Docker smoke job in CI is the only real-Docker proof.
+
 **Failure rehearsal of the load-then-switch restore (2026-11-28).** The extended `deploy/rehearsal/restore-rehearsal.sh` passes 81 of 81 against PostgreSQL 17.11:
 an empty file, a file one byte short, a dump of another database, a complete dump that fails while restoring, low disk space, a failed safety backup, an
 unanswered database check, a refused switch, a dropped session, a successful replace, the printed switch-back commands and an unhealthy start. Each failure
@@ -842,9 +845,9 @@ CARD_VAULT_SECURITY.md §13 and §19.7 and **require QSA/acquirer review**. In p
   pinned images (§18). Docker restarts crashed containers (`restart: unless-stopped`) but not unhealthy ones.
 * The image build needs ≈ 3 GB of memory (swap helps) and takes a few minutes; the site keeps serving the old container while it builds, but
   keep the build off peak hours.
-* `/api/health` is public (as on Vercel) and exposes readiness *categories* only (no hosts, keys, or values). Block it in Cloudflare WAF
+* `/api/health` is public and exposes readiness *categories* only (no hosts, keys, or values). Block it in Cloudflare WAF
   if you do not use an external monitor.
-* Approximate visitor **location** (city/region/country) is not captured (it relies on Vercel's edge headers); the IP is.
+* Approximate visitor **location** (city/region/country) is captured only when Cloudflare's "Add visitor location headers" transform is on, or from the local geolocation database (`docs/GEOIP.md`); the IP always is.
 
 ### 16.3 OVHcloud snapshots and automated backups (decision 3)
 

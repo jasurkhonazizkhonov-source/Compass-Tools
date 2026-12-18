@@ -13,11 +13,11 @@ import { safeErrorTag, describeDatabaseTarget } from "@/lib/safe-error-log";
 import { SkipLink } from "@/components/layout/skip-link";
 import { RevealResetRefresher } from "@/components/crm/reveal-expiry";
 
-// Vercel's default function limit is 10s. This app talks to Postgres over a
+// A serverless-style platform default (about 10s) is far too short. This app talks to Postgres over a
 // high-latency link and every CRM page issues many sequential statements — a healthy-but-slow request must not be
 // killed by the platform (which bypasses every try/catch and error
 // boundary and leaves a half-finished operation). 60s is the ceiling that
-// is valid on every Vercel plan.
+// is accepted by every platform that honours this setting.
 export const maxDuration = 60;
 
 export default async function CrmLayout({ children }: { children: React.ReactNode }) {

@@ -181,7 +181,7 @@ describe("BookingIpReveal", () => {
   });
 
   describe("IP + approximate location", () => {
-    const GEO = { city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", source: "Vercel edge geolocation (approximate)" };
+    const GEO = { city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", source: "Cloudflare edge geolocation (approximate)" };
 
     it("shows the full IP with the signing time and the approximate city, country, region and time zone, worded as IP-based and approximate", async () => {
       revealMock.mockResolvedValue({ ipAddress: V4, userAgent: "Mozilla/5.0 Test", ipVersion: "v4", signedAt: new Date("2026-10-01T10:00:00Z"), location: GEO });

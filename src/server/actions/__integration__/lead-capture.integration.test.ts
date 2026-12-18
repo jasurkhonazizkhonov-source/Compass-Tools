@@ -80,12 +80,12 @@ describe.skipIf(!enabled)("lead capture — real PostgreSQL", () => {
   });
 
   it("a normal one-way lead: lead + status history + source + submission info (server-derived IP and approximate location, budget currency)", async () => {
-    vi.stubEnv("TRUSTED_PROXY", "vercel");
+    vi.stubEnv("TRUSTED_PROXY", "cloudflare");
     const res = await post(body({ tripType: "ONE_WAY", departureAirportIata: "FRA", arrivalAirportIata: "MSP", departureDate: "2026-12-01", approximateBudget: 900, budgetCurrency: "eur" }), {
-      "x-vercel-forwarded-for": "203.0.113.42",
-      "x-vercel-ip-city": "Frankfurt%20am%20Main",
-      "x-vercel-ip-country": "DE",
-      "x-vercel-ip-timezone": "Europe/Berlin",
+      "cf-connecting-ip": "203.0.113.42",
+      "cf-ipcity": "Frankfurt%20am%20Main",
+      "cf-ipcountry": "DE",
+      "cf-timezone": "Europe/Berlin",
     });
     expect(res.status).toBe(200);
     const j = await ok(res);
@@ -167,25 +167,25 @@ describe.skipIf(!enabled)("lead capture — real PostgreSQL", () => {
 
     it("forged forwarding / geo headers are ignored when no trusted proxy is configured", async () => {
       vi.stubEnv("TRUSTED_PROXY", "none");
-      const j = await ok(await post(body(), { "x-forwarded-for": "8.8.8.8", "x-real-ip": "8.8.4.4", "x-vercel-forwarded-for": "8.8.8.8", "x-vercel-ip-city": "Atlantis", "x-vercel-ip-country": "US" }));
+      const j = await ok(await post(body(), { "x-forwarded-for": "8.8.8.8", "x-real-ip": "8.8.4.4", "cf-connecting-ip": "8.8.8.8", "cf-ipcity": "Atlantis", "cf-ipcountry": "US" }));
       expect(await prisma.leadSubmissionInfo.count({ where: { leadId: j.id } })).toBe(0);
     });
 
     it("a private / reserved forwarded address is never stored", async () => {
-      vi.stubEnv("TRUSTED_PROXY", "vercel");
-      const j = await ok(await post(body(), { "x-vercel-forwarded-for": "10.0.0.5" }));
+      vi.stubEnv("TRUSTED_PROXY", "cloudflare");
+      const j = await ok(await post(body(), { "cf-connecting-ip": "10.0.0.5" }));
       expect(await prisma.leadSubmissionInfo.count({ where: { leadId: j.id } })).toBe(0);
     });
 
     it("SIGNED visitor context (the website's server posting for a visitor): the visitor's IP and location are stored — not the connection's", async () => {
-      vi.stubEnv("TRUSTED_PROXY", "vercel");
+      vi.stubEnv("TRUSTED_PROXY", "cloudflare");
       vi.stubEnv("LEAD_INGEST_SECRET", SECRET);
       const j = await ok(
         await post(body({ approximateBudget: 500, budgetCurrency: "GBP" }), {
           // what the CRM itself sees on the connection: the website server
-          "x-vercel-forwarded-for": "198.51.100.200",
-          "x-vercel-ip-city": "Ashburn",
-          "x-vercel-ip-country": "US",
+          "cf-connecting-ip": "198.51.100.200",
+          "cf-ipcity": "Ashburn",
+          "cf-ipcountry": "US",
           ...signed({ ip: "203.0.113.42", city: "Frankfurt%20am%20Main", region: "HE", country: "DE", timezone: "Europe/Berlin" }),
         })
       );
@@ -201,16 +201,16 @@ describe.skipIf(!enabled)("lead capture — real PostgreSQL", () => {
       ["a future-dated timestamp", () => signed({ ip: "203.0.113.42", ts: Math.floor(Date.now() / 1000) + 3600 })],
       ["a context without its signature", () => ({ [ctxContextHeader()]: (signed({ ip: "203.0.113.42" }) as Record<string, string>)[ctxContextHeader()] })],
     ])("%s: the context is refused and NOTHING is recorded (never a fallback to the connection headers)", async (_label, headers) => {
-      vi.stubEnv("TRUSTED_PROXY", "vercel");
+      vi.stubEnv("TRUSTED_PROXY", "cloudflare");
       vi.stubEnv("LEAD_INGEST_SECRET", SECRET);
-      const j = await ok(await post(body(), { "x-vercel-forwarded-for": "198.51.100.200", "x-vercel-ip-city": "Ashburn", "x-vercel-ip-country": "US", ...headers() }));
+      const j = await ok(await post(body(), { "cf-connecting-ip": "198.51.100.200", "cf-ipcity": "Ashburn", "cf-ipcountry": "US", ...headers() }));
       expect(await prisma.leadSubmissionInfo.count({ where: { leadId: j.id } })).toBe(0);
     });
 
     it("a signed context is refused when this deployment has no ingest secret configured", async () => {
-      vi.stubEnv("TRUSTED_PROXY", "vercel");
+      vi.stubEnv("TRUSTED_PROXY", "cloudflare");
       vi.stubEnv("LEAD_INGEST_SECRET", "");
-      const j = await ok(await post(body(), { "x-vercel-forwarded-for": "198.51.100.200", ...signed({ ip: "203.0.113.42" }) }));
+      const j = await ok(await post(body(), { "cf-connecting-ip": "198.51.100.200", ...signed({ ip: "203.0.113.42" }) }));
       expect(await prisma.leadSubmissionInfo.count({ where: { leadId: j.id } })).toBe(0);
     });
 

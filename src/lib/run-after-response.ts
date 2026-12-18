@@ -1,8 +1,8 @@
 import { after } from "next/server";
 
 /**
- * Runs non-critical follow-up work after the HTTP response has been sent (on
- * Vercel the platform keeps the function alive until it finishes). Outside a
+ * Runs non-critical follow-up work after the HTTP response has been sent (Next's
+ * after() keeps the request's work alive until it finishes). Outside a
  * request scope — unit/integration tests, scripts — after() throws, and the
  * work runs inline instead so it is never silently dropped.
  *

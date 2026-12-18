@@ -34,7 +34,7 @@ describe("withLocalLocation", () => {
 
   it("keeps a location the platform already supplied; a database that places the address elsewhere adds only that it disagrees", async () => {
     lookup.mockResolvedValue(resolved);
-    const withGeo = { ...ipOnly, city: "Los Angeles", countryCode: "US", geoSource: "Vercel edge geolocation (approximate)" };
+    const withGeo = { ...ipOnly, city: "Los Angeles", countryCode: "US", geoSource: "Cloudflare edge geolocation (approximate)" };
     const { withLocalLocation } = await import("../lead-submission-info");
     expect(await withLocalLocation(withGeo)).toEqual({ ...withGeo, ...noDetail("disagrees") });
   });

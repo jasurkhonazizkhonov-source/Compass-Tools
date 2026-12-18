@@ -42,8 +42,8 @@ function connectionStringWithoutSslMode(url: string): string {
 //   - An earlier revision capped the pool at 3 / 5s from a reading of a
 //     database that no longer exists, with no retry: connection-slot errors
 //     surfaced as "This page couldn't load".
-// The durable fix is a connection pooler in front of Postgres and/or Vercel
-// Fluid compute (many requests per instance) — see docs/DEPLOYMENT.md §5b.
+// The durable fix is a connection pooler in front of Postgres and/or a
+// long-lived server process (many requests per instance) — see docs/DEPLOYMENT.md §5b.
 // Tune with:
 //   DATABASE_POOL_MAX                 max connections per instance (default 2)
 //   DATABASE_POOL_CONNECT_TIMEOUT_MS  per-attempt acquisition timeout (default 8000)
@@ -80,8 +80,8 @@ export function getPrismaPoolStats(): { total: number; idle: number; waiting: nu
 // connections stay occupied (counting against the database's small
 // connection limit) until the instance is eventually recycled, potentially
 // minutes later. That is how a modest burst of traffic can leave the
-// production database "full" long after the burst ended. The fix (the same
-// idea as Vercel's attachDatabasePool) is to keep the instance alive, via
+// production database "full" long after the burst ended. The fix
+// is to keep the instance alive, via
 // after(), just long enough for the pool to close its idle connections
 // itself. Debounced: every release extends one shared deadline rather than
 // scheduling a new hold. Outside a request scope (tests, scripts, build)

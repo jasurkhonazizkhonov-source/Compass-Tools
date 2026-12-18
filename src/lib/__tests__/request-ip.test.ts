@@ -102,18 +102,12 @@ describe("isPrivateOrReservedIp", () => {
 
 describe("trustedProxyMode / trustedProxyConfig", () => {
   const original = process.env.TRUSTED_PROXY;
-  const originalVercel = process.env.VERCEL;
-  beforeEach(() => {
-    delete process.env.VERCEL;
-  });
   afterEach(() => {
     if (original === undefined) delete process.env.TRUSTED_PROXY;
     else process.env.TRUSTED_PROXY = original;
-    if (originalVercel === undefined) delete process.env.VERCEL;
-    else process.env.VERCEL = originalVercel;
   });
 
-  it("defaults to 'none' when unset and not on Vercel", () => {
+  it("defaults to 'none' when unset", () => {
     delete process.env.TRUSTED_PROXY;
     expect(trustedProxyMode()).toBe("none");
     expect(trustedProxyConfig()).toEqual({ mode: "none", source: "none" });
@@ -125,55 +119,33 @@ describe("trustedProxyMode / trustedProxyConfig", () => {
   });
 
   it("accepts each documented mode as an explicit choice", () => {
-    for (const mode of ["vercel", "cloudflare", "nginx", "generic"]) {
+    for (const mode of ["cloudflare", "nginx", "generic"]) {
       process.env.TRUSTED_PROXY = mode;
       expect(trustedProxyConfig()).toEqual({ mode, source: "explicit" });
     }
   });
 
-  it("selects 'vercel' automatically when the Vercel runtime identifies itself and nothing is configured", () => {
+  it("a mode that is not one of the supported ones trusts nothing, and nothing but TRUSTED_PROXY ever selects a mode", () => {
+    process.env.TRUSTED_PROXY = "edge-network";
+    expect(trustedProxyConfig()).toEqual({ mode: "none", source: "none" });
     delete process.env.TRUSTED_PROXY;
-    process.env.VERCEL = "1";
-    expect(trustedProxyConfig()).toEqual({ mode: "vercel", source: "platform" });
+    expect(trustedProxyConfig()).toEqual({ mode: "none", source: "none" });
   });
 
-  it("an unrecognized TRUSTED_PROXY value on Vercel falls through to the platform mode, never to a guessed one", () => {
-    process.env.TRUSTED_PROXY = "some-typo";
-    process.env.VERCEL = "1";
-    expect(trustedProxyConfig()).toEqual({ mode: "vercel", source: "platform" });
-  });
-
-  it("an explicit TRUSTED_PROXY=none always wins over the platform signal — an operator can opt out", () => {
+  it("an explicit TRUSTED_PROXY=none is honoured", () => {
     process.env.TRUSTED_PROXY = "none";
-    process.env.VERCEL = "1";
     expect(trustedProxyConfig()).toEqual({ mode: "none", source: "explicit" });
-  });
-
-  it("an explicit TRUSTED_PROXY wins over the platform signal", () => {
-    process.env.TRUSTED_PROXY = "cloudflare";
-    process.env.VERCEL = "1";
-    expect(trustedProxyConfig()).toEqual({ mode: "cloudflare", source: "explicit" });
-  });
-
-  it("VERCEL values other than '1' are not treated as the Vercel runtime", () => {
-    delete process.env.TRUSTED_PROXY;
-    process.env.VERCEL = "true";
-    expect(trustedProxyMode()).toBe("none");
   });
 });
 
 describe("getClientIp — no trusted proxy configured (the secure default)", () => {
   const original = process.env.TRUSTED_PROXY;
-  const originalVercel = process.env.VERCEL;
   beforeEach(() => {
     delete process.env.TRUSTED_PROXY;
-    delete process.env.VERCEL;
   });
   afterEach(() => {
     if (original === undefined) delete process.env.TRUSTED_PROXY;
     else process.env.TRUSTED_PROXY = original;
-    if (originalVercel === undefined) delete process.env.VERCEL;
-    else process.env.VERCEL = originalVercel;
   });
 
   it("never trusts X-Forwarded-For when no trusted proxy is configured — prevents direct-client spoofing", () => {
@@ -197,10 +169,10 @@ describe("getClientIp — no trusted proxy configured (the secure default)", () 
   });
 });
 
-describe("getClientIp — TRUSTED_PROXY=vercel", () => {
+describe("getClientIp — TRUSTED_PROXY=nginx (X-Forwarded-For / X-Real-IP parsing)", () => {
   const original = process.env.TRUSTED_PROXY;
   beforeEach(() => {
-    process.env.TRUSTED_PROXY = "vercel";
+    process.env.TRUSTED_PROXY = "nginx";
   });
   afterEach(() => {
     if (original === undefined) delete process.env.TRUSTED_PROXY;
@@ -222,30 +194,23 @@ describe("getClientIp — TRUSTED_PROXY=vercel", () => {
     expect(getClientIp(headers)).toBe("198.51.100.7");
   });
 
-  it("prefers X-Vercel-Forwarded-For, then X-Real-IP, then X-Forwarded-For", () => {
-    expect(getClientIp(new Headers({ "x-vercel-forwarded-for": "203.0.113.1", "x-real-ip": "203.0.113.2", "x-forwarded-for": "203.0.113.3" }))).toBe("203.0.113.1");
-    expect(getClientIp(new Headers({ "x-real-ip": "203.0.113.2", "x-forwarded-for": "203.0.113.3" }))).toBe("203.0.113.2");
-    expect(getClientIp(new Headers({ "x-forwarded-for": "203.0.113.3" }))).toBe("203.0.113.3");
+  it("prefers X-Forwarded-For, then X-Real-IP", () => {
+    expect(getClientIp(new Headers({ "x-real-ip": "203.0.113.2", "x-forwarded-for": "203.0.113.3" }))).toBe("203.0.113.3");
+    expect(getClientIp(new Headers({ "x-real-ip": "203.0.113.2" }))).toBe("203.0.113.2");
   });
 
-  it("falls through to the next Vercel-set header when an earlier one is malformed", () => {
-    const headers = new Headers({ "x-vercel-forwarded-for": "not-an-ip", "x-forwarded-for": "203.0.113.3" });
+  it("falls through to X-Real-IP when X-Forwarded-For is malformed", () => {
+    const headers = new Headers({ "x-forwarded-for": "not-an-ip", "x-real-ip": "203.0.113.3" });
     expect(getClientIp(headers)).toBe("203.0.113.3");
   });
 
-  it("NEVER reads the RFC 7239 Forwarded header — Vercel passes a client-sent one through untouched, so it is spoofable", () => {
-    expect(getClientIp(new Headers({ forwarded: "for=8.8.8.8" }))).toBeUndefined();
-    // ...and a spoofed one can't outrank the header Vercel itself sets.
-    expect(getClientIp(new Headers({ forwarded: "for=8.8.8.8", "x-forwarded-for": "203.0.113.42" }))).toBe("203.0.113.42");
-  });
-
-  it("NEVER reads CF-Connecting-IP — a client can send it directly to a Vercel deployment", () => {
+  it("NEVER reads CF-Connecting-IP — a client can send it directly when the proxy in front is not Cloudflare", () => {
     expect(getClientIp(new Headers({ "cf-connecting-ip": "8.8.8.8" }))).toBeUndefined();
   });
 
   it("returns a full, untruncated IPv6 address (in its canonical, compressed form)", () => {
     const full = "2001:0db8:85a3:0000:0000:8a2e:0370:7334";
-    expect(getClientIp(new Headers({ "x-vercel-forwarded-for": full }))).toBe("2001:db8:85a3::8a2e:370:7334");
+    expect(getClientIp(new Headers({ "x-forwarded-for": full }))).toBe("2001:db8:85a3::8a2e:370:7334");
   });
 
   it("resolves a valid IPv6 address", () => {
@@ -384,22 +349,18 @@ describe("getClientIp — TRUSTED_PROXY=cloudflare", () => {
 describe("getClientIp — production TRUSTED_PROXY warning (never a trust decision, only a log line)", () => {
   const originalTrustedProxy = process.env.TRUSTED_PROXY;
   const originalAppEnv = process.env.APP_ENV;
-  const originalVercel = process.env.VERCEL;
 
   afterEach(() => {
     if (originalTrustedProxy === undefined) delete process.env.TRUSTED_PROXY;
     else process.env.TRUSTED_PROXY = originalTrustedProxy;
     if (originalAppEnv === undefined) delete process.env.APP_ENV;
     else process.env.APP_ENV = originalAppEnv;
-    if (originalVercel === undefined) delete process.env.VERCEL;
-    else process.env.VERCEL = originalVercel;
     vi.restoreAllMocks();
   });
 
   it("warns once when TRUSTED_PROXY is unset in production", async () => {
     vi.resetModules();
     delete process.env.TRUSTED_PROXY;
-    delete process.env.VERCEL;
     process.env.APP_ENV = "production";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { getClientIp: freshGetClientIp } = await import("../request-ip");
@@ -411,7 +372,6 @@ describe("getClientIp — production TRUSTED_PROXY warning (never a trust decisi
   it("warns only once even across multiple calls in the same process — not once per request", async () => {
     vi.resetModules();
     delete process.env.TRUSTED_PROXY;
-    delete process.env.VERCEL;
     process.env.APP_ENV = "production";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { getClientIp: freshGetClientIp } = await import("../request-ip");
@@ -433,7 +393,7 @@ describe("getClientIp — production TRUSTED_PROXY warning (never a trust decisi
 
   it("never warns in production once TRUSTED_PROXY is actually configured", async () => {
     vi.resetModules();
-    process.env.TRUSTED_PROXY = "vercel";
+    process.env.TRUSTED_PROXY = "cloudflare";
     process.env.APP_ENV = "production";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { getClientIp: freshGetClientIp } = await import("../request-ip");
@@ -444,7 +404,6 @@ describe("getClientIp — production TRUSTED_PROXY warning (never a trust decisi
   it("suggests the detected platform (Cloudflare Pages) in the warning when it cannot be trusted automatically", async () => {
     vi.resetModules();
     delete process.env.TRUSTED_PROXY;
-    delete process.env.VERCEL;
     process.env.APP_ENV = "production";
     process.env.CF_PAGES = "1";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -457,32 +416,10 @@ describe("getClientIp — production TRUSTED_PROXY warning (never a trust decisi
     }
   });
 
-  it("on Vercel with TRUSTED_PROXY unset the platform mode applies: no warning, and the edge-set header is read", async () => {
-    vi.resetModules();
-    delete process.env.TRUSTED_PROXY;
-    process.env.APP_ENV = "production";
-    process.env.VERCEL = "1";
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { getClientIp: freshGetClientIp } = await import("../request-ip");
-    expect(freshGetClientIp(new Headers({ "x-forwarded-for": "203.0.113.42" }))).toBe("203.0.113.42");
-    expect(warnSpy).not.toHaveBeenCalled();
-  });
-
-  it("on Vercel a spoofed Forwarded header is still rejected", async () => {
-    vi.resetModules();
-    delete process.env.TRUSTED_PROXY;
-    process.env.APP_ENV = "production";
-    process.env.VERCEL = "1";
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { getClientIp: freshGetClientIp } = await import("../request-ip");
-    expect(freshGetClientIp(new Headers({ forwarded: "for=8.8.8.8" }))).toBeUndefined();
-  });
-
-  it("an explicit TRUSTED_PROXY=none on Vercel opts out: nothing is trusted and the warning fires", async () => {
+  it("an explicit TRUSTED_PROXY=none opts out: nothing is trusted and the warning fires", async () => {
     vi.resetModules();
     process.env.TRUSTED_PROXY = "none";
     process.env.APP_ENV = "production";
-    process.env.VERCEL = "1";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { getClientIp: freshGetClientIp } = await import("../request-ip");
     expect(freshGetClientIp(new Headers({ "x-forwarded-for": "8.8.8.8" }))).toBeUndefined();

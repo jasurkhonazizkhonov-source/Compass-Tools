@@ -70,8 +70,8 @@ describe("images are pinned", () => {
 });
 
 describe("secrets stay out of the repository, the image and the build", () => {
-  it("the only build argument is the public APP_BASE_URL; no ARG/ENV carries a secret", () => {
-    expect([...dockerfile.matchAll(/^ARG (\w+)/gm)].map((m) => m[1]).sort()).toEqual(["APP_BASE_URL", "NODE_IMAGE"]);
+  it("the only build arguments are public: APP_BASE_URL and the two optional quote-page settings; no ARG/ENV carries a secret", () => {
+    expect([...dockerfile.matchAll(/^ARG (\w+)/gm)].map((m) => m[1]).sort()).toEqual(["APP_BASE_URL", "ASSET_PREFIX", "NODE_IMAGE", "PUBLIC_QUOTE_BASE_URL"]);
     expect(dockerfile).not.toMatch(/^\s*(ENV|ARG)\s+\w*(SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL)\w*/im);
     expect(compose).toMatch(/build:[\s\S]*args:\s*\n\s+(#.*\n\s+)?APP_BASE_URL:/);
     expect(uncommented(compose.slice(compose.indexOf("args:"), compose.indexOf("restart:", compose.indexOf("args:"))))).not.toMatch(/SECRET|PASSWORD|TOKEN|KEY/);
@@ -171,8 +171,8 @@ describe("the daily CVV cleanup job", () => {
     expect(service("cvv-cleanup")).toMatch(/command: \["node", "scripts\/cvv-cleanup-scheduler.mjs"\]/);
   });
 
-  it("the Vercel cron configuration is untouched", () => {
-    expect(JSON.parse(read("vercel.json")).crons).toEqual([{ path: "/api/cron/tasks", schedule: "0 3 * * *" }]);
+  it("the daily maintenance job calls the daily tasks route", () => {
+    expect(read("deploy", "run-daily-maintenance.sh")).toContain("/api/cron/tasks");
   });
 });
 

@@ -248,7 +248,7 @@ describe("the guard: when a signature is required, and per-visitor rate limiting
     for (const flag of ["", "false", "0", "yes", "1"]) expect(websiteSignatureRequired(flag, false), flag).toBe(false);
   });
 
-  it.each(["APP_ENV=production", "VERCEL_ENV=production", "VERCEL_ENV=preview", "NODE_ENV=production"])("%s counts as production with no switch set", (setting) => {
+  it.each(["APP_ENV=production", "NODE_ENV=production"])("%s counts as production with no switch set", (setting) => {
     vi.stubEnv("WEBSITE_SIGNATURE_REQUIRED", "");
     const [name, value] = setting.split("=");
     vi.stubEnv(name, value);

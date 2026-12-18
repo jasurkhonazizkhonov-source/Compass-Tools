@@ -2,85 +2,78 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { readApproximateLocation, getRequestLocation, formatLocation, locationToIpCaptureColumns, GEO_SOURCE } from "../request-geo";
 
 // The approximate, IP-derived location. It is an estimate of where the NETWORK is, read only
-// from the platform edge's own headers and only behind the trusted-proxy gate; anything that
+// from the edge's own location values (CF-IP* headers, or the website's signed context) and only behind the trusted-proxy gate; anything that
 // is absent or malformed is omitted (never invented).
 
 const h = (init: Record<string, string>) => new Headers(init);
 afterEach(() => vi.unstubAllEnvs());
 
 describe("readApproximateLocation", () => {
-  it("reads city, region, country, country code and time zone from the Vercel edge headers", () => {
-    const loc = readApproximateLocation(
-      h({ "x-vercel-ip-city": "Los%20Angeles", "x-vercel-ip-country": "US", "x-vercel-ip-country-region": "CA", "x-vercel-ip-timezone": "America/Los_Angeles" })
-    );
+  it("reads city, region, country, country code and time zone from the raw edge values", () => {
+    const loc = readApproximateLocation({ city: "Los%20Angeles", country: "US", region: "CA", timezone: "America/Los_Angeles" });
     expect(loc).toEqual({ city: "Los Angeles", regionCode: "CA", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles" });
   });
 
   it("URL-decodes accented city names", () => {
-    expect(readApproximateLocation(h({ "x-vercel-ip-city": "S%C3%A3o%20Paulo", "x-vercel-ip-country": "BR" }))?.city).toBe("São Paulo");
+    expect(readApproximateLocation({ city: "S%C3%A3o%20Paulo", country: "BR" })?.city).toBe("São Paulo");
   });
 
   it("City unavailable: only the fields that exist are returned, and no city is made up", () => {
-    const loc = readApproximateLocation(h({ "x-vercel-ip-country": "GB" }))!;
+    const loc = readApproximateLocation({ country: "GB" })!;
     expect(loc).toEqual({ country: "United Kingdom", countryCode: "GB" });
     expect("city" in loc).toBe(false);
   });
 
-  it("Country unavailable but a city present is kept as-is (the platform supplied it)", () => {
-    expect(readApproximateLocation(h({ "x-vercel-ip-city": "Lisbon" }))).toEqual({ city: "Lisbon" });
+  it("Country unavailable but a city present is kept as-is (the edge supplied it)", () => {
+    expect(readApproximateLocation({ city: "Lisbon" })).toEqual({ city: "Lisbon" });
   });
 
-  it("no usable header → undefined (the UI says 'Not available' rather than showing a guess)", () => {
-    expect(readApproximateLocation(h({}))).toBeUndefined();
-    expect(readApproximateLocation(h({ "x-vercel-ip-country": "ZZZ", "x-vercel-ip-timezone": "Not/AZone" }))).toBeUndefined();
+  it("no usable value → undefined (the UI says 'Not available' rather than showing a guess)", () => {
+    expect(readApproximateLocation({})).toBeUndefined();
+    expect(readApproximateLocation({ country: "ZZZ", timezone: "Not/AZone" })).toBeUndefined();
   });
 
   it("rejects malformed values: bad country code, bad region, unknown time zone, overlong or control-character city", () => {
-    const loc = readApproximateLocation(
-      h({ "x-vercel-ip-country": "usa", "x-vercel-ip-country-region": "TOO-LONG-REGION", "x-vercel-ip-timezone": "Mars/Olympus", "x-vercel-ip-city": "A".repeat(200) })
-    );
+    const loc = readApproximateLocation({ country: "usa", region: "TOO-LONG-REGION", timezone: "Mars/Olympus", city: "A".repeat(200) });
     expect(loc).toBeUndefined();
-    expect(readApproximateLocation(h({ "x-vercel-ip-city": "Bad%00%07City", "x-vercel-ip-country": "US" }))?.city).toBe("Bad City");
-    expect(readApproximateLocation(h({ "x-vercel-ip-city": "%E0%A4%A" }))).toBeUndefined(); // undecodable
+    expect(readApproximateLocation({ city: "Bad%00%07City", country: "US" })?.city).toBe("Bad City");
+    expect(readApproximateLocation({ city: "%E0%A4%A" })).toBeUndefined(); // undecodable
   });
 
   it("knows readable region names for US states, Canadian provinces and Australian states; otherwise only the code", () => {
-    expect(readApproximateLocation(h({ "x-vercel-ip-country": "CA", "x-vercel-ip-country-region": "ON" }))?.region).toBe("Ontario");
-    expect(readApproximateLocation(h({ "x-vercel-ip-country": "AU", "x-vercel-ip-country-region": "NSW" }))?.region).toBe("New South Wales");
-    const other = readApproximateLocation(h({ "x-vercel-ip-country": "FR", "x-vercel-ip-country-region": "IDF" }))!;
+    expect(readApproximateLocation({ country: "CA", region: "ON" })?.region).toBe("Ontario");
+    expect(readApproximateLocation({ country: "AU", region: "NSW" })?.region).toBe("New South Wales");
+    const other = readApproximateLocation({ country: "FR", region: "IDF" })!;
     expect(other.region).toBeUndefined();
     expect(other.regionCode).toBe("IDF");
   });
 
   it("never reads precise coordinates or postal codes", () => {
-    const loc = readApproximateLocation(h({ "x-vercel-ip-latitude": "34.05", "x-vercel-ip-longitude": "-118.24", "x-vercel-ip-postal-code": "90001", "x-vercel-ip-country": "US" }))!;
-    expect(JSON.stringify(loc)).not.toMatch(/34\.05|118|90001/);
+    const loc = readApproximateLocation({ latitude: "34.05", longitude: "-118.24", postalCode: "90001", country: "US" } as never)!;
+    expect(JSON.stringify(loc)).not.toMatch(/34.05|118|90001/);
   });
 });
 
 describe("getRequestLocation — the trusted-proxy gate", () => {
-  const spoofed = h({ "x-vercel-ip-city": "Atlantis", "x-vercel-ip-country": "US" });
+  const spoofed = h({ "cf-ipcity": "Atlantis", "cf-region-code": "CA", "cf-ipcountry": "US" });
 
   it("with no trusted proxy the geo headers are ignored entirely — a client could have sent them", () => {
     vi.stubEnv("TRUSTED_PROXY", "none");
     expect(getRequestLocation(spoofed)).toBeUndefined();
     vi.stubEnv("TRUSTED_PROXY", "");
-    vi.stubEnv("VERCEL", "");
     expect(getRequestLocation(spoofed)).toBeUndefined();
   });
 
-  it("other proxy modes (nginx / generic / cloudflare) do not vouch for Vercel's geo headers either", () => {
-    for (const mode of ["nginx", "generic", "cloudflare"]) {
+  it("other proxy modes (nginx / generic) do not vouch for Cloudflare's geo headers either", () => {
+    for (const mode of ["nginx", "generic"]) {
       vi.stubEnv("TRUSTED_PROXY", mode);
       expect(getRequestLocation(spoofed), mode).toBeUndefined();
     }
   });
 
-  it("behind Vercel (explicit or the platform's own VERCEL=1) the headers are read", () => {
-    vi.stubEnv("TRUSTED_PROXY", "vercel");
+  it("behind Cloudflare (explicit TRUSTED_PROXY=cloudflare) the headers are read", () => {
+    vi.stubEnv("TRUSTED_PROXY", "cloudflare");
     expect(getRequestLocation(spoofed)?.city).toBe("Atlantis");
-    vi.stubEnv("TRUSTED_PROXY", "");
-    vi.stubEnv("VERCEL", "1");
     expect(getRequestLocation(spoofed)?.countryCode).toBe("US");
   });
 });

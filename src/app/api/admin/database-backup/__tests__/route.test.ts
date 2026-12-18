@@ -47,7 +47,6 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(root, "stage-"));
   vi.stubEnv("BACKUP_STAGING_DIR", dir);
   vi.stubEnv("NODE_ENV", "production");
-  vi.stubEnv("VERCEL_ENV", "");
   vi.stubEnv("APP_ENV", "");
   getCurrentAccount.mockResolvedValue(account("ADMIN"));
   auditCreate.mockResolvedValue({});

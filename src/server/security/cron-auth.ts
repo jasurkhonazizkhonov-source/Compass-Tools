@@ -3,8 +3,8 @@ import { NextResponse } from "next/server";
 import { isProductionEnvironment } from "@/lib/env";
 
 // One gate for every /api/cron/* endpoint (tasks + card retention, sequences,
-// leads). The secret is configured only in the host (Vercel → CRON_SECRET) and
-// is never hard-coded; Vercel Cron sends it automatically as
+// leads). The secret is configured only in the host (CRON_SECRET in the production
+// environment file) and is never hard-coded; the scheduler sends it as
 // `Authorization: Bearer <CRON_SECRET>` when the variable exists.
 //
 //   Production-class environment:

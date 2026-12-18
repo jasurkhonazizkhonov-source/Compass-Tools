@@ -38,7 +38,6 @@ const SECRETS = ["postgresql://", "PGPASSWORD", "password"];
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("NODE_ENV", "production");
-  vi.stubEnv("VERCEL_ENV", "");
   vi.stubEnv("APP_ENV", "");
   getCurrentAccount.mockResolvedValue(account("ADMIN"));
   createBackup.mockResolvedValue(info);

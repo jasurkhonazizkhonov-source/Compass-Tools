@@ -1,6 +1,6 @@
 // `npm run build` — the project's default build.
 //
-//  * Everywhere else (local, CI, Vercel's own `vercel-build` is separate and never calls this): plain `next build`, unchanged.
+//  * Everywhere else (local, CI, the Docker image build): plain `next build`, unchanged.
 //  * Inside Cloudflare Workers Builds (it sets WORKERS_CI): the full OpenNext Cloudflare build (scripts/cloudflare-build.mjs).
 //
 // Why: Workers Builds runs the project's "build" script and then `npx wrangler deploy`, which delegates to

@@ -1,7 +1,7 @@
 {
   // Cloudflare Workers deployment of the Compass Tools CRM through the OpenNext Cloudflare adapter (@opennextjs/cloudflare).
-  // Build with `npm run cf:build`, deploy with `npm run cf:deploy` — see docs/CLOUDFLARE_DEPLOYMENT.md. The Vercel deployment
-  // (vercel.json / scripts/vercel-build.mjs) is unaffected.
+  // Build with `npm run cf:build`, deploy with `npm run cf:deploy` — see docs/CLOUDFLARE_DEPLOYMENT.md. The self-hosted Docker deployment
+  // (docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md) is unaffected.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "compass-tools",
   "main": ".open-next/worker.js",

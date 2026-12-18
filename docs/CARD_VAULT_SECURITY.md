@@ -120,7 +120,7 @@ version label. Any problem closes the vault (fail closed).
 
 | Threat | Today |
 |---|---|
-| Vercel secret exposure | Env vars are readable by anyone with project access and by the running functions. Restrict project access; mark the variables *Sensitive* in Vercel. |
+| Environment secret exposure | The environment file is readable by anyone with access to the server (and by the running application). Restrict access to the VPS and keep `/opt/compass-tools/.env` at mode `600`; never copy it into a shared tool, ticket or chat. |
 | Developer / CI access | Anyone who can read production env vars can decrypt every card **if** they also read the database. Keep production env access to as few people as possible; never put production keys in CI logs, `.env` files committed to Git, screenshots or chat. |
 | Database administrators | They see ciphertext only. They cannot decrypt without the ring. Keep the ring and DB credentials with different people where possible. |
 | Backups | Contain ciphertext; useless without the ring — **but** restoring an old backup needs the key that encrypted it (§6). |
@@ -131,10 +131,9 @@ version label. Any problem closes the vault (fail closed).
 ## 5. Environment model and how the vault is enabled
 
 - The environment is decided in `src/lib/env.ts`: `APP_ENV=production` →
-  production; `VERCEL_ENV` (production **and preview**) → production-class;
-  `NODE_ENV=production` → production; otherwise test/development.
+  production; `NODE_ENV=production` → production; otherwise test/development.
   **`APP_ENV` can only tighten.** `APP_ENV=staging`, `development`, `true`, … do
-  nothing on a production build or a Vercel deployment. A production deployment
+  nothing on a production build. A production deployment
   is always identifiable as production.
 - In a production-class environment the vault opens **only if both**:
   1. the key ring is valid, **and**
@@ -145,7 +144,7 @@ version label. Any problem closes the vault (fail closed).
      wrong-case value do **not** open it.
   Local development and tests need only a valid ring.
 - If either condition fails: no card is stored or revealed, "Finish Booking" is
-  refused with "nothing was charged and no booking was recorded", the Admin
+  refused with "no payment details were saved and no booking was recorded", the Admin
   banner and System Health say exactly why, and a health incident is recorded.
 - Reveal's recent-sign-in step-up (§7) applies in every production-class
   environment **regardless** of how the vault was enabled.
@@ -155,7 +154,7 @@ version label. Any problem closes the vault (fail closed).
 ### Routine rotation (no downtime, no lost cards)
 
 1. Generate a new key: `openssl rand -base64 32`.
-2. In Vercel set:
+2. In the production `.env` set:
    - `CARD_ENCRYPTION_KEYS` = `k2:<new key>` (append: `k2:<new>,k1:<older>` on later rotations)
    - `CARD_ENCRYPTION_KEY_ID` = `k2`
    - keep `CARD_ENCRYPTION_KEY` (the legacy `v1`) **unchanged**, and keep every
@@ -242,7 +241,7 @@ Hiding the button is **not** the control — every check above runs on the serve
 `AuditLog` rows for cards are written by `card-audit.ts`, one shape everywhere:
 actor id, timestamp, action, record id, result, reason (fixed code), IP (only
 when a trusted proxy resolved one), a user agent capped at 160 characters, and a
-correlation id (Vercel request id when present). Values are scrubbed of
+correlation id (the request id header when present). Values are scrubbed of
 card-shaped digit runs; callers never pass a PAN.
 
 Events: `PAYMENT_METHOD_CREATED / EDITED / REMOVED / PURGED`,
@@ -330,7 +329,7 @@ secret, and card-shaped numbers.
   `ip-vault.test.ts`, `ip-capture.test.ts`, `ip-encryption.test.ts`). They are
   therefore **public to anyone who can read the repository**. Whether the
   *production* deployment uses the same values cannot be determined from here.
-  **Required action:** confirm in Vercel that production uses freshly generated
+  **Required action:** confirm in the production `.env` that production uses freshly generated
   values; if any production value equals a committed one, treat it as
   compromised: generate new values, re-link Gmail connections (token key), and
   accept that previously captured IP ciphertext is decryptable with the old key
@@ -345,8 +344,8 @@ secret, and card-shaped numbers.
   `APP_BASE_URL` and `CARD_ENCRYPTION_KEY` (local values) appear **nowhere** in
   history; only the three keys above do. `.gitignore` ignores `.env*` except
   `.env.example`; no `.env` file is tracked; there is no CI configuration in the
-  repository; `vercel.json` contains only the cron schedule. `CRON_SECRET` is not
-  in the local `.env` and (per the configured variables) not in Vercel — see §5a.
+  repository. `CRON_SECRET` is not in the local `.env` — see §5a of
+  DEPLOYMENT.md.
 
 ## 12. Monitoring and health
 
@@ -399,8 +398,8 @@ against the wrong authority if something else on the connection also matched).
 - **Aiven API**, if you use it directly: the service-details endpoint returns a `ca_cert` field.
 
 Once you have the PEM certificate, paste it (the full `-----BEGIN
-CERTIFICATE-----`…`-----END CERTIFICATE-----` block) into Vercel's
-`DATABASE_SSL_CA` for this project, marked *Sensitive* isn't required (a CA
+CERTIFICATE-----`…`-----END CERTIFICATE-----` block) into
+`DATABASE_SSL_CA` for this project; marking it sensitive isn't required (a CA
 certificate is public information, not a secret, but treat the variable
 normally), redeploy, and confirm `/api/health` → `databaseTls: "verified"` and
 that the app still connects. Test on a preview deployment first — a wrong or
@@ -436,8 +435,7 @@ Open, not fixed by this work:
   default** because Aiven's CA is not in Node's trust store and enabling it without
   the certificate would break the connection. Until you set it, the connection is
   encrypted but the server's identity is not verified (System Health and
-  `/api/health` `databaseTls` say so). The build-time migration step
-  (`scripts/vercel-build.mjs`) still connects unverified.
+  `/api/health` `databaseTls` say so).
 - **Shared git-history test constants** (§11) may equal production keys.
 - Staff who hold `payments.reveal` can read full numbers by design.
 
@@ -445,7 +443,7 @@ Open, not fixed by this work:
 
 1. Decide, in writing, that the business accepts application-level card storage
    and its PCI DSS scope/obligations.
-2. Vercel env (mark sensitive): `CARD_ENCRYPTION_KEY` (or `CARD_ENCRYPTION_KEYS`
+2. Production `.env` (keep it mode `600`): `CARD_ENCRYPTION_KEY` (or `CARD_ENCRYPTION_KEYS`
    + `CARD_ENCRYPTION_KEY_ID`), `IP_ENCRYPTION_KEY`, `IP_HASH_KEY` — all freshly
    generated, none equal to any value in Git (§11).
 3. Store an offline, access-controlled copy of every key.
@@ -462,7 +460,7 @@ Open, not fixed by this work:
 9. Agree the retention policy (§10) and schedule the purge.
 10. Rehearse a key rotation on a copy before you need it.
 
-## 15. Migrating an existing deployment (only `CARD_ENCRYPTION_KEY` in Vercel)
+## 15. Migrating an existing deployment (only `CARD_ENCRYPTION_KEY` set)
 
 **Verified against the source and proven by `card-vault-production-profile.test.ts`:**
 
@@ -484,7 +482,7 @@ case — leaves the vault closed).
 
 `environment: production`, `cardVaultState: available_risk_accepted`, `cardVaultEnabled: true`, `bookingCardStorage: available`, `cardVaultKey: configured`, `cardVaultKeyVersion: v1`, `databaseTls: verified`, `signerIpCapture: enabled`, `schema: current`, `pendingMigrations: 0`. So `CARD_VAULT_MODE` **is** set in production, the current key is the legacy key `v1` (no ring in use), database TLS verification is on (a CA is configured) and the trusted proxy resolves. The "Now" column below describes the state at the time this section was written.
 
-### Exact Vercel table (production)
+### Exact environment table (production)
 
 | Variable | Now | Action | Value | Why |
 |---|---|---|---|---|
@@ -618,7 +616,7 @@ WebAuthn for every account holding `payments.reveal`, verified per Reveal with a
 
 A runtime failure while storing a card (for example a database fault) is not a
 configuration state; it raises the `BOOKING_PAYMENT_UNAVAILABLE` health incident
-and the customer is told nothing was charged and no booking was recorded.
+and the customer is told no payment details were saved and no booking was recorded.
 
 ## 19. CVV/CVC 24-Hour Retention and Reveal (temporary, encrypted, Admin-only)
 

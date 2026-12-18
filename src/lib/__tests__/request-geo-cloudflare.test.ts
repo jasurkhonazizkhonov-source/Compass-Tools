@@ -72,27 +72,20 @@ describe("readCloudflareLocation", () => {
 });
 
 describe("getRequestLocation honours the trusted-proxy gate", () => {
-  it("cloudflare: reads the Cloudflare headers, never the Vercel ones", () => {
+  it("cloudflare: reads the Cloudflare headers, never another platform's location headers", () => {
     vi.stubEnv("TRUSTED_PROXY", "cloudflare");
-    expect(getRequestLocation(new Headers({ ...FULL, "x-vercel-ip-city": "Atlantis" }))?.city).toBe("Sydney");
-    expect(getRequestLocation(new Headers({ "x-vercel-ip-city": "Atlantis", "x-vercel-ip-country": "US" }))).toBeUndefined();
+    expect(getRequestLocation(new Headers({ ...FULL, "x-geo-city": "Atlantis" }))?.city).toBe("Sydney");
+    expect(getRequestLocation(new Headers({ "x-geo-city": "Atlantis", "x-geo-country": "US" }))).toBeUndefined();
   });
 
-  it("vercel: reads the Vercel headers, never the Cloudflare ones", () => {
-    vi.stubEnv("TRUSTED_PROXY", "vercel");
-    expect(getRequestLocation(new Headers({ ...FULL, "x-vercel-ip-city": "Frankfurt", "x-vercel-ip-country": "DE" }))?.city).toBe("Frankfurt");
-    expect(getRequestLocation(new Headers(FULL))).toBeUndefined();
-  });
-
-  it.each(["none", "nginx", "generic", ""])("TRUSTED_PROXY=%j: forged Cloudflare or Vercel location headers are ignored", (mode) => {
+  it.each(["none", "nginx", "generic", ""])("TRUSTED_PROXY=%j: forged Cloudflare location headers are ignored", (mode) => {
     vi.stubEnv("TRUSTED_PROXY", mode);
-    vi.stubEnv("VERCEL", "");
-    expect(getRequestLocation(new Headers({ ...FULL, "x-vercel-ip-city": "Atlantis", "x-vercel-ip-country": "US" }))).toBeUndefined();
+    expect(getRequestLocation(new Headers({ ...FULL, "x-geo-city": "Atlantis", "x-geo-country": "US" }))).toBeUndefined();
   });
 });
 
 describe("source labels and stored columns", () => {
-  it("a Vercel location keeps its label, a Cloudflare one carries its own", () => {
+  it("a location with no named edge keeps the default label, a Cloudflare one carries its own", () => {
     expect(geoSourceOf({ city: "X" })).toBe(GEO_SOURCE);
     expect(geoSourceOf({ city: "X", source: CLOUDFLARE_GEO_SOURCE })).toBe(CLOUDFLARE_GEO_SOURCE);
   });

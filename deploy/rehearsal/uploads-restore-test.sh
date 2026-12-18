@@ -51,10 +51,10 @@ esac
 EOF
 cat > "$TMP/bin/age" <<'EOF'
 #!/usr/bin/env bash
-# Stand-in: writes part of the output and fails when asked to; otherwise copies the input.
+# Stand-in: writes part of the output and fails when asked to; otherwise writes age's real 21-byte header in front of the unchanged input (it does NOT encrypt).
 while [ "$1" != "-o" ]; do shift; done
 if [ "${FAIL_AGE:-0}" = "1" ]; then printf 'half' > "$2"; echo "stand-in: age failed" >&2; exit 1; fi
-cp "$3" "$2"
+{ printf 'age-encryption.org/v1'; cat "$3"; } > "$2"
 EOF
 # `stat` on Windows cannot report mode 600 for .env.
 printf '#!/usr/bin/env bash\nif [ "${*: -1}" = ".env" ]; then echo 600; else exec "$REAL_STAT" "$@"; fi\n' > "$TMP/bin/stat"
@@ -81,7 +81,7 @@ expect "reports the failure" "age failed" "$out"
 sleep 1
 out="$(BACKUP_AGE_RECIPIENT=age1test run bash deploy/backup-uploads.sh)"
 [ "$(ls "$TMP/backups" | grep -c '\.tar\.gz$')" = "0" ] && [ "$(ls "$TMP/backups" | grep -c '\.age$')" = "1" ] && ok "a successful one leaves only the encrypted file" || bad "files: $(ls "$TMP/backups")"
-cp "$(ls "$TMP"/backups/*.age)" "$TMP/good.tar.gz"
+tail -c +22 "$(ls "$TMP"/backups/*.age)" > "$TMP/good.tar.gz" # remove the stand-in's header: the decrypted file the operator would produce with age -d
 
 echo "== 3. a successful restore keeps the previous files aside and starts the website"
 fresh_uploads changed

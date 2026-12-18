@@ -43,7 +43,7 @@ export type HealthBody = {
     /** In a production-class environment: the owner explicitly enabled the vault (CARD_VAULT_MODE). Always true elsewhere. */
     cardVaultEnabled: boolean;
     /** What this process treats itself as — a production deployment is always identifiable as one. */
-    environment: "production" | "preview" | "development" | "test";
+    environment: "production" | "development" | "test";
     /** Whether the database connection verifies the server's certificate and host name (DATABASE_SSL_CA / DATABASE_SSL_VERIFY=system), is only encrypted, or has TLS explicitly disabled for a private-network database (DATABASE_SSL_MODE=disable). */
     databaseTls: "verified" | "unverified" | "disabled";
     /** "not_configured" = signed website visitor context (IP / location of a website lead) cannot be verified, so website leads carry no visitor IP. A boolean category only — never the secret. */

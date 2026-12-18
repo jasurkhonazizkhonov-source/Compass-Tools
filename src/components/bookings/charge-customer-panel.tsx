@@ -137,7 +137,7 @@ export function ChargeCustomerPanel({
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs">Reference Note (optional)</Label>
-            <Textarea aria-label="Reference note" value={referenceNote} onChange={(e) => changed(setReferenceNote)(e.target.value)} placeholder="e.g. Charged via airline direct billing, confirmation #12345" rows={2} />
+            <Textarea aria-label="Reference note" value={referenceNote} onChange={(e) => changed(setReferenceNote)(e.target.value)} placeholder="e.g. Payment taken via airline direct billing, confirmation #12345" rows={2} />
           </div>
         </div>
       )}

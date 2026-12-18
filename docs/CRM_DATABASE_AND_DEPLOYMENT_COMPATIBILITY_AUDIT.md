@@ -64,7 +64,7 @@ Line endings: the working trees are CRLF through `core.autocrlf`; Git stores LF,
 | --- | --- | --- |
 | `src/lib/__tests__/migration-files.test.ts` (3 tests) | every migration folder has a non-empty `migration.sql` (>70 folders); no UTF-8 BOM; no NUL / UTF-16 mark / invalid UTF-8 | **No**: the header states "Static checks on the migration files themselves (no database involved)". It reads only the real files, so there is no negative-control fixture proving it would fail on a BOM, and it does not assert ordering. |
 | `src/lib/__tests__/migration-manifest.test.ts` | the manifest lists exactly the migration folders | No |
-| `scripts/__integration__/vercel-build.integration.test.ts` | the deploy-time schema recovery against a real server | Skipped here — not counted as a pass |
+| the removed hosted-platform build integration test | the deploy-time schema recovery against a real server | Skipped here — not counted as a pass |
 | `src/server/actions/__integration__/*` (25 files incl. the inquiry-idempotency integration) | behaviour on PostgreSQL | **Skipped — not counted as a pass**; 562 tests skipped in the full run |
 | Disposable-database guard tests (62) | the guard's accept/refuse rules with a fake client | No claim about a real server; the guard is inactive unless `INTEGRATION_DATABASE_URL` is set |
 
@@ -72,7 +72,7 @@ Nothing in the repository's test names or comments claims PostgreSQL verificatio
 
 ## 5. Infrastructure and deployment comparison
 
-Identical (after line-ending normalisation) in both projects: `Dockerfile`, `compose.yaml`, `.dockerignore`, `.gitattributes`, `.github/workflows/ci.yml`, `wrangler.jsonc`, `open-next.config.ts`, `vercel.json`, every `deploy/*.sh` except the two below, `deploy/systemd/*`, `scripts/healthcheck.mjs`, `scripts/cvv-cleanup-scheduler.mjs`.
+Identical (after line-ending normalisation) in both projects: `Dockerfile`, `compose.yaml`, `.dockerignore`, `.gitattributes`, `.github/workflows/ci.yml`, `wrangler.jsonc`, `open-next.config.ts`, every `deploy/*.sh` except the two below, `deploy/systemd/*`, `scripts/healthcheck.mjs`, `scripts/cvv-cleanup-scheduler.mjs`.
 
 | Aspect | Result |
 | --- | --- |

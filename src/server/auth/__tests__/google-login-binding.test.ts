@@ -25,7 +25,6 @@ beforeEach(() => {
   setSpy.mockClear();
   deleteSpy.mockClear();
   vi.stubEnv("NODE_ENV", "production");
-  vi.stubEnv("VERCEL_ENV", "");
   vi.stubEnv("APP_ENV", "");
 });
 afterEach(() => vi.unstubAllEnvs());

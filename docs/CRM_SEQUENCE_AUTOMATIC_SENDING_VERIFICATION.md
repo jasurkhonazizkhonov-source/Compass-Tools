@@ -41,7 +41,7 @@ The lead card shows the state and "Next email: <time>" from stored data and cann
 
 ## 5. Deployment configuration (not changed, not applied)
 
-`compose.yaml` does not set `DISABLE_IN_PROCESS_POLLER` (so the poller is on); `CRON_SECRET` is required by compose. `deploy/run-sequence-sweep.sh` and the `compass-tools-sequences` systemd units remain optional redundancy and are installed by nothing. Docker was **not** built or run (not installed). On Vercel's serverless runtime no long-lived process exists: a scheduler must call `/api/cron/sequences` once a minute.
+`compose.yaml` does not set `DISABLE_IN_PROCESS_POLLER` (so the poller is on); `CRON_SECRET` is required by compose. `deploy/run-sequence-sweep.sh` and the `compass-tools-sequences` systemd units remain optional redundancy and are installed by nothing. Docker was **not** built or run (not installed). On a serverless runtime no long-lived process exists: a scheduler must call `/api/cron/sequences` once a minute.
 
 ## 6. Tests
 

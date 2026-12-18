@@ -107,7 +107,6 @@ beforeEach(() => {
   vi.stubEnv("LEAD_INGEST_SECRET", SECRET);
   vi.stubEnv("WEBSITE_SIGNATURE_REQUIRED", "true"); // as production does; production itself and development without the switch are tested separately below
   vi.stubEnv("TRUSTED_PROXY", "none");
-  vi.stubEnv("VERCEL", "");
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -239,7 +238,7 @@ describe("idempotency and duplicate prevention (mocked store - the real race is 
 
 describe("IP and location on website leads", () => {
   it("a signed request with no visitor facts carries NO IP and NO location (the connection is the website's own server, never the visitor)", async () => {
-    await call(ONE_WAY, { "x-forwarded-for": "198.51.100.66", "x-vercel-forwarded-for": "198.51.100.66" });
+    await call(ONE_WAY, { "x-forwarded-for": "198.51.100.66", "x-real-ip": "198.51.100.66", forwarded: "for=198.51.100.66" });
     expect(created).toHaveLength(1);
     expect(created[0].submissionInfo).toBeUndefined();
   });

@@ -9,7 +9,7 @@ const state = {
   leadsWithEnrollments: [] as Array<{ assignedAgentId: string }>,
   contactOnly: [] as Array<{ enrolledById: string; contact: { ownerId: string | null } }>,
   accounts: {} as Record<string, string>,
-  connections: [] as Array<{ accountId: string; status: string; scopes: string[]; inboundError: string | null; inboundCheckedAt: Date | null; account: { fullName: string } }>,
+  connections: [] as Array<{ accountId: string; status: string; scopes: string[]; inboundError: string | null; inboundCheckedAt: Date | null; updatedAt: Date; account: { fullName: string } }>,
 };
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -29,7 +29,7 @@ import { checkSequenceReplyDetection } from "../health-checks";
 
 const NOW = Date.UTC(2026, 11, 6, 12);
 const fact = (r: Awaited<ReturnType<typeof checkSequenceReplyDetection>>, label: string) => r.facts?.find((f) => f.label === label)?.value;
-const connection = (accountId: string, fullName: string, scopes: string[], extra: Partial<(typeof state.connections)[number]> = {}) => ({ accountId, status: "CONNECTED", scopes, inboundError: null, inboundCheckedAt: new Date(NOW - 60_000), account: { fullName }, ...extra });
+const connection = (accountId: string, fullName: string, scopes: string[], extra: Partial<(typeof state.connections)[number]> = {}) => ({ accountId, status: "CONNECTED", scopes, inboundError: null, inboundCheckedAt: new Date(NOW - 60_000), updatedAt: new Date(NOW - 60_000), account: { fullName }, ...extra });
 
 beforeEach(() => {
   resetSchedulerStatusForTests();
@@ -127,6 +127,19 @@ describe("System Health - Reply detection", () => {
     const r = await checkSequenceReplyDetection(NOW);
     expect(r.state).toBe("WARNING");
     expect(r.summary).toMatch(/have not completed a reply check for over 30 minutes/);
+    expect(fact(r, "Mailboxes not checked for over 30 minutes")).toBe("1");
+  });
+
+  it("a mailbox with the permission that was connected over 30 minutes ago and has NEVER completed a check is flagged; a freshly connected one is not (yet)", async () => {
+    state.leadsWithEnrollments = [{ assignedAgentId: "a1" }, { assignedAgentId: "a2" }];
+    state.connections = [
+      connection("a1", "Never Checked", [SEND, METADATA], { inboundCheckedAt: null, updatedAt: new Date(NOW - 40 * 60_000) }),
+      connection("a2", "Just Connected", [SEND, METADATA], { inboundCheckedAt: null, updatedAt: new Date(NOW - 5 * 60_000) }),
+    ];
+    markPollerStarted(NOW - 10 * 60_000);
+    markSweepFinished("replies", { ok: true }, NOW - 30_000);
+    const r = await checkSequenceReplyDetection(NOW);
+    expect(r.state).toBe("WARNING");
     expect(fact(r, "Mailboxes not checked for over 30 minutes")).toBe("1");
   });
 

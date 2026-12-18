@@ -18,7 +18,7 @@ const enabled = !!URL_UNDER_TEST;
 if (enabled) {
   process.env.DATABASE_URL = URL_UNDER_TEST;
   process.env.APP_ENV = "test";
-  process.env.TRUSTED_PROXY = "vercel";
+  process.env.TRUSTED_PROXY = "cloudflare";
   process.env.CARD_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
   process.env.IP_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
   process.env.IP_HASH_KEY ??= randomBytes(32).toString("base64");
@@ -77,7 +77,7 @@ describe.skipIf(!enabled)("IP/geo capture and unsubscribe — real PostgreSQL", 
 
   // ── 1. lead capture ───────────────────────────────────────────────────────────────────────────
   describe("website lead → LeadSubmissionInfo", () => {
-    const EDGE = { "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-city": "Los%20Angeles", "x-vercel-ip-country": "US", "x-vercel-ip-country-region": "CA", "x-vercel-ip-timezone": "America/Los_Angeles" };
+    const EDGE = { "cf-connecting-ip": "203.0.113.42", "cf-ipcity": "Los%20Angeles", "cf-ipcountry": "US", "cf-region-code": "CA", "cf-timezone": "America/Los_Angeles" };
     async function capture(phoneSuffix: string, headers: Record<string, string>) {
       const { POST } = await import("@/app/api/public/lead-capture/route");
       const res = await POST(
@@ -97,18 +97,18 @@ describe.skipIf(!enabled)("IP/geo capture and unsubscribe — real PostgreSQL", 
     it("persists the IP + approximate location WITH the lead; a forged body IP is ignored; the lead's own createdAt is the submission time", async () => {
       const id = await capture("0001", EDGE);
       const info = await prisma.leadSubmissionInfo.findUniqueOrThrow({ where: { leadId: id } });
-      expect(info).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", geoSource: "Vercel edge geolocation (approximate)" });
+      expect(info).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", geoSource: "Cloudflare edge geolocation (approximate)" });
       const lead = await prisma.lead.findUniqueOrThrow({ where: { id } });
       expect(Math.abs(info.capturedAt.getTime() - lead.createdAt.getTime())).toBeLessThan(5_000);
     });
 
     it("IPv6 is stored in full", async () => {
-      const id = await capture("0002", { "x-vercel-forwarded-for": "2001:db8:85a3::8a2e:370:7334", "x-vercel-ip-country": "NL" });
-      expect(await prisma.leadSubmissionInfo.findUniqueOrThrow({ where: { leadId: id } })).toMatchObject({ ipAddress: "2001:db8:85a3::8a2e:370:7334", ipVersion: "v6", countryCode: "NL", city: null });
+      const id = await capture("0002", { "cf-connecting-ip": "2001:db8:85a3::8a2e:370:7334", "cf-ipcity": "Amsterdam", "cf-ipcountry": "NL" });
+      expect(await prisma.leadSubmissionInfo.findUniqueOrThrow({ where: { leadId: id } })).toMatchObject({ ipAddress: "2001:db8:85a3::8a2e:370:7334", ipVersion: "v6", countryCode: "NL", city: "Amsterdam" });
     });
 
     it("unavailable geo: the IP is kept, city/country stay null; unavailable everything: no row but the lead exists", async () => {
-      const a = await capture("0003", { "x-vercel-forwarded-for": "198.51.100.23" });
+      const a = await capture("0003", { "cf-connecting-ip": "198.51.100.23" });
       expect(await prisma.leadSubmissionInfo.findUniqueOrThrow({ where: { leadId: a } })).toMatchObject({ ipAddress: "198.51.100.23", city: null, country: null });
       const b = await capture("0004", {});
       expect(await prisma.lead.count({ where: { id: b } })).toBe(1);
@@ -220,7 +220,7 @@ describe.skipIf(!enabled)("IP/geo capture and unsubscribe — real PostgreSQL", 
         location: { city: "Los Angeles", region: "California", regionCode: "CA", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles" },
       });
       const stored = await prisma.ipCapture.findFirstOrThrow({ where: { bookingId: booking.id } });
-      expect(stored).toMatchObject({ geoCity: "Los Angeles", geoRegion: "California", geoCountry: "United States", geoCountryCode: "US", geoTimeZone: "America/Los_Angeles", geoSource: "Vercel edge geolocation (approximate)" });
+      expect(stored).toMatchObject({ geoCity: "Los Angeles", geoRegion: "California", geoCountry: "United States", geoCountryCode: "US", geoTimeZone: "America/Los_Angeles", geoSource: "Edge geolocation (approximate)" });
       expect(stored.encryptedIp).not.toContain("203.0.113.42"); // the vault copy is still encrypted
 
       as("Admin");

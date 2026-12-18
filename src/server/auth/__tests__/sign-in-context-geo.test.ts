@@ -12,7 +12,7 @@ import { resolveSignInContext } from "../sign-in-context";
 
 const dir = mkdtempSync(path.join(tmpdir(), "signin-geo-"));
 const dbFile = path.join(dir, "city.mmdb");
-const ENV_KEYS = ["TRUSTED_PROXY", "VERCEL", "GEOIP_DB_PATH"] as const;
+const ENV_KEYS = ["TRUSTED_PROXY", "GEOIP_DB_PATH"] as const;
 const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 
 beforeAll(() => {
@@ -30,7 +30,6 @@ beforeAll(() => {
 beforeEach(() => {
   resetIpGeolocationForTests();
   process.env.GEOIP_DB_PATH = dbFile;
-  delete process.env.VERCEL;
 });
 afterEach(() => {
   for (const k of ENV_KEYS) {
@@ -109,7 +108,7 @@ describe("resolveSignInContext — behind Cloudflare (the case that used to show
 describe("resolveSignInContext — trust boundaries", () => {
   it("with NO trusted proxy nothing is geolocated, whatever the request claims (a forged header cannot pick a location)", async () => {
     delete process.env.TRUSTED_PROXY;
-    const ctx = await resolveSignInContext(new Headers({ "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "203.0.113.9", "cf-ipcountry": "DE", "x-vercel-ip-city": "Frankfurt", "x-vercel-ip-country": "DE" }));
+    const ctx = await resolveSignInContext(new Headers({ "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "203.0.113.9", "cf-ipcity": "Frankfurt", "cf-ipcountry": "DE" }));
     expect(ctx).toEqual({ ip: null, ...NO_LOCATION, geoStatus: null });
   });
 
@@ -126,15 +125,15 @@ describe("resolveSignInContext — trust boundaries", () => {
     expect(ctx).toMatchObject({ ip: "203.0.113.9", city: "Frankfurt am Main", countryCode: "DE" });
   });
 
-  it("on Vercel the platform's own geo headers still win; a database that names another city adds nothing", async () => {
-    process.env.TRUSTED_PROXY = "vercel";
-    const ctx = await resolveSignInContext(new Headers({ "x-vercel-forwarded-for": "203.0.113.9", "x-vercel-ip-city": "Munich", "x-vercel-ip-country": "DE", "x-vercel-ip-country-region": "BY" }));
-    expect(ctx).toMatchObject({ ip: "203.0.113.9", city: "Munich", countryCode: "DE", locationSource: "Vercel edge geolocation (approximate)", latitude: null, postalCode: null, geoStatus: "disagrees" });
+  it("behind Cloudflare the edge's own geo headers still win; a database that names another city adds nothing", async () => {
+    process.env.TRUSTED_PROXY = "cloudflare";
+    const ctx = await resolveSignInContext(new Headers({ "cf-connecting-ip": "203.0.113.9", "cf-ipcity": "Munich", "cf-ipcountry": "DE", "cf-region-code": "BY" }));
+    expect(ctx).toMatchObject({ ip: "203.0.113.9", city: "Munich", countryCode: "DE", locationSource: "Cloudflare edge geolocation (approximate)", latitude: null, postalCode: null, geoStatus: "disagrees" });
   });
 
-  it("on Vercel without geo headers the database fills the gap", async () => {
-    process.env.TRUSTED_PROXY = "vercel";
-    const ctx = await resolveSignInContext(new Headers({ "x-vercel-forwarded-for": "203.0.113.9" }));
+  it("behind Cloudflare without geo headers the database fills the gap", async () => {
+    process.env.TRUSTED_PROXY = "cloudflare";
+    const ctx = await resolveSignInContext(new Headers({ "cf-connecting-ip": "203.0.113.9" }));
     expect(ctx).toMatchObject({ city: "Frankfurt am Main", locationSource: "DBIP-City-Lite (2026-11-01)" });
   });
 });

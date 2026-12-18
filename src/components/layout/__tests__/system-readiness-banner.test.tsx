@@ -10,7 +10,7 @@ import { SystemReadinessBanner } from "../system-readiness-banner";
 // signer IPs are not recorded. The message mirrors exactly what "Finish
 // Booking" will do, and disappears only when storage really is available.
 
-const KEYS = ["APP_ENV", "TRUSTED_PROXY", "CARD_ENCRYPTION_KEY", "CARD_ENCRYPTION_KEYS", "CARD_ENCRYPTION_KEY_ID", "CARD_VAULT_MODE", "VERCEL", "VERCEL_ENV"];
+const KEYS = ["APP_ENV", "TRUSTED_PROXY", "CARD_ENCRYPTION_KEY", "CARD_ENCRYPTION_KEYS", "CARD_ENCRYPTION_KEY_ID", "CARD_VAULT_MODE"];
 const original = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 const GOOD_KEY = Buffer.alloc(32, 7).toString("base64");
 afterEach(() => {
@@ -37,7 +37,7 @@ describe("SystemReadinessBanner", () => {
   it("names the real reason when the vault KEY is the problem (missing / invalid) — never the key itself", () => {
     reset();
     process.env.APP_ENV = "staging";
-    process.env.TRUSTED_PROXY = "vercel";
+    process.env.TRUSTED_PROXY = "cloudflare";
     const { unmount } = render(<SystemReadinessBanner role="ADMIN" />);
     expect(screen.getByText(/card key ring is not configured/i)).toBeInTheDocument();
     unmount();
@@ -57,7 +57,7 @@ describe("SystemReadinessBanner", () => {
   it("renders nothing when card storage is available and the proxy is configured", () => {
     reset();
     process.env.APP_ENV = "staging";
-    process.env.TRUSTED_PROXY = "vercel";
+    process.env.TRUSTED_PROXY = "cloudflare";
     process.env.CARD_ENCRYPTION_KEY = GOOD_KEY;
     const { container } = render(<SystemReadinessBanner role="ADMIN" />);
     expect(container).toBeEmptyDOMElement();

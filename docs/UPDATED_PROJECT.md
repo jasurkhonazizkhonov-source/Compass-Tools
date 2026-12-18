@@ -49,7 +49,7 @@ Test safety: `src/server/queries/__tests__/reference-data.test.ts` reads the see
 * **CRM UI improvements** — Commissions/Salesboard without the previous-period comparison, a calendar popover for the Commissions custom
   range, two-line note author/timestamp in lead, contact and inquiry notes, "View full profile" opening in a new tab, and a development-only
   CSP allowance (`'unsafe-eval'` for `next dev`; production policy unchanged).
-* **Last sign-in location** — Vercel-independent local IP geolocation (`src/server/geo/*`, `docs/GEOIP.md`, migration
+* **Last sign-in location** — local IP geolocation (no third-party lookup) (`src/server/geo/*`, `docs/GEOIP.md`, migration
   `20261108000100_sign_in_location_provenance`, `npm run geoip:*`).
 * **Bulk selection / bulk actions on Leads and Contacts** — checkbox selection, Add-to-sequence, Admin-only bulk delete
   (`src/lib/bulk-selection.ts`, `src/server/actions/bulk-selection.ts`, `src/components/crm/bulk-*`).

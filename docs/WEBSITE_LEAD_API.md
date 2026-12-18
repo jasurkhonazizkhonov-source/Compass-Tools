@@ -239,8 +239,7 @@ had only the shared account-wide budget, so one visitor or script could use all 
 has been verified: an unsigned or badly signed request never counts against a real visitor.
 
 **Visitor IP and approximate location.** Because the call comes from the website's server, the connection's addresses describe **that server, not the visitor**,
-and are never recorded. Only the facts inside a verified context are used (never a private/reserved IP; the location source only from the allow-list `vercel` /
-`cloudflare`).
+and are never recorded. Only the facts inside a verified context are used (never a private/reserved IP; the location source only from the allow-list: `cloudflare`; anything else keeps the default label).
 
 Without a valid context the lead is created with **no IP and no location** (never the connection's). A context that fails verification (wrong secret, bad
 signature, older than 5 minutes, malformed, private/reserved IP) is ignored the same way. The IP and location are shown only in the lead's permission-gated

@@ -1,8 +1,8 @@
 // Approximate, IP-derived location from a LOCAL MaxMind-format (.mmdb) city database — no third-party request is made when
 // someone signs in, and the address never leaves this server.
 //
-// Why this exists: the CRM used to take location only from Vercel's edge headers (request-geo.ts). Anywhere else (a VPS behind
-// Cloudflare, nginx, …) those headers do not exist, so the IP was stored but no location ever was — the Users page showed
+// Why this exists: the CRM takes location from the edge's visitor-location headers (request-geo.ts), but those are optional (Cloudflare adds them only
+// when a managed transform is on) and absent behind nginx or a bare proxy, so the IP was stored but no location ever was — the Users page showed
 // "Location unavailable" for every row. This module resolves the already-trusted client IP against a database file the operator
 // installs (DB-IP "IP to City Lite" or MaxMind GeoLite2-City — both use the same format; see docs/GEOIP.md).
 //

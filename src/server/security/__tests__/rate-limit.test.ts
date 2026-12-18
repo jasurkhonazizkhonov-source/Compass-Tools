@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Pass 25 §28 / Pass 28 §30 — checkPublicRateLimit is a DB-backed,
-// serverless-safe (Vercel-deployed — no shared in-memory state across
-// instances) rate limiter for public endpoints, keyed by client IP. The
+// multi-instance-safe (database counters — no in-memory state) rate limiter for public endpoints, keyed by client IP. The
 // properties that actually matter: (1) under the limit, requests are
 // allowed and counted; over the limit, rejected; (2) when no trustworthy
 // IP is available (TRUSTED_PROXY unset), it fails OPEN — never collapses

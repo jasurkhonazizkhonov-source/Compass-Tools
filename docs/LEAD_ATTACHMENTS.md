@@ -5,8 +5,8 @@ disk**, in a persistent Docker bind mount; PostgreSQL holds only metadata and ow
 the documents of its Leads. Nothing is attached to outgoing emails, and none of this touches the card vault, CVV/CVC retention or payment
 security.
 
-> **This feature needs the VPS deployment.** The files live on a local disk, so a deployment without a persistent disk (Vercel,
-> Cloudflare Workers) cannot accept uploads: the Files tab reports storage as unavailable there. Use the Docker/VPS stack
+> **This feature needs the VPS deployment.** The files live on a local disk, so a deployment without a persistent disk (Cloudflare
+> Workers) cannot accept uploads: the Files tab reports storage as unavailable there. Use the Docker/VPS stack
 > (`docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md`).
 
 ## What users can do

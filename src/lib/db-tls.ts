@@ -36,7 +36,7 @@
 export type DatabaseSsl = false | { rejectUnauthorized: boolean; ca?: string };
 export type DatabaseTlsMode = "disabled" | "verified_ca" | "verified_system" | "unverified";
 
-/** Vercel/.env values often carry the PEM with literal "\n" sequences. */
+/** Values pasted into an env file or a host's environment settings often carry the PEM with literal "\n" sequences. */
 function normalizePem(raw: string): string {
   return raw.replace(/\\n/g, "\n").trim();
 }

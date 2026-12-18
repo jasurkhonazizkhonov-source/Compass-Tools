@@ -41,7 +41,6 @@ coverage
 .open-next
 .wrangler
 .dev.vars
-.vercel
 src/generated
 *.tsbuildinfo
 next-env.d.ts

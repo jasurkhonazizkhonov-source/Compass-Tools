@@ -288,9 +288,9 @@ describe.skipIf(!enabled)("System Health — real PostgreSQL", () => {
       };
 
       // NODE_ENV under vitest is "test"; a production deployment is simulated with APP_ENV=production
-      // (the only APP_ENV value that has any effect) or VERCEL_ENV.
+      // (the only APP_ENV value that has any effect).
       it("local/non-production + valid ring => storage Available and HEALTHY (no explicit mode needed locally)", async () => {
-        await withEnv({ APP_ENV: undefined, CARD_ENCRYPTION_KEY: GOOD, VERCEL_ENV: undefined, CARD_VAULT_MODE: undefined }, async () => {
+        await withEnv({ APP_ENV: undefined, CARD_ENCRYPTION_KEY: GOOD, CARD_VAULT_MODE: undefined }, async () => {
           const r = byId(await checks.runHealthChecks(), "payment.vault");
           // The scratch database is shared with other test files, whose cards use other keys: the only acceptable
           // non-HEALTHY outcome here is the "rotation needed" warning, never a blocked vault.

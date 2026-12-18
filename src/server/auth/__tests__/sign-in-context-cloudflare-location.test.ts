@@ -85,28 +85,29 @@ describe("resolveSignInContext behind Cloudflare", () => {
     expect(seen).toEqual(["2001:db8:85a3::8a2e:370:7334"]);
   });
 
-  it("a platform location that names only the country is COMPLETED from the local database (city, region, time zone), and the source names both origins", async () => {
-    vi.stubEnv("TRUSTED_PROXY", "vercel");
+  it("an edge location with a country and a region code but no city is COMPLETED from the local database (city, time zone), keeping the edge's region, and the source names both origins", async () => {
+    vi.stubEnv("TRUSTED_PROXY", "cloudflare");
     lookup = async () => LOCAL_DB;
-    const ctx = await ctxFor({ "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-country": "DE" });
-    expect(ctx).toMatchObject({ ip: "203.0.113.42", city: "Frankfurt am Main", region: "Hesse", country: "Germany", countryCode: "DE", timeZone: "Europe/Berlin" });
-    expect(ctx.locationSource).toBe("Vercel edge geolocation (approximate) + DBIP-City-Lite (2026-11-01)");
+    const ctx = await ctxFor({ "cf-connecting-ip": "203.0.113.42", "cf-ipcountry": "DE", "cf-region-code": "HE" });
+    expect(ctx).toMatchObject({ ip: "203.0.113.42", city: "Frankfurt am Main", region: "HE", country: "Germany", countryCode: "DE", timeZone: "Europe/Berlin" });
+    expect(ctx.locationSource).toBe("Cloudflare edge geolocation (approximate) + DBIP-City-Lite (2026-11-01)");
     expect(ctx.locationResolvedAt).toBeInstanceOf(Date);
   });
 
   it("...but a database answer for ANOTHER country is ignored: the platform's country stands alone and nothing is blended", async () => {
-    vi.stubEnv("TRUSTED_PROXY", "vercel");
+    vi.stubEnv("TRUSTED_PROXY", "cloudflare");
     lookup = async () => ({ ...LOCAL_DB, location: { ...LOCAL_DB.location, city: "Paris", region: "Ile-de-France", regionCode: "IDF", country: "France", countryCode: "FR" } });
-    const ctx = await ctxFor({ "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-country": "DE" });
-    expect(ctx).toMatchObject({ city: null, region: null, country: "Germany", countryCode: "DE", locationSource: "Vercel edge geolocation (approximate)" });
+    const ctx = await ctxFor({ "cf-connecting-ip": "203.0.113.42", "cf-ipcountry": "DE", "cf-region-code": "HE" });
+    expect(ctx).toMatchObject({ city: null, country: "Germany", countryCode: "DE", locationSource: "Cloudflare edge geolocation (approximate)" });
+    expect(ctx.city).toBeNull();
   });
 
   it("a platform location that already names a city is kept exactly as supplied, whatever the database says", async () => {
-    vi.stubEnv("TRUSTED_PROXY", "vercel");
+    vi.stubEnv("TRUSTED_PROXY", "cloudflare");
     const asked = vi.fn(async () => LOCAL_DB);
     lookup = asked;
-    const ctx = await ctxFor({ "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-country": "US", "x-vercel-ip-city": "Los%20Angeles" });
-    expect(ctx).toMatchObject({ city: "Los Angeles", countryCode: "US", locationSource: "Vercel edge geolocation (approximate)", latitude: null, geoStatus: "disagrees" });
+    const ctx = await ctxFor({ "cf-connecting-ip": "203.0.113.42", "cf-ipcountry": "US", "cf-ipcity": "Los%20Angeles" });
+    expect(ctx).toMatchObject({ city: "Los Angeles", countryCode: "US", locationSource: "Cloudflare edge geolocation (approximate)", latitude: null, geoStatus: "disagrees" });
   });
 
   it("coordinates come only from the local database, never from a request header", async () => {
@@ -120,7 +121,7 @@ describe("resolveSignInContext behind Cloudflare", () => {
 
 describe("resolveSignInContext - who is believed (every address below is a documentation range)", () => {
   const NOTHING = { ip: null, city: null, region: null, country: null, countryCode: null, timeZone: null, locationSource: null, locationResolvedAt: null, postalCode: null, latitude: null, longitude: null, accuracyRadiusKm: null, geoStatus: null };
-  const FORGED_EDGE = { "cf-connecting-ip": "203.0.113.42", "cf-ipcountry": "DE", "cf-ipcity": "Berlin", "cf-region": "Berlin", "x-forwarded-for": "198.51.100.9", "x-real-ip": "198.51.100.8", "x-vercel-forwarded-for": "198.51.100.7", "x-vercel-ip-city": "Paris", "x-vercel-ip-country": "FR" };
+  const FORGED_EDGE = { "cf-connecting-ip": "203.0.113.42", "cf-ipcountry": "DE", "cf-ipcity": "Berlin", "cf-region": "Berlin", "x-forwarded-for": "198.51.100.9", "x-real-ip": "198.51.100.8", "x-geo-city": "Paris", "x-geo-country": "FR" };
 
   it("no trusted proxy configured: NO header is believed - no address, no location, and the local database is never asked", async () => {
     vi.stubEnv("TRUSTED_PROXY", "");
@@ -135,10 +136,10 @@ describe("resolveSignInContext - who is believed (every address below is a docum
     expect(await ctxFor(FORGED_EDGE)).toEqual(NOTHING);
   });
 
-  it("Cloudflare mode reads CF-Connecting-IP and nothing else: a Vercel city header or an X-Forwarded-For hop cannot change the address or the place", async () => {
+  it("Cloudflare mode reads CF-Connecting-IP and nothing else: another platform's city header or an X-Forwarded-For hop cannot change the address or the place", async () => {
     vi.stubEnv("TRUSTED_PROXY", "cloudflare");
     lookup = async () => ({ status: "unresolved", reason: "not-found" });
-    const ctx = await ctxFor({ "cf-connecting-ip": "203.0.113.42", "x-forwarded-for": "198.51.100.9", "x-real-ip": "198.51.100.8", "x-vercel-forwarded-for": "198.51.100.7", "x-vercel-ip-city": "Paris", "x-vercel-ip-country": "FR" });
+    const ctx = await ctxFor({ "cf-connecting-ip": "203.0.113.42", "x-forwarded-for": "198.51.100.9", "x-real-ip": "198.51.100.8", "x-geo-city": "Paris", "x-geo-country": "FR" });
     expect(ctx.ip).toBe("203.0.113.42");
     expect(ctx.city).toBeNull();
     expect(ctx.countryCode).toBeNull();

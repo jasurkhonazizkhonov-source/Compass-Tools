@@ -18,11 +18,16 @@ export const SUBSCRIBE_IMPORT_LABEL = "These people have agreed to receive marke
 /**
  * Which subscribers marketing e-mail may be sent to: still SUBSCRIBED (an unsubscribe or suppression always wins, and is checked again at send time) AND with a recorded
  * way they arrived. A customer's own sign-up and a staff statement that the person agreed qualify; an address a staff member merely typed (STAFF_ENTERED) never does.
- * Older records with no recorded origin (LEGACY_UNVERIFIED) keep being sent to until the business decides otherwise: set MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=true to
- * stop sending to them (nobody is unsubscribed by that; they simply wait for a recorded basis).
+ * Older records with no recorded origin (LEGACY_UNVERIFIED) are NOT sent marketing e-mail by default: nobody is unsubscribed by that, they simply wait until a basis is recorded (a staff
+ * member re-offers the address with the "agreed" box ticked, or the person signs up). The business may decide to keep sending to them; that decision, and whether it is lawful for its customers,
+ * is its own, and is made by setting MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=false explicitly.
  */
+export function excludesUnverifiedSubscribers(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS ?? "").trim().toLowerCase() !== "false";
+}
+
 export function marketableSubscriberWhere(companyId: string, env: Record<string, string | undefined> = process.env): Prisma.SubscriberWhereInput {
-  const excludeUnverified = (env.MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS ?? "").trim().toLowerCase() === "true";
+  const excludeUnverified = excludesUnverifiedSubscribers(env);
   return { companyId, status: "SUBSCRIBED", consentBasis: { in: excludeUnverified ? ["CUSTOMER_OPT_IN", "STAFF_ATTESTED"] : ["CUSTOMER_OPT_IN", "STAFF_ATTESTED", "LEGACY_UNVERIFIED"] } };
 }
 
@@ -30,12 +35,14 @@ export function marketableSubscriberWhere(companyId: string, env: Record<string,
 export type SubscribeOutcome = {
   /** New subscribers created. */
   added: number;
-  /** Already an active subscriber: left exactly as it was. */
+  /** Already an active subscriber: counted and left as it was (only a missing record of agreement is completed, see qualified). */
   alreadySubscribed: number;
   /** Unsubscribed or suppressed earlier: left exactly as it was, never re-subscribed. */
   optedOut: number;
   /** Not usable as an address, or a second copy of one already counted. */
   skipped: number;
+  /** Already subscribed with no recorded agreement; the staff member's tick recorded it (a subset of alreadySubscribed). */
+  qualified?: number;
 };
 
 /** The sentence shown to the person who made the choice. Null when nothing was offered. */
@@ -43,8 +50,26 @@ export function describeSubscribeOutcome(outcome: SubscribeOutcome | null | unde
   if (!outcome) return null;
   const parts: string[] = [];
   if (outcome.added) parts.push(`${outcome.added} added to the subscribers list`);
-  if (outcome.alreadySubscribed) parts.push(`${outcome.alreadySubscribed} already subscribed`);
+  if (outcome.alreadySubscribed) parts.push(`${outcome.alreadySubscribed} already subscribed${outcome.qualified ? ` (${outcome.qualified} now recorded as agreed to marketing email)` : ""}`);
   if (outcome.optedOut) parts.push(`${outcome.optedOut} not added because ${outcome.optedOut === 1 ? "that address" : "those addresses"} unsubscribed or ${outcome.optedOut === 1 ? "is" : "are"} suppressed`);
   if (outcome.skipped) parts.push(`${outcome.skipped} skipped`);
   return parts.length ? `${parts.join("; ")}.` : "No e-mail address was available to add.";
+}
+
+export type SubscriberConsentBasisName = "CUSTOMER_OPT_IN" | "STAFF_ATTESTED" | "STAFF_ENTERED" | "LEGACY_UNVERIFIED";
+
+/** What staff see in the Subscribers table about how an address arrived, and whether marketing e-mail is sent to it right now. */
+export function describeSubscriberConsent(basis: SubscriberConsentBasisName, options: { excludeUnverified: boolean }): { label: string; receivesMarketing: boolean; note: string } {
+  switch (basis) {
+    case "CUSTOMER_OPT_IN":
+      return { label: "Signed up", receivesMarketing: true, note: "The person signed up themselves." };
+    case "STAFF_ATTESTED":
+      return { label: "Staff recorded", receivesMarketing: true, note: "A staff member recorded that the person agreed to marketing e-mail." };
+    case "STAFF_ENTERED":
+      return { label: "No agreement recorded", receivesMarketing: false, note: "A staff member typed this address and did not record that the person agreed. No marketing e-mail is sent." };
+    default:
+      return options.excludeUnverified
+        ? { label: "Origin unknown", receivesMarketing: false, note: "An older record whose origin was never recorded. No marketing e-mail is sent until an agreement is recorded." }
+        : { label: "Origin unknown (still sent)", receivesMarketing: true, note: "An older record whose origin was never recorded. The business has chosen to keep sending to these (MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=false)." };
+  }
 }

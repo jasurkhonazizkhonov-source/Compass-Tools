@@ -6,8 +6,8 @@
 // so replacing these credentials later means editing .env only.
 
 function requireEnv(name: string): string {
-  // Pass 36 — trims the value: a value pasted into Vercel's environment-
-  // variable UI (or a shell-exported .env) can silently pick up a leading/
+  // Pass 36 — trims the value: a value pasted into a host's environment
+  // settings (or a shell-exported .env) can silently pick up a leading/
   // trailing newline or space, which google-auth-library and Google's own
   // Identity Services script treat as part of the client id/secret rather
   // than stripping themselves — producing exactly the class of confusing

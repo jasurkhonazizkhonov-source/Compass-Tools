@@ -69,10 +69,11 @@ exec "$REAL_DF" "$@"
 STUB
 cat > "$TMP/bin/age" <<'STUB'
 #!/usr/bin/env bash
-# Stand-in for the age encryption tool: writes part of the output and fails when asked to.
+# Stand-in for the age encryption tool: writes part of the output and fails when asked to. A successful run writes age's real 21-byte header ("age-encryption.org/v1") in front of the
+# unchanged input, so backup-db.sh's check that the output really is an age file is exercised for real (it is NOT encrypted: the key is not available here).
 while [ "$1" != "-o" ]; do shift; done
 if [ "${FAIL_AGE:-0}" = "1" ]; then printf 'half' > "$2"; echo "stand-in: age failed" >&2; exit 1; fi
-cp "$3" "$2"
+{ printf 'age-encryption.org/v1'; cat "$3"; } > "$2"
 STUB
 chmod +x "$TMP/bin/psql" "$TMP/bin/pg_dump" "$TMP/bin/df" "$TMP/bin/age"
 export PGDATA="$TMP"
@@ -244,6 +245,14 @@ LOW_DISK=1; export LOW_DISK; replace "$DUMP"; unset LOW_DISK
 expect "refuses before creating anything" "Not enough free space .*Nothing was changed" "$out"
 untouched "low disk"
 
+echo "== 5f2. a database backup with not enough free space for the dump is refused before anything is written (existing backups are not touched)"
+ls "$TMP/backups" > "$TMP/backups.before"
+LOW_DISK=1; export LOW_DISK; out="$(run bash deploy/backup-db.sh)"; unset LOW_DISK
+expect "refuses, says so, and names the folder" "Not enough free space in .* No existing backup was touched" "$out"
+ls "$TMP/backups" > "$TMP/backups.after"
+cmp -s "$TMP/backups.before" "$TMP/backups.after" && ok "no file was written or removed in the backup folder" || bad "the backup folder changed"
+untouched "low-disk backup"
+
 echo "== 5g. the safety backup fails after the website was stopped"
 FAIL_DUMP=1; export FAIL_DUMP; replace "$DUMP"; unset FAIL_DUMP
 expect "stops there" "safety backup failed, so the databases were not switched" "$out"
@@ -384,7 +393,7 @@ expect "completes" "Restore completed" "$out"
 enc="$(ls "$TMP/backups" | grep '\.dump\.age$' | head -1 || true)"
 [ -n "$enc" ] && ok "the safety backup exists as $enc" || bad "no encrypted safety backup was written"
 if [ -n "$enc" ]; then
-  cp "$TMP/backups/$enc" "$TMP/decrypted.dump" # the stand-in 'age' only copies, so this is the decrypted file the operator would produce with: age -d -i key.txt file.age > file.dump
+  tail -c +22 "$TMP/backups/$enc" > "$TMP/decrypted.dump" # the stand-in 'age' only prefixes its header, so removing it gives the decrypted file the operator would produce with: age -d -i key.txt file.age > file.dump
   verify_out="$(run bash deploy/restore-db.sh "$TMP/decrypted.dump")"
   expect "the decrypted copy passes a test restore" "Test restore OK" "$verify_out"
   case "$(run bash deploy/restore-db.sh "$TMP/backups/$enc")" in *"age-encrypted"*) ok "the encrypted file itself is refused with the way to decrypt it" ;; *) bad "the encrypted file was not refused" ;; esac

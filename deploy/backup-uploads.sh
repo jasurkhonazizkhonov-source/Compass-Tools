@@ -67,6 +67,8 @@ if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
   # If encryption fails, neither the unencrypted copy nor a half-written .age file may be left behind (the run then fails and is reported).
   trap 'rm -f "$final" "$final.age"' EXIT
   age -r "$BACKUP_AGE_RECIPIENT" -o "$final.age" "$final"
+  # The file really is an age file (age's own 21-byte header; no key is needed to see that) before the plaintext is removed.
+  [ -s "$final.age" ] && [ "$(head -c 21 "$final.age")" = "age-encryption.org/v1" ] || die "The encrypted file is missing or is not an age file; the run failed and no backup was kept. Check the BACKUP_AGE_RECIPIENT value."
   rm -f "$final"
   trap - EXIT
   final="$final.age"

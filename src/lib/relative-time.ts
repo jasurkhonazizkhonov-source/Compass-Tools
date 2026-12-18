@@ -49,6 +49,16 @@ export function formatExactDateTime(value: Date | string | number | null | undef
   return `${get("month")} ${get("day")}, ${get("year")}, ${get("hour")}:${get("minute")} ${get("dayPeriod")}`;
 }
 
+const zoneFormat = new Intl.DateTimeFormat("en-US", { timeZone: BUSINESS_TIMEZONE, timeZoneName: "short" });
+
+/** "Dec 2, 2026, 10:53 AM PST": the exact form plus the business time zone's own abbreviation (PST or PDT on that date), for a deadline staff must read unambiguously. */
+export function formatExactDateTimeWithZone(value: Date | string | number | null | undefined, fallback = "—"): string {
+  const date = asDate(value);
+  if (!date) return fallback;
+  const zone = zoneFormat.formatToParts(date).find((p) => p.type === "timeZoneName")?.value;
+  return zone ? `${formatExactDateTime(date, fallback)} ${zone}` : formatExactDateTime(date, fallback);
+}
+
 export function formatCrmDateTime(value: Date | string | number | null | undefined, options: { now?: Date; fallback?: string } = {}): string {
   const fallback = options.fallback ?? "—";
   const date = asDate(value);

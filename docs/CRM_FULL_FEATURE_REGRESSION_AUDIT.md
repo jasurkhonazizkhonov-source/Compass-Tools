@@ -32,7 +32,7 @@ Date: 2026-11-15. Scope: `compass-tools-updated`. Method: automated checks over 
 
 ## 3. Features verified unchanged (code read + existing tests)
 
-Bulk selection and bulk actions (Leads / Contacts), status-based sequence enrollment, unenroll, Commissions and Salesboard figures and the removed comparison text, pay-period resolution and time zones, inquiry idempotency, website API contract, IPv4/IPv6 capture and canonicalisation, Cloudflare/Vercel/nginx trusted-proxy handling (forged `X-Forwarded-For` / `True-Client-IP` ignored), approximate location with no coordinates, health endpoint minimal anonymous answer, cron authentication, security headers / CSP, body-size limits, card vault and CVV rules.
+Bulk selection and bulk actions (Leads / Contacts), status-based sequence enrollment, unenroll, Commissions and Salesboard figures and the removed comparison text, pay-period resolution and time zones, inquiry idempotency, website API contract, IPv4/IPv6 capture and canonicalisation, Cloudflare/nginx trusted-proxy handling (forged `X-Forwarded-For` / `True-Client-IP` ignored), approximate location with no coordinates, health endpoint minimal anonymous answer, cron authentication, security headers / CSP, body-size limits, card vault and CVV rules.
 
 ## 4. Regression found and fixed during this audit
 

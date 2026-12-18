@@ -48,13 +48,12 @@ const documented = new Set([...envExample.split("\n")].map((l) => /^#?\s*([A-Z][
 const NOT_FORWARDED: Record<string, string> = {
   DATABASE_SSL_CA: "remote-database TLS only; the compose database is on a private network and the config test forbids passing it next to DATABASE_SSL_MODE=disable",
   DATABASE_SSL_VERIFY: "remote-database TLS only (same reason as DATABASE_SSL_CA)",
-  DATABASE_AUTO_INIT: "read only by scripts/vercel-build.mjs at build time on a hosted platform; the VPS applies migrations as an explicit separate step",
   APP_ENV: "only APP_ENV=production has any effect and the image already runs with NODE_ENV=production; forwarding it could only add a way to confuse the mode",
   CRON_TARGET_URL: "set directly on the cvv-cleanup scheduler service",
   CLEANUP_HEARTBEAT_URL: "belongs to the cvv-cleanup scheduler service, not the application",
+  ASSET_PREFIX: "a build-time (docker build) argument that changes where the page's own script/style files are requested; it has no run-time meaning",
   CF_PAGES: "platform marker set by Cloudflare Pages itself",
   WORKERS_CI: "platform marker set by Cloudflare Workers builds itself",
-  VERCEL_PROJECT_PRODUCTION_URL: "platform value set by Vercel itself",
 };
 
 describe("compose.yaml forwards every documented setting the application reads", () => {

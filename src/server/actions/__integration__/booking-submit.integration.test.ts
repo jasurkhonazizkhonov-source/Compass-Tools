@@ -25,7 +25,7 @@ const enabled = !!URL_UNDER_TEST;
 if (enabled) {
   process.env.DATABASE_URL = URL_UNDER_TEST;
   process.env.APP_ENV = "test"; // non-production vault selection
-  process.env.TRUSTED_PROXY = "vercel";
+  process.env.TRUSTED_PROXY = "cloudflare";
   process.env.CARD_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
   process.env.IP_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
   process.env.IP_HASH_KEY ??= randomBytes(32).toString("base64");
@@ -131,7 +131,7 @@ describe.skipIf(!enabled)("submitBooking against a real PostgreSQL database", ()
     const testIp = `198.51.${ipBlock}.${(++ipSeq % 250) + 1}`;
     currentIp = testIp;
     requestHeaders = new Map([
-      ["x-forwarded-for", testIp],
+      ["cf-connecting-ip", testIp],
       ["user-agent", "IntegrationTest/1.0"],
     ]);
     forcedReference = null;
@@ -391,7 +391,7 @@ describe.skipIf(!enabled)("submitBooking against a real PostgreSQL database", ()
     const { quote } = await makeQuote();
     const ipv6 = "2001:0db8:85a3:0000:0000:8a2e:0370:7334";
     requestHeaders = new Map([
-      ["x-vercel-forwarded-for", ipv6],
+      ["cf-connecting-ip", ipv6],
       ["user-agent", "IntegrationTest/1.0"],
     ]);
     const result = await submitBooking(input(quote.secureToken));
@@ -424,13 +424,14 @@ describe.skipIf(!enabled)("submitBooking against a real PostgreSQL database", ()
     }
   });
 
-  it("SPOOF-PROOF signer IP: a client-supplied Forwarded / CF-Connecting-IP header cannot set the recorded address on Vercel", async () => {
+  it("SPOOF-PROOF signer IP: a client-supplied Forwarded / X-Forwarded-For / X-Real-IP header cannot set the recorded address behind Cloudflare", async () => {
     const { quote } = await makeQuote();
     const real = "203.0.113.77";
     requestHeaders = new Map([
-      ["x-vercel-forwarded-for", real],
+      ["cf-connecting-ip", real],
       ["forwarded", "for=8.8.8.8"],
-      ["cf-connecting-ip", "8.8.4.4"],
+      ["x-forwarded-for", "8.8.4.4"],
+      ["x-real-ip", "9.9.9.9"],
       ["user-agent", "IntegrationTest/1.0"],
     ]);
     const result = await submitBooking(input(quote.secureToken));
@@ -443,7 +444,7 @@ describe.skipIf(!enabled)("submitBooking against a real PostgreSQL database", ()
   it("a malformed / private forwarded address records NO IP rather than junk (the booking still succeeds)", async () => {
     const { quote } = await makeQuote();
     requestHeaders = new Map([
-      ["x-vercel-forwarded-for", "'; DROP TABLE \"Signature\"; --"],
+      ["cf-connecting-ip", "'; DROP TABLE \"Signature\"; --"],
       ["x-forwarded-for", "10.0.0.5"],
       ["user-agent", "IntegrationTest/1.0"],
     ]);
@@ -630,7 +631,7 @@ describe.skipIf(!enabled)("submitBooking against a real PostgreSQL database", ()
         await flushDeferred();
         expect(result.ok).toBe(false);
         if (!result.ok) {
-          expect(result.error).toMatch(/nothing was charged and no booking was recorded/i);
+          expect(result.error).toMatch(/no payment details were saved and no booking was recorded/i);
           expect(result.error).not.toMatch(/4111/);
         }
       } finally {

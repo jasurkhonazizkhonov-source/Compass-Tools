@@ -232,7 +232,7 @@ describe("revealBookingIp — indefinite retention, no automatic age-based expir
 });
 
 describe("revealBookingIp — approximate IP-derived location and signing time", () => {
-  const GEO: FakeCapture = { ipVersion: "v4", capturedAt: new Date("2026-10-01T10:00:00Z"), geoCity: "Los Angeles", geoRegion: "California", geoCountry: "United States", geoCountryCode: "US", geoTimeZone: "America/Los_Angeles", geoSource: "Vercel edge geolocation (approximate)" };
+  const GEO: FakeCapture = { ipVersion: "v4", capturedAt: new Date("2026-10-01T10:00:00Z"), geoCity: "Los Angeles", geoRegion: "California", geoCountry: "United States", geoCountryCode: "US", geoTimeZone: "America/Los_Angeles", geoSource: "Cloudflare edge geolocation (approximate)" };
 
   it("returns the full IP with the city, country, region and time zone captured WITH the signing event, plus the signing time and IP version", async () => {
     seedBooking();
@@ -244,7 +244,7 @@ describe("revealBookingIp — approximate IP-derived location and signing time",
       userAgent: null,
       ipVersion: "v4",
       signedAt: new Date("2026-10-01T10:00:00Z"),
-      location: { city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", source: "Vercel edge geolocation (approximate)" },
+      location: { city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", source: "Cloudflare edge geolocation (approximate)" },
     });
   });
 

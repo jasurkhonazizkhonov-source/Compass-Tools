@@ -38,6 +38,19 @@ umask 077
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
+# Free space first (as backup-uploads.sh does): the dump is compressed, so the database's own size is a safe upper bound for the file. A full disk would otherwise be found out only when the
+# dump runs dry, and a backup disk that fills up also stops the next day's backup. Nothing existing is touched when this refuses.
+step "Checking the free space"
+db_bytes="$(psql_in "$(app_db_name)" 'SELECT pg_database_size(current_database())' 2>/dev/null || true)"
+case "$db_bytes" in
+  '' | *[!0-9]*) yellow "Could not measure the database size, so the free-space check was skipped." ;;
+  *)
+    avail="$(df -P -B1 "$BACKUP_DIR" | awk 'NR==2 {print $4}')"
+    echo "database: $(( db_bytes / 1048576 )) MB   free in $BACKUP_DIR: $(( avail / 1048576 )) MB"
+    [ "$avail" -ge "$db_bytes" ] || die "Not enough free space in $BACKUP_DIR for this backup. Free some space or back up to a bigger disk (BACKUP_DIR=...). No existing backup was touched."
+    ;;
+esac
+
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 final="$BACKUP_DIR/compass-$stamp.dump"
 partial="$final.partial"
@@ -60,6 +73,8 @@ if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
   # If encryption fails, neither the unencrypted copy nor a half-written .age file may be left behind (the run then fails and is reported).
   trap 'rm -f "$final" "$final.age"' EXIT
   age -r "$BACKUP_AGE_RECIPIENT" -o "$final.age" "$final"
+  # The file really is an age file (its first 21 bytes are age's own header: no key is needed to see that) before the plaintext is removed. Reading it back needs the PRIVATE key, which is not on this server.
+  [ -s "$final.age" ] && [ "$(head -c 21 "$final.age")" = "age-encryption.org/v1" ] || die "The encrypted file is missing or is not an age file; the run failed and no backup was kept. Check the BACKUP_AGE_RECIPIENT value."
   rm -f "$final"
   trap - EXIT
   final="$final.age"

@@ -17,15 +17,6 @@
 //
 // So: `getClientIp` trusts NONE of these headers unless `TRUSTED_PROXY` is
 // explicitly set to describe the real infrastructure in front of the app:
-//   - "vercel"      — Vercel's edge network overwrites X-Forwarded-For (and sets
-//                      X-Real-IP / X-Vercel-Forwarded-For) itself and never
-//                      forwards a client-supplied value. It also does NOT
-//                      sanitize the RFC 7239 `Forwarded` header, so this mode
-//                      deliberately never reads it. When TRUSTED_PROXY is unset
-//                      AND the runtime is Vercel (VERCEL=1, which only the
-//                      platform sets on its own deployments) this mode is
-//                      selected automatically; an explicit TRUSTED_PROXY
-//                      (including "none") always wins.
 //   - "cloudflare"  — trust CF-Connecting-IP (Cloudflare's own edge header).
 //   - "nginx"       — a self-managed reverse proxy that has been configured
 //                      to set X-Forwarded-For/Forwarded from the real peer
@@ -126,24 +117,25 @@ export function rateLimitBucketForClient(clientKey: string): string {
   return `${groups.slice(0, 4).join(":")}::/64`;
 }
 
-export type TrustedProxyMode = "none" | "vercel" | "cloudflare" | "nginx" | "generic";
+export type TrustedProxyMode = "none" | "cloudflare" | "nginx" | "generic";
 
-const VALID_MODES: ReadonlySet<string> = new Set(["vercel", "cloudflare", "nginx", "generic"]);
+const VALID_MODES: ReadonlySet<string> = new Set(["cloudflare", "nginx", "generic"]);
 
+// "platform" is kept in the type for the callers that report where the mode came from; no platform auto-detection exists any more, so the only
+// sources produced are an explicit TRUSTED_PROXY or "none" (nothing trusted).
 export type TrustedProxyConfig = { mode: TrustedProxyMode; source: "explicit" | "platform" | "none" };
 
 /**
  * Resolves the trusted-proxy mode. Order: (1) an explicit, valid
  * TRUSTED_PROXY value (`none` included — an operator can always opt out);
- * (2) the Vercel runtime identifying itself (VERCEL=1); (3) "none" — trust
- * nothing. An unrecognised TRUSTED_PROXY value never trusts anything by
- * itself: it falls through to (2)/(3) exactly as if unset.
+ * (2) "none" — trust nothing. An unrecognised TRUSTED_PROXY value (including
+ * a mode this version no longer supports) never trusts anything by itself: it
+ * resolves to "none" exactly as if unset.
  */
 export function trustedProxyConfig(): TrustedProxyConfig {
   const raw = process.env.TRUSTED_PROXY?.trim().toLowerCase();
   if (raw === "none") return { mode: "none", source: "explicit" };
   if (raw && VALID_MODES.has(raw)) return { mode: raw as TrustedProxyMode, source: "explicit" };
-  if (process.env.VERCEL === "1") return { mode: "vercel", source: "platform" };
   return { mode: "none", source: "none" };
 }
 
@@ -306,9 +298,6 @@ export function getClientIp(headerList: Headers): string | undefined {
 /**
  * The raw candidate values a given trust mode may read, in priority order.
  * Each mode reads ONLY headers its proxy is known to set/overwrite itself:
- *   - vercel: x-vercel-forwarded-for, x-real-ip, x-forwarded-for — all set by
- *     Vercel's edge. `Forwarded` and CF-Connecting-IP are never read: a
- *     client can send either directly and Vercel passes them through.
  *   - cloudflare: cf-connecting-ip only (Cloudflare's own edge header).
  *   - nginx / generic: the operator has asserted their proxy overwrites the
  *     standard headers (see the module comment), so `Forwarded`,
@@ -323,11 +312,7 @@ function candidateHeaderValues(mode: Exclude<TrustedProxyMode, "none">, headerLi
   };
   const firstOf = (v: string | null) => v?.split(",")[0];
 
-  if (mode === "vercel") {
-    push(firstOf(headerList.get("x-vercel-forwarded-for")));
-    push(headerList.get("x-real-ip"));
-    push(firstOf(headerList.get("x-forwarded-for")));
-  } else if (mode === "cloudflare") {
+  if (mode === "cloudflare") {
     push(headerList.get("cf-connecting-ip"));
   } else {
     const forwarded = headerList.get("forwarded");

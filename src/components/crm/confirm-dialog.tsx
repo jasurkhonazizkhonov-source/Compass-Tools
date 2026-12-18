@@ -101,7 +101,10 @@ export function ConfirmDialog({
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          {/* A div, not the default <p>: the description may be block content (a paragraph, a list), which is invalid HTML inside a <p> and logs a hydration error. */}
+          <DialogDescription asChild>
+            <div>{description}</div>
+          </DialogDescription>
         </DialogHeader>
         {error && (
           <p role="alert" className="text-sm text-destructive" data-testid="confirm-dialog-error">

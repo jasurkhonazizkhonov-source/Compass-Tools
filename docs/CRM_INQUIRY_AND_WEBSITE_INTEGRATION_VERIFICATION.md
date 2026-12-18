@@ -28,7 +28,7 @@ Lead creation records `LEAD_CREATED`-type activity; assignment/distribution, "Ne
 ## 4. Findings and limitations
 
 1. **Privacy-policy mismatch (needs an owner decision):** the website's Privacy Policy mentions IP/location collection for flight requests only. The CRM also stores submission info for contact-form inquiries when the website sends a signed context. At present the website's contact form sends **no** visitor context (so nothing is stored for those), but the CRM side is ready to; the policy text should be aligned before that is turned on.
-2. Contact-form location label is "Vercel edge geolocation" when it comes through the signed context (cosmetic).
+2. Contact-form location label is the default edge-geolocation label when it comes through the signed context (cosmetic).
 3. `BFT-` ids are internal-only (not part of the public API contract).
 4. Duplicate and conflict behaviour under real concurrency (two simultaneous identical requests) is protected by `pg_advisory_xact_lock(hashtextextended(...))` plus the fingerprint table; verified by reading and by mocks only. **Requires database verification** (`website-api.integration.test.ts`, `public-inquiry-idempotency.integration.test.ts`).
 5. No real website-to-CRM round trip was run (no database, and the rule against real submissions).

@@ -90,14 +90,12 @@ describe("wrangler.jsonc", () => {
 });
 
 describe("build entry point", () => {
-  it("scripts are wired and the Vercel build is untouched", () => {
+  it("scripts are wired and the default build is untouched", () => {
     expect(pkg.scripts["cf:build"]).toBe("node scripts/cloudflare-build.mjs");
     expect(pkg.scripts["cf:deploy"]).toBe("opennextjs-cloudflare deploy");
     expect(pkg.scripts.build).toBe("node scripts/build.mjs");
-    expect(pkg.scripts["vercel-build"]).toBe("node scripts/vercel-build.mjs");
-    expect(read("vercel.json")).toContain("/api/cron/tasks");
-    // Vercel's build calls `next build` directly, so changing the "build" script cannot affect it.
-    expect(read("scripts", "vercel-build.mjs")).toContain("npx next build");
+    // No hosting-platform specific build script remains: the only builds are the default one, the Docker image and the Cloudflare Workers build.
+    expect(Object.keys(pkg.scripts).filter((name) => /build/.test(name)).sort()).toEqual(["build", "cf:build"]);
   });
 
   it("`npm run build` produces the OpenNext output inside Workers Builds (WORKERS_CI) and a plain Next build elsewhere", () => {

@@ -9,7 +9,6 @@ const status = async (r: Response | null) => (r ? r.status : null);
 
 beforeEach(() => {
   vi.stubEnv("CRON_SECRET", "");
-  vi.stubEnv("VERCEL_ENV", "");
   vi.stubEnv("APP_ENV", "");
   vi.stubEnv("NODE_ENV", "production");
 });
@@ -39,9 +38,9 @@ describe("rejectUnauthorizedCron: production-class (fails closed)", () => {
     expect(rejectUnauthorizedCron(req(`Bearer ${SECRET}`))).toBeNull();
   });
 
-  it("a Vercel preview deployment is production-class too", async () => {
+  it("APP_ENV=production is production-class too, even on a development build", async () => {
     vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("APP_ENV", "production");
     expect(await status(rejectUnauthorizedCron(req()))).toBe(503);
   });
 

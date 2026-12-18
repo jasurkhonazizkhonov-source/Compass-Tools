@@ -87,7 +87,7 @@ describe("attribution and the location tooltip", () => {
   });
 
   it("needs no credit for the edge's own country header, for the platform's headers, or when there is no source", () => {
-    expect(geoAttributionFor(["Cloudflare edge country (CF-IPCountry)", "Vercel edge geolocation (approximate)", undefined, null])).toEqual([]);
+    expect(geoAttributionFor(["Cloudflare edge country (CF-IPCountry)", "Cloudflare edge geolocation (approximate)", undefined, null])).toEqual([]);
   });
 
   it("the tooltip says the location is approximate and where it came from; nothing when the source is unknown", () => {

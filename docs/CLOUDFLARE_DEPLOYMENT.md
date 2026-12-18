@@ -1,7 +1,7 @@
 # Cloudflare Workers deployment (OpenNext) — status, setup and known blockers
 
-The CRM can be built for **Cloudflare Workers** with the OpenNext Cloudflare adapter (`@opennextjs/cloudflare`). The Vercel deployment
-(`vercel.json`, `scripts/vercel-build.mjs`) is unchanged and remains the production system; nothing here changes DNS or routing.
+The CRM can be built for **Cloudflare Workers** with the OpenNext Cloudflare adapter (`@opennextjs/cloudflare`). The self-hosted Docker deployment
+([DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md](DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md)) is unchanged and remains the production system; nothing here changes DNS or routing.
 
 > **Status (verified 2026-10-09): the Worker builds and boots, and the public pages work, but the authenticated CRM does NOT run on
 > Workers yet** — see [Known blockers](#known-blockers-the-crm-does-not-work-on-workers-yet). Do not point `www.compass-tools.com`
@@ -28,7 +28,7 @@ not the Worker's runtime `vars`, so the origin silently fell back to `http://loc
 Fix (in the repository, so it works with the dashboard's default settings): `npm run build` is now `scripts/build.mjs`, which runs the
 full OpenNext Cloudflare build (`scripts/cloudflare-build.mjs`, including the `APP_BASE_URL` default) when Workers Builds sets
 `WORKERS_CI`, and a plain `next build` everywhere else. The adapter's own inner Next build is pinned to `npx next build`
-(`open-next.config.ts` `buildCommand`) so the two cannot call each other. Vercel is unaffected (`vercel-build` calls `npx next build`).
+(`open-next.config.ts` `buildCommand`) so the two cannot call each other. The default build is unaffected (`npm run build` runs plain `next build` through `scripts/build.mjs`).
 Setting the Build command to `npm run cf:build` is equivalent and remains the explicit form.
 
 ## What was wrong with the third Cloudflare build
@@ -46,7 +46,7 @@ The build now reached server bundling and failed with `Could not resolve "pg-clo
   points back at the complete project `node_modules/pg`; on Linux it is relative and lands on the incomplete traced copy.
 * Fix: OpenNext's own mechanism for packages with a `workerd` condition — it copies the whole package (with a `workerd`-only
   `exports`) when the package is listed in Next's `serverExternalPackages`. `next.config.ts` lists `pg-cloudflare` there **for Cloudflare
-  builds only** (`CLOUDFLARE_BUILD=1`); the Vercel/Node build is byte-for-byte unaffected. It is not marked external in the Worker bundle,
+  builds only** (`CLOUDFLARE_BUILD=1`); the regular Node build is byte-for-byte unaffected. It is not marked external in the Worker bundle,
   stubbed, or suppressed: the bundle inlines the real implementation (`CloudflareSocket`, using `connect()` from `cloudflare:sockets`).
 * Verification: reproduced on Windows by making the standalone link relative (the Linux layout); the failure appeared exactly as reported
   and disappeared with the fix. **This only proves the Worker bundles** — whether it can talk to the database is a separate question (see
@@ -82,7 +82,7 @@ Worker `compass-tools` → **Settings → Build**:
 | Variable | Where | Value |
 | --- | --- | --- |
 | `APP_BASE_URL` | already in `wrangler.jsonc` `vars` (runtime) and read from it by `cf:build` (build time) | `https://www.compass-tools.com` — a Workers Builds **build variable** with the same name overrides it |
-| `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CRON_SECRET`, `CARD_ENCRYPTION_KEY`, `GMAIL_TOKEN_ENCRYPTION_KEY`, `IP_ENCRYPTION_KEY`, `IP_HASH_KEY`, `LEAD_INGEST_SECRET`, `CARD_VAULT_MODE`, … | Worker → Settings → **Variables and Secrets** (runtime). Mark secrets as *Secret*. **Copy them from Vercel; they are not shared.** Use the **same** key values (re-generating an encryption key makes stored data unreadable). | see `.env.example` / `docs/DEPLOYMENT.md` |
+| `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CRON_SECRET`, `CARD_ENCRYPTION_KEY`, `GMAIL_TOKEN_ENCRYPTION_KEY`, `IP_ENCRYPTION_KEY`, `IP_HASH_KEY`, `LEAD_INGEST_SECRET`, `CARD_VAULT_MODE`, … | Worker → Settings → **Variables and Secrets** (runtime). Mark secrets as *Secret*. **Copy them from the production `.env`; they are not shared.** Use the **same** key values (re-generating an encryption key makes stored data unreadable). | see `.env.example` / `docs/DEPLOYMENT.md` |
 
 Secrets are never written to `wrangler.jsonc` or the repository. To keep dashboard-set variables across deploys use
 `npx wrangler deploy --keep-vars`.
@@ -94,7 +94,7 @@ auth gate and the signed-out attachment route all behave correctly (200 / 401), 
 
 1. **Prisma's query compiler cannot start.** The generated client compiles its WebAssembly from bytes at runtime
    (`new WebAssembly.Module(...)`), which Workers forbid (`CompileError`; `/api/health` reports `database.ok:false`). Workers need the
-   generator's `runtime = "workerd"` build (precompiled `.wasm` module). Changing the generator affects the Vercel build too, so it
+   generator's `runtime = "workerd"` build (precompiled `.wasm` module). Changing the generator affects the Node build too, so it
    needs a deliberate, separately tested change.
 2. **One Prisma client / `pg` pool shared across requests.** `src/lib/prisma.ts` keeps a process-wide singleton. A Worker may not
    reuse an I/O object (socket) created by another request; OpenNext's guidance is a **per-request client with `maxUses: 1`**, ideally
@@ -113,7 +113,7 @@ auth gate and the signed-out attachment route all behave correctly (200 / 401), 
    error and a company with no uploaded logo gets none in its emails (the fallback path already degrades to "no logo"). Uploaded logos
    already stored in the database keep working.
 
-None of these affect Vercel. They are listed so the cut-over decision is made on facts: the work needed is (1)–(4), most likely
+None of these affect the Docker/VPS deployment. They are listed so the cut-over decision is made on facts: the work needed is (1)–(4), most likely
 "Prisma `workerd` runtime + Hyperdrive + per-request client + a Workers-safe replacement for the Node proxy".
 
 ## Local commands
@@ -130,6 +130,6 @@ are git-ignored.
 ## Cut-over (separate step, needs explicit approval)
 
 Only after the blockers above are resolved and the Worker's own `*.workers.dev` URL passes a full authenticated check (sign-in, a lead,
-a quote, an attachment upload, the cron routes with the real `CRON_SECRET`): add the custom domain in Cloudflare, keep Vercel as the
-fallback, and run database migrations from the Vercel pipeline (`scripts/vercel-build.mjs` runs `prisma migrate deploy`; the Workers
-build deliberately does **not**).
+a quote, an attachment upload, the cron routes with the real `CRON_SECRET`): add the custom domain in Cloudflare, keep the VPS deployment as the
+fallback, and run database migrations from `deploy/deploy.sh --migrate` (which takes a verified backup first; the Workers
+build deliberately does **not** migrate).

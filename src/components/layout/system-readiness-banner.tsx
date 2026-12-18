@@ -27,14 +27,14 @@ export function SystemReadinessBanner({ role }: { role: string | undefined }) {
           : "The card key ring is set but is not valid (each key must be a base64-encoded 32-byte key), so a card cannot be encrypted for storage.";
     issues.push({
       title: "Customers cannot complete bookings right now",
-      detail: `${why} Every customer's "Finish Booking" is refused with a message that nothing was charged and no booking was recorded.`,
+      detail: `${why} Every customer's "Finish Booking" is refused with a message that no payment details were saved and no booking was recorded.`,
     });
   }
   if (trustedProxyMode() === "none") {
     issues.push({
       title: "Signer IP addresses are not being recorded",
       detail:
-        "No trusted proxy is configured (TRUSTED_PROXY is unset off Vercel, or explicitly \"none\"), so the customer's IP address is deliberately never read from request headers. Set TRUSTED_PROXY to describe the real proxy (docs/DEPLOYMENT.md, section 5). It also enables rate limiting on the public booking and inquiry forms.",
+        "No trusted proxy is configured (TRUSTED_PROXY is unset, or explicitly \"none\"), so the customer's IP address is deliberately never read from request headers. Set TRUSTED_PROXY to describe the real proxy (docs/DEPLOYMENT.md, section 5). It also enables rate limiting on the public booking and inquiry forms.",
     });
   }
 

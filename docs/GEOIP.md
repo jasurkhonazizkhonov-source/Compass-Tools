@@ -10,18 +10,18 @@ update the database it needs, and what it can and cannot tell you.
 
 ## 1. Why the column used to say "Location unavailable"
 
-Sign-in stored the IP (read from the trusted proxy header) but took the **location only from Vercel's edge headers**
-(`x-vercel-ip-city`, …), and only when the platform was detected as Vercel. On any other host — a VPS behind Cloudflare Tunnel, nginx,
-a load balancer — those headers do not exist, so the location columns were always empty and the page fell back to "Location
-unavailable". The IP and the location came from two different mechanisms; only the IP one worked off Vercel. Nothing was failing
-at run time; the lookup simply did not exist outside Vercel.
+Sign-in stored the IP (read from the trusted proxy header) but took the **location only from the edge's own location headers**
+(Cloudflare's `CF-IPCity`, …), and Cloudflare sends those only when its "Add visitor location headers" managed transform is on (it is off by
+default). On any other host — a VPS behind nginx, a load balancer — those headers do not exist, so the location columns were empty and the
+page fell back to "Location unavailable". The IP and the location came from two different mechanisms; only the IP one always worked.
+Nothing was failing at run time; the lookup simply did not exist.
 
 ## 2. How it works now
 
 ```
 browser → [Cloudflare / reverse proxy] → CRM → sign-in
         → getClientIp()  (trusted-proxy rules; IPv4/IPv6 validated; IPv4-mapped IPv6 → IPv4; private/internal addresses refused)
-        → location:  1. platform geo headers (Vercel), if present                      (unchanged behaviour)
+        → location:  1. edge geo headers (Cloudflare), if present                        (unchanged behaviour)
                      2. LOCAL database lookup by that trusted IP                        (new; since 2026-11-22 it also
                         COMPLETES a platform location that names only a country - section 2a)
                      3. Cloudflare's CF-IPCountry — country only — when Cloudflare is the trusted proxy   (new, fallback)
@@ -70,7 +70,7 @@ At the owner's request every record that holds an IP now also stores, **when the
 * A signed form with an IP but no location still records why.
 * **Rows written before this change have none of these values** and are not recalculated.
 
-Order of preference is unchanged: the platform's own location headers (Vercel; Cloudflare only when its "visitor location headers" transform is switched on), completed by the local database; Cloudflare's `CF-IPCountry` alone is the last fallback. With the transform off (Cloudflare's default) the local database is the primary source.
+Order of preference is unchanged: the edge's own location headers (Cloudflare, only when its "visitor location headers" transform is switched on), completed by the local database; Cloudflare's `CF-IPCountry` alone is the last fallback. With the transform off (Cloudflare's default) the local database is the primary source.
 
 **Display.** The lead and CRM-inquiry "Submission & IP Information" panels show City, Region, Country, Country Code and Time Zone **only where they exist**, now with a "Location source" line next to a location. A country-only record is shown as a country (never padded with a city). The text stays "approximate, derived from the IP address": it locates the network, not the person, and VPNs, mobile carriers, corporate gateways and IPv6 make it wrong or coarse.
 
@@ -220,7 +220,6 @@ The location is only as trustworthy as the IP, and the IP is only as trustworthy
 | `TRUSTED_PROXY` | Header believed | Meaning / what must be true |
 |---|---|---|
 | unset / `none` | none | No IP, no location. Secure default (and correct for `next dev`). |
-| `vercel` (auto on Vercel) | `x-vercel-forwarded-for`, `x-real-ip`, `x-forwarded-for` | Vercel's edge overwrites these. |
 | `cloudflare` | `cf-connecting-ip` only | Cloudflare sets this on every request it proxies, overwriting any client value. **True only if the origin cannot be reached except through Cloudflare** — with Cloudflare Tunnel that means no published/forwarded port and no other route (firewall, compose network) to the app. The application cannot verify this itself; if the origin were directly reachable, anyone could send `CF-Connecting-IP: <any address>` and choose the IP *and* the derived location. |
 | `nginx` / `generic` | `Forwarded`, first `x-forwarded-for` hop, `x-real-ip` | Your proxy must overwrite (not append to) these. |
 
@@ -290,8 +289,8 @@ stored `lastSignInLocationAt` records when that happened.
 * Accuracy radius is the database's own statement about its estimate; it is not a guarantee.
 * Memory: the whole file is read into RAM (~125 MB). First lookup after a (re)start loads it (~70 ms measured locally); later lookups
   are ~7 µs.
-* Serverless/Vercel: not applicable there (the platform headers are used and no file is needed); on a host with no writable
-  persistent storage use the platform headers or a paid API instead.
+* A host with no writable persistent storage (for example a Cloudflare Workers build) cannot hold the file: there use the edge's location
+  headers or a paid API instead.
 * Logs: at most one warning per cause (bad file, stale database); the message never contains an address.
 
 ## 8. Production installation: pre-checks, record and what blocks it (2026-11-24)

@@ -24,7 +24,7 @@ Evidence legend: **[S]** source inspection, **[X]** executed today, **[H]** live
 
 **Why 3000 was not started.** The original CRM's `.env` holds a non-loopback database URL, and `src/instrumentation.ts` starts a 60-second poller at server boot (`processDueTaskNotifications`) that queries the database and can create notifications/emails. Starting it would run background work against a non-loopback database, which your rules forbid for testing. Nothing was started, so nothing needs cleanup. If you want the original CRM served for visual comparison, that needs a decision on its database variable first.
 
-Independence of the updated CRM: 864 source files, 1,819 relative and 2,413 `@/` imports, **0 resolve outside the project**; the only unresolved import is inside the generated Prisma client (`src/generated/prisma/internal/prismaNamespace.ts → ./generated/prisma/client`, also true of the generated code in the other projects); it references the website only in one comment (`scripts/vercel-build.mjs:21`); it has its own `node_modules`, `.next`, `package.json`/lockfile and launch config. The website imports nothing from it.
+Independence of the updated CRM: 864 source files, 1,819 relative and 2,413 `@/` imports, **0 resolve outside the project**; the only unresolved import is inside the generated Prisma client (`src/generated/prisma/internal/prismaNamespace.ts → ./generated/prisma/client`, also true of the generated code in the other projects); it references the website only in one comment (in the since-removed hosted-platform build script); it has its own `node_modules`, `.next`, `package.json`/lockfile and launch config. The website imports nothing from it.
 
 **Action not completed:** stopping this server (to free memory) was denied by the permission classifier and was not retried another way; the server stays running on 3001.
 
@@ -151,7 +151,7 @@ The CRM contains the areas you listed: leads (list/detail), contacts (+ bulk imp
 | `tsc --noEmit` | exit 0, **0 errors** (24 s) |
 | ESLint | **863 files, 0 errors, 0 warnings** (73 s) |
 | `npm audit` | 70 vulnerabilities (2 critical, 22 high, 45 moderate, 1 low); production-only 61 (2/21/37/1); lockfile unchanged |
-| Skipped = not passed | 569 tests / 28 files: 25 database-backed `__integration__` files, `scripts/__integration__/vercel-build.integration.test.ts` (5), `src/__tests__/deploy-image-version.test.ts` (15) and a few environment-gated cases; reasons are the missing disposable database and deploy-environment inputs |
+| Skipped = not passed | 569 tests / 28 files: 25 database-backed `__integration__` files, the removed hosted-platform build integration test (5), `src/__tests__/deploy-image-version.test.ts` (15) and a few environment-gated cases; reasons are the missing disposable database and deploy-environment inputs |
 | Not run | production build, browser tests of the CRM, authenticated UI, live website-to-CRM contract tests, any database-backed test, original CRM tests (reference only; its `.env` points at a non-loopback database) |
 
 No flaky test was observed in the CRM run (single pass; flakiness over repeats was not measured).

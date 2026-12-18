@@ -14,7 +14,7 @@ dependency that is already trusted, and it is not a substitute for escaping outp
 | **Nonce policy** (per request) | every signed-in CRM page, `/quote/*` (card entry), `/`, `/access-denied` | `'self' 'nonce-…' 'strict-dynamic'` — **no `'unsafe-inline'`, no `'unsafe-eval'`** in production | `'self' 'nonce-…'` + the hash of sonner's stylesheet | `'unsafe-inline'` |
 | **Nonce policy, sign-in page** | `/login` | same as above | `'self' 'nonce-…'` + sonner hash + `https://accounts.google.com` - **no `'unsafe-inline'`** (since 2026-11-25) | `'unsafe-inline'` |
 | **Hash policy** (static pages, written after the build) | the 13 pre-rendered marketing pages (`/about`, `/contact`, `/features/*`, `/privacy`, `/security`, `/terms`) | `'self'` + the SHA-256 of each of that page's inline scripts + Google - **no `'unsafe-inline'`** (`scripts/static-page-csp.mjs`) | `'self'` + sonner hash + Google | `'unsafe-inline'` |
-| **Base policy** | everything else: API routes, error pages, and the marketing pages when the post-build step could not run (Cloudflare/Vercel builds) | `'self' 'unsafe-inline' https://accounts.google.com` (**exception 1**) | `'self'` + sonner hash + Google | `'unsafe-inline'` |
+| **Base policy** | everything else: API routes, error pages, and the marketing pages when the post-build step could not run (the Cloudflare Workers build) | `'self' 'unsafe-inline' https://accounts.google.com` (**exception 1**) | `'self'` + sonner hash + Google | `'unsafe-inline'` |
 
 Everything else is the same in both: `default-src 'self'`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`,
 `img-src 'self' data: https:`, `connect-src 'self'` + Google, `frame-src https://accounts.google.com`. No wildcards, no payment provider, no analytics host.
@@ -47,7 +47,7 @@ Everything else is the same in both: `default-src 'self'`, `frame-ancestors 'non
 
 ## Remaining exceptions (each one is deliberate)
 
-1. **Scripts on routes the build cannot hash: `'unsafe-inline'`** - API routes, error pages, and the marketing pages on a Cloudflare or Vercel build (which do not run the post-build step).
+1. **Scripts on routes the build cannot hash: `'unsafe-inline'`** - API routes, error pages, and the marketing pages on a Cloudflare Workers build (which does not run the post-build step).
    The 13 pre-rendered marketing pages **no longer need it** (2026-11-25): Next.js writes its hydration data into inline `<script>` elements (`self.__next_f.push(...)`, the theme
    bootstrap), which cannot carry a per-request nonce on a page built at deploy time - but the HTML of a static page does not change between requests, so each inline script is
    allowed by its **SHA-256** instead. `scripts/static-page-csp.mjs` (run by `npm run build` after `next build`) hashes every executable inline script of every pre-rendered

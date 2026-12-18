@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 // The address given to a customer for one quote. Default: the CRM's own /quote/<token> (old links keep working either way). PUBLIC_QUOTE_BASE_URL may move only the
 // prefix (the approved one is https://businessflights.travel/quote, singular, the same /quote/<token> path as the CRM) once routing exists; the token is never changed, and an unusable value falls back, never to a broken link.
 
-const KEYS = ["APP_BASE_URL", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL", "PUBLIC_QUOTE_BASE_URL"] as const;
+const KEYS = ["APP_BASE_URL", "PUBLIC_QUOTE_BASE_URL"] as const;
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
@@ -18,6 +18,23 @@ afterEach(() => {
     else process.env[k] = saved[k];
   }
   vi.restoreAllMocks();
+});
+
+describe("buildQuoteOpenPixelUrl", () => {
+  it("is on the CRM's own origin by default and on the public quote origin when one is configured, with the token unchanged", async () => {
+    const { buildQuoteOpenPixelUrl } = await import("../company-config");
+    expect(buildQuoteOpenPixelUrl("tok123")).toBe("https://crm.example.test/api/track/quote-open/tok123");
+    process.env.PUBLIC_QUOTE_BASE_URL = "https://businessflights.travel/quote";
+    vi.resetModules();
+    const again = await import("../company-config");
+    expect(again.buildQuoteOpenPixelUrl("A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6")).toBe("https://businessflights.travel/api/track/quote-open/A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6");
+  });
+
+  it("falls back to the CRM's origin when the configured address is unusable, never to a plain-http or credentialed address", async () => {
+    process.env.PUBLIC_QUOTE_BASE_URL = "https://user:pw@businessflights.travel/quote";
+    const { buildQuoteOpenPixelUrl } = await import("../company-config");
+    expect(buildQuoteOpenPixelUrl("tok")).toBe("https://crm.example.test/api/track/quote-open/tok");
+  });
 });
 
 describe("buildPublicQuoteUrl", () => {
@@ -118,7 +135,9 @@ describe("quote link call sites", async () => {
     expect(offenders).toEqual([]);
   });
 
-  it("the tracking pixel stays on the CRM's own address (it must work whatever the website forwards) and is the only /api/track link", () => {
-    expect(read("server/actions/quotes.ts")).toMatch(/\$\{baseUrl\}\/api\/track\/quote-open\/\$\{quote\.secureToken\}/);
+  it("the e-mail's opened-pixel is built by the central builder, on the same origin as the quote link", () => {
+    const source = read("server/actions/quotes.ts");
+    expect(source).toMatch(/buildQuoteOpenPixelUrl\(quote\.secureToken\)/);
+    expect(source).not.toMatch(/api\/track\/quote-open/); // no second, hand-written pixel address
   });
 });

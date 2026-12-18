@@ -44,7 +44,7 @@ Detailed in the four task reports: `CRM_GMAIL_CONNECTION_AND_SEQUENCE_ENROLLMENT
 
 | Finding | Now |
 | --- | --- |
-| Scheduler for `/api/cron/sequences` | Resolved in code (poller); proof requires a deployment. Vercel would still need an external caller. |
+| Scheduler for `/api/cron/sequences` | Resolved in code (poller); proof requires a deployment. A serverless platform would still need an external caller. |
 | 1,099 database tests unverified | **Still open.** The new Gmail/delivery behaviour is verified only against mocks. |
 | Disposable-database guard | Unchanged; B-12 (Docker-hosted CI database vs loopback requirement) remains an owner decision. |
 | New migration `20261115000100_account_contact_detail_edit_permission` (contact phone/email permission) | **Still never run against PostgreSQL**; rehearse on a disposable database before any deploy. Default `true` preserves current abilities (owner decision). |

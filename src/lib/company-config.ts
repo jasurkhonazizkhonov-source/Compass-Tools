@@ -52,16 +52,14 @@ function isLoopbackHost(origin: string): boolean {
 // Resolves the app's own base URL for building absolute links/images (email
 // content has no "current page" to resolve a relative URL against, so this
 // must never be relative). Prefers an explicitly configured APP_BASE_URL,
-// then falls back to Vercel's auto-provided deployment URLs so production
-// emails work correctly without requiring APP_BASE_URL to be set manually
-// per environment — VERCEL_PROJECT_PRODUCTION_URL/VERCEL_URL are injected
-// by Vercel automatically and never include a protocol prefix.
+// then falls back to http://localhost:3000 (with a loud production warning),
+// so APP_BASE_URL must be set to this deployment's real https:// origin.
 // Exported so every customer-facing link (quote emails, booking emails,
 // tracking pixels — see src/server/actions/quotes.ts and booking.ts) shares
 // this one resolution chain instead of each hardcoding its own fallback,
 // which is exactly how a customer-facing link previously ended up starting
 // with http:// in a misconfigured environment: a duplicated, less-complete
-// fallback that skipped the Vercel-aware branches below.
+// fallback that skipped the https upgrade and the warnings below.
 export function resolveBaseUrl(): string {
   // Pass 36 — strips a trailing slash: every caller (getGmailRedirectUri(),
   // absoluteUrl(), and any future one) appends its own leading-slash path
@@ -77,9 +75,9 @@ export function resolveBaseUrl(): string {
     const explicit = process.env.APP_BASE_URL.trim().replace(/\/+$/, "");
     // Real diagnosability gap found and fixed: the production warning below
     // only fires when NOTHING is set — but APP_BASE_URL takes priority over
-    // both Vercel URL vars, so the far likelier misconfiguration (copying
+    // everything else, so the far likelier misconfiguration (copying
     // this repo's own .env, which contains APP_BASE_URL="http://localhost:3000",
-    // wholesale into the Vercel dashboard) was accepted in silence. That
+    // wholesale into the production environment) was accepted in silence. That
     // single value poisons everything derived from it: getGmailRedirectUri()
     // hands Google a localhost redirect_uri, so "Connect Gmail" either fails
     // with redirect_uri_mismatch or — worse, if localhost is also registered
@@ -100,18 +98,15 @@ export function resolveBaseUrl(): string {
     }
     return explicit;
   }
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
-  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
   if (process.env.NODE_ENV === "production") {
-    // Every real deployment target this app supports (an explicit
-    // APP_BASE_URL, or Vercel's auto-injected URL vars) is covered above —
-    // reaching this branch in production means neither is set, so every
+    // Every real deployment sets an explicit APP_BASE_URL, which is handled
+    // above — reaching this branch in production means it is not set, so every
     // customer-facing link is about to be built as http://localhost:3000,
     // unreachable by any real customer/mail client. Surfaced loudly rather
     // than silently degrading, since this is exactly the misconfiguration
     // that produces "insecure connection" warnings on the booking page.
     console.warn(
-      "resolveBaseUrl(): NODE_ENV=production but neither APP_BASE_URL nor a Vercel URL env var is set — falling back to http://localhost:3000. Customer-facing links will be broken/insecure. Set APP_BASE_URL to this deployment's real https:// URL."
+      "resolveBaseUrl(): NODE_ENV=production but APP_BASE_URL is not set — falling back to http://localhost:3000. Customer-facing links will be broken/insecure. Set APP_BASE_URL to this deployment's real https:// URL."
     );
   }
   return "http://localhost:3000";
@@ -123,8 +118,8 @@ export function resolveBaseUrl(): string {
  *   PUBLIC_QUOTE_BASE_URL unset (the default)  ->  `<APP_BASE_URL>/quote`   (the CRM's own address, which every link ever sent already uses)
  *   PUBLIC_QUOTE_BASE_URL="https://example.com/quotes"  ->  that address: a link is that address, a slash and the token.
  *
- * Only the link handed to the customer (e-mails and the "Copy Quote Link" button) uses it. The CRM's own pages, its sign-in, the Gmail callback, the tracking pixel and
- * every old link keep the CRM address, and the old `/quote/<token>` pages keep working whatever this is set to. The value must stay UNSET until the public address
+ * Only the link handed to the customer (e-mails and the "Copy Quote Link" button) and the e-mail's opened-pixel (same origin as that link) use it. The CRM's own pages,
+ * its sign-in, the Gmail callback and every old link keep the CRM address, and the old `/quote/<token>` pages keep working whatever this is set to. The value must stay UNSET until the public address
  * really reaches the CRM's quote pages (see docs/PUBLIC_QUOTE_URL.md): a link that points at an address that does not serve the quote is a broken link in a customer's inbox.
  *
  * Accepted: an https:// address (http:// only outside production) with no credentials, query or fragment. Anything else is ignored, loudly, and the default is used.
@@ -150,6 +145,15 @@ export function resolvePublicQuoteBaseUrl(): string {
 /** The link to give a customer for one quote. The token is the quote's existing secure token, unchanged. */
 export function buildPublicQuoteUrl(token: string): string {
   return `${resolvePublicQuoteBaseUrl()}/${encodeURIComponent(token)}`;
+}
+
+/**
+ * The address of the "customer opened the e-mail" pixel for one quote. It is on the SAME origin as the quote link the customer was given (the public address when
+ * PUBLIC_QUOTE_BASE_URL is set, the CRM's own address otherwise), so a customer's e-mail never loads an image from a second, unrelated company domain. That origin must
+ * therefore forward `/api/track/*` to the CRM exactly as it forwards `/quote/*` (docs/PUBLIC_QUOTE_URL.md).
+ */
+export function buildQuoteOpenPixelUrl(token: string): string {
+  return `${new URL(resolvePublicQuoteBaseUrl()).origin}/api/track/quote-open/${encodeURIComponent(token)}`;
 }
 
 export function absoluteUrl(path: string): string {

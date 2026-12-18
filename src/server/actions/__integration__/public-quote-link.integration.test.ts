@@ -150,7 +150,9 @@ describe.skipIf(!enabled)("the customer's quote link - real PostgreSQL", () => {
     const html = String((sendEmail.mock.calls[0] as unknown as [{ html: string }])[0].html);
     expect(html).toContain(`href="https://businessflights.travel/quote/${quote.secureToken}"`);
     expect(html).not.toMatch(/https?:\/\/[^"' ]*\/quotes\//);
-    expect(html).toContain(`src="https://compass-tools.com/api/track/quote-open/${quote.secureToken}"`);
+    // the opened-pixel is on the same public origin as the link, so the e-mail loads nothing from a second company domain
+    expect(html).toContain(`src="https://businessflights.travel/api/track/quote-open/${quote.secureToken}"`);
+    expect(html).not.toContain("compass-tools.com/api/track");
     expect(html).not.toMatch(/(href|src)="http:\/\//); // every link and image in the e-mail is https (the only "http://" is the XML namespace in the document header)
   });
 
@@ -195,7 +197,8 @@ describe.skipIf(!enabled)("the customer's quote link - real PostgreSQL", () => {
     for (const name of ["quote", "book", "confirmation"] as const) {
       const out = (await page(name, token)) as { type: { name: string }; props: { data: Record<string, unknown> } };
       expect(out.type.name, name).toBe("ExpiredQuoteNotice");
-      expect(Object.keys(out.props.data).sort()).toEqual(["agent", "companyName", "companyPhone", "logoUrl"]);
+      expect(Object.keys(out.props.data).sort()).toEqual(["agent", "companyName", "companyPhone", "hasBooking", "logoUrl"]);
+      expect(out.props.data.hasBooking).toBe(false); // a flag only: nothing of a booking is read
       expect(Object.keys(out.props.data.agent as object).sort()).toEqual(["email", "fullName", "phone"]);
       const text = JSON.stringify(out.props.data);
       for (const secret of [quote.quoteNumber, "Casey", "500", token, quote.id, quote.contactId]) expect(text, `${name}: ${secret}`).not.toContain(secret);

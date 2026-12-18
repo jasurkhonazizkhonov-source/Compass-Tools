@@ -56,8 +56,8 @@ const mail = (n: string) => `${n.toLowerCase()}-${TAG}@example.test`;
 const HOUR = 60 * 60 * 1000;
 const COOKIE = "compass_dev_account";
 
-const PC_HEADERS = { "x-vercel-forwarded-for": "203.0.113.9", "x-vercel-ip-city": "Frankfurt", "x-vercel-ip-country": "DE", "x-vercel-ip-country-region": "HE", "x-vercel-ip-timezone": "Europe/Berlin" };
-const PHONE_HEADERS = { "x-vercel-forwarded-for": "198.51.100.44", "x-vercel-ip-city": "Toronto", "x-vercel-ip-country": "CA", "x-vercel-ip-country-region": "ON", "x-vercel-ip-timezone": "America/Toronto" };
+const PC_HEADERS = { "cf-connecting-ip": "203.0.113.9", "cf-ipcity": "Frankfurt", "cf-ipcountry": "DE", "cf-region-code": "HE", "cf-timezone": "Europe/Berlin" };
+const PHONE_HEADERS = { "cf-connecting-ip": "198.51.100.44", "cf-ipcity": "Toronto", "cf-ipcountry": "CA", "cf-region-code": "ON", "cf-timezone": "America/Toronto" };
 
 describe.skipIf(!enabled)("session lifecycle — real PostgreSQL", () => {
   let prisma: typeof import("@/lib/prisma").prisma;
@@ -102,7 +102,7 @@ describe.skipIf(!enabled)("session lifecycle — real PostgreSQL", () => {
   };
 
   beforeAll(async () => {
-    process.env.TRUSTED_PROXY = "vercel";
+    process.env.TRUSTED_PROXY = "cloudflare";
     ({ prisma } = await import("@/lib/prisma"));
     ({ establishSession } = await import("@/server/auth/establish-session"));
     ({ getCurrentAccount } = await import("@/lib/dev-session"));
@@ -127,7 +127,7 @@ describe.skipIf(!enabled)("session lifecycle — real PostgreSQL", () => {
     requestHeaders = new Headers(PC_HEADERS);
     issuedTokens.length = 0;
     jar.clear();
-    process.env.TRUSTED_PROXY = "vercel";
+    process.env.TRUSTED_PROXY = "cloudflare";
     // a clean slate for the accounts under test
     await prisma.$executeRaw`UPDATE "Account" SET "activeSessionId" = NULL, "sessionCreatedAt" = NULL, "lastSignInAt" = NULL, "lastSignInIp" = NULL, "lastSignInCity" = NULL, "lastSignInRegion" = NULL, "lastSignInCountry" = NULL, "lastSignInCountryCode" = NULL, "lastSignInTimeZone" = NULL, "lastSignInLocationSource" = NULL, "lastSignInLocationAt" = NULL WHERE "id" = ANY(${accountIds})`;
     await prisma.revokedSession.deleteMany({ where: { accountId: { in: accountIds } } });
@@ -164,7 +164,7 @@ describe.skipIf(!enabled)("session lifecycle — real PostgreSQL", () => {
     });
 
     it("an IP with no geo headers is stored with no location (never fabricated); the Users query gives the neutral null", async () => {
-      await signInAs(agentId, { "x-vercel-forwarded-for": "203.0.113.50" });
+      await signInAs(agentId, { "cf-connecting-ip": "203.0.113.50" });
       const r = await raw(agentId);
       expect(r.lastSignInIp).toBe("203.0.113.50");
       expect([r.lastSignInCity, r.lastSignInRegion, r.lastSignInCountry, r.lastSignInCountryCode]).toEqual([null, null, null, null]);
@@ -174,7 +174,7 @@ describe.skipIf(!enabled)("session lifecycle — real PostgreSQL", () => {
 
     it("the newest sign-in REPLACES the older metadata completely (including a location that is no longer known)", async () => {
       await signInAs(agentId, PC_HEADERS);
-      await signInAs(agentId, { "x-vercel-forwarded-for": "198.51.100.44" }); // new device, no geo
+      await signInAs(agentId, { "cf-connecting-ip": "198.51.100.44" }); // new device, no geo
       const r = await raw(agentId);
       expect(r.lastSignInIp).toBe("198.51.100.44");
       expect([r.lastSignInCity, r.lastSignInRegion, r.lastSignInCountry, r.lastSignInCountryCode, r.lastSignInTimeZone]).toEqual([null, null, null, null, null]);
@@ -373,7 +373,7 @@ describe.skipIf(!enabled)("session lifecycle — real PostgreSQL", () => {
       const N = 8;
       const results = await Promise.all(
         Array.from({ length: N }, async (_, i) => {
-          const h = new Headers({ "x-vercel-forwarded-for": `203.0.113.${100 + i}` });
+          const h = new Headers({ "cf-connecting-ip": `203.0.113.${100 + i}` });
           const before = issuedTokens.length;
           await establishSession(agentId, h);
           return before;

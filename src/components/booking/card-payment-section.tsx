@@ -183,12 +183,12 @@ export function CardPaymentSection({
       </div>
       {fixedAmount !== undefined ? (
         <div className="flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2">
-          <span className="text-sm text-muted-foreground">Amount charged</span>
+          <span className="text-sm text-muted-foreground">Amount you authorize</span>
           <span className="text-sm font-semibold tabular-nums">{formatMoney(fixedAmount, currency)}</span>
         </div>
       ) : (
         <div className="space-y-1.5">
-          <Label>Amount to Charge ({currency}) *</Label>
+          <Label>Amount you authorize ({currency}) *</Label>
           <Input
             value={value.amount}
             onChange={(e) => onChange({ ...value, amount: e.target.value.replace(/[^0-9.]/g, "") })}

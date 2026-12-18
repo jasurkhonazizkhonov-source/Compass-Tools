@@ -95,6 +95,7 @@ export function CompanyLogoPanel({
         <input
           ref={fileInputRef}
           type="file"
+          aria-label="Choose a company logo file"
           accept="image/png,image/jpeg,image/webp,image/gif"
           className="hidden"
           onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}

@@ -323,3 +323,40 @@ describe("SubscriberList — bulk-delete confirmation accessibility (Pass 8 §4)
     expect(screen.queryByText(/matching selected/i)).not.toBeInTheDocument();
   });
 });
+
+describe("SubscriberList: how each address arrived (marketing consent)", () => {
+  const row = (id: string, consentBasis: "CUSTOMER_OPT_IN" | "STAFF_ATTESTED" | "STAFF_ENTERED" | "LEGACY_UNVERIFIED", extra: Record<string, unknown> = {}) => ({
+    ...subscriber({ id, email: `${id}@example.com` }),
+    consentBasis,
+    ...extra,
+  });
+
+  it("shows, per row, whether marketing e-mail reaches the address and who recorded the agreement and when", () => {
+    const rows = [
+      row("signup", "CUSTOMER_OPT_IN", { consentRecordedAt: new Date(2026, 2, 3) }),
+      row("attested", "STAFF_ATTESTED", { consentRecordedAt: new Date(2026, 5, 9), consentRecordedByName: "Alex Agent" }),
+      row("typed", "STAFF_ENTERED"),
+      row("legacy", "LEGACY_UNVERIFIED"),
+    ];
+    render(<SubscriberList subscribers={rows} counts={COUNTS} statusParam="all" filteredTotal={4} />);
+    const cells = screen.getAllByTestId("consent-cell").map((c) => c.textContent);
+    expect(cells[0]).toContain("Signed up");
+    expect(cells[0]).toContain("Mar 3, 2026");
+    expect(cells[1]).toContain("Staff recorded");
+    expect(cells[1]).toContain("Alex Agent");
+    expect(cells[1]).toContain("Jun 9, 2026");
+    expect(cells[2]).toContain("No agreement recorded");
+    expect(cells[3]).toContain("Origin unknown");
+    expect(cells[3]).not.toContain("still sent");
+  });
+
+  it("says plainly when the business has chosen to keep sending to older records with no recorded origin", () => {
+    render(<SubscriberList subscribers={[row("legacy", "LEGACY_UNVERIFIED")]} counts={COUNTS} statusParam="all" filteredTotal={1} excludeUnverified={false} />);
+    expect(screen.getByTestId("consent-cell").textContent).toContain("Origin unknown (still sent)");
+  });
+
+  it("a row that carries no consent information at all is shown as unknown, never as agreed", () => {
+    render(<SubscriberList subscribers={[subscriber()]} counts={COUNTS} statusParam="all" filteredTotal={1} />);
+    expect(screen.getByTestId("consent-cell").textContent).not.toMatch(/Signed up|Staff recorded/);
+  });
+});

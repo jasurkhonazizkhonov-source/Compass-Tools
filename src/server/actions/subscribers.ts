@@ -229,9 +229,20 @@ export async function createBulkSubscribers(rawText: string, attestedConsent: bo
   if (toCreate.length > 0) {
     await prisma.subscriber.createMany({ data: toCreate, skipDuplicates: true }); // an address added meanwhile is left as it is
   }
+  // An address already ACTIVE whose agreement was never recorded (typed by staff, or an older record): the Administrator's statement above covers it, so the evidence is completed on that
+  // row (who, when, the exact words) and nothing else about it changes. An unsubscribed or suppressed row is never touched.
+  const alreadyActive = results.filter((r) => r.outcome === "already_subscribed").map((r) => r.email);
+  let qualified = 0;
+  if (alreadyActive.length > 0) {
+    const done = await prisma.subscriber.updateMany({
+      where: { companyId: admin.companyId, email: { in: alreadyActive, mode: "insensitive" }, status: "SUBSCRIBED", consentBasis: { in: ["STAFF_ENTERED", "LEGACY_UNVERIFIED"] } },
+      data: { consentBasis: "STAFF_ATTESTED", consentRecordedAt: recordedAt, consentRecordedById: admin.id, consentWording: SUBSCRIBE_IMPORT_LABEL },
+    });
+    qualified = done.count;
+  }
 
   revalidatePath("/subscriptions");
-  return { created: toCreate.length, results };
+  return { created: toCreate.length, qualified, results };
 }
 
 const respondSchema = z.object({

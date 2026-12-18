@@ -31,11 +31,10 @@ export function hasReplyDetectionScope(scopes: readonly string[]): boolean {
 
 export function getGmailRedirectUri(): string {
   // Shares the same base-URL resolution every customer-facing link already
-  // uses (APP_BASE_URL, then Vercel's auto-injected URL, then a loud
-  // production warning before falling back to localhost) — this used to be
-  // its own bare `APP_BASE_URL || "http://localhost:3000"`, which had no
-  // Vercel-aware fallback and no warning: a production deployment that
-  // relies on Vercel's auto-injected URL (real APP_BASE_URL never set)
+  // uses (APP_BASE_URL, with a loud production warning before falling
+  // back to localhost) — this used to be its own bare
+  // `APP_BASE_URL || "http://localhost:3000"`, which had no warning: a
+  // production deployment whose APP_BASE_URL was never set
   // would register this redirect_uri as localhost with Google, silently
   // breaking "Connect Gmail" for every user with no server-side error to
   // find, since the browser is the one that fails to reach it, not this

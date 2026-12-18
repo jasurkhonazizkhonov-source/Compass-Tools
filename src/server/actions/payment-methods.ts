@@ -392,6 +392,13 @@ export async function updatePaymentMethodWorkflowStatus(input: z.infer<typeof up
     throw new Error("This payment method is not on file for this booking");
   }
 
+  // A payment already recorded as received is not walked back by a status click: FAILED, PENDING and AUTHORIZED all mean "money not (yet) received", which the recorded history contradicts.
+  // Voiding the card (CANCELLED) and CONFIRMED stay possible, and every recorded payment attempt stays in the history either way. Same rule as confirmPaymentReceived applies to a later FAILED attempt.
+  if (data.workflowStatus === "FAILED" || data.workflowStatus === "PENDING" || data.workflowStatus === "AUTHORIZED") {
+    const received = await prisma.paymentCharge.count({ where: { paymentMethodId: paymentMethod.id, status: "SUCCEEDED" } });
+    if (received > 0) throw new Error("A successful payment is already recorded on this card, so its status cannot be set back to " + data.workflowStatus.toLowerCase() + ". Cancel the payment method instead if it was voided.");
+  }
+
   // Only a real change is written: a repeated click or retry finds the card already in that state and records no second transition.
   const changed = await prisma.paymentMethod.updateMany({
     where: { id: paymentMethod.id, workflowStatus: { not: data.workflowStatus } },

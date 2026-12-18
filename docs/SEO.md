@@ -12,7 +12,7 @@ indexable and are never described in metadata, structured data or the sitemap.
 | JSON-LD builders | `siteJsonLd`, `softwareJsonLd`, `pageJsonLd`, `breadcrumbJsonLd`, `serializeJsonLd` in `seo.ts`; rendered with `src/components/marketing/json-ld.tsx` |
 | Sitemap | `src/app/sitemap.ts` → `/sitemap.xml` |
 | robots.txt | `src/app/robots.ts` → `/robots.txt`; private prefixes in `src/lib/marketing/crawl-rules.ts` |
-| Origin used in canonicals / sitemap / JSON-LD | `resolveBaseUrl()` in `src/lib/company-config.ts` (`APP_BASE_URL` → `VERCEL_PROJECT_PRODUCTION_URL` → `VERCEL_URL` → `http://localhost:3000`) |
+| Origin used in canonicals / sitemap / JSON-LD | `resolveBaseUrl()` in `src/lib/company-config.ts` (`APP_BASE_URL` → `http://localhost:3000` with a production warning; a plain `http://` public host is upgraded to https) |
 | Regression tests | `src/app/__tests__/seo.test.ts`, `src/app/__tests__/sitemap.test.ts`, `src/app/__tests__/feature-pages.test.ts`, `src/lib/__tests__/canonical-host.test.ts` |
 
 ## Canonical / indexability strategy
@@ -21,7 +21,7 @@ indexable and are never described in metadata, structured data or the sitemap.
   to the production HTTPS origin while preview and local builds canonicalise to their own origin — nothing is hardcoded.
 * No trailing slash on any canonical; the home page is the bare origin (`https://host`), and the sitemap uses exactly that form. No query-string
   variants are ever canonical.
-* Statically rendered pages bake the origin in **at build time**, so a build must run with `APP_BASE_URL` (or Vercel's production URL variables)
+* Statically rendered pages bake the origin in **at build time**, so a build must run with `APP_BASE_URL`
   set; a local build without it canonicalises to `http://localhost:3000`.
 * Open Graph / Twitter: every public page uses the product's own 1200×630 brand card, served at `/brand-card.png` (generated from the compass mark
   and brand colours by `src/lib/marketing/og-card.tsx`). **Never use `public/logo.png` for public SEO**: that file is the default travel agency's
@@ -30,7 +30,7 @@ indexable and are never described in metadata, structured data or the sitemap.
   sets `url`, `siteName`, `locale`, `type` and the image itself; `/login` declares text-only Open Graph so it never inherits the root default.
 * Public pages: `index, follow`. `/login`: `noindex, follow` — it stays crawlable (not in robots.txt) so crawlers can read the directive, and
   it is absent from the sitemap.
-* Preview deployments (`VERCEL_ENV=preview`): `robots.txt` is `Disallow: /` with no sitemap.
+* `robots.txt` always advertises the configured https origin's sitemap; non-public hosts (localhost, `*.workers.dev`, `.test`) are never given a canonical/redirect rule (`src/lib/canonical-host.ts`).
 
 ## One preferred host (and why Search Console lists the other spellings)
 

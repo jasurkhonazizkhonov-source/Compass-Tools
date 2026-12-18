@@ -45,7 +45,7 @@ describe("prisma client lazy initialization (Pass 35)", () => {
     await expect(import("../prisma")).resolves.toBeDefined();
   });
 
-  it("importing the module never throws when DATABASE_URL is an empty string — the exact reproduced Vercel failure", async () => {
+  it("importing the module never throws when DATABASE_URL is an empty string — the exact reproduced production failure", async () => {
     process.env.DATABASE_URL = "";
     await expect(import("../prisma")).resolves.toBeDefined();
   });

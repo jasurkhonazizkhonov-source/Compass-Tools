@@ -10,14 +10,14 @@ Date: 2026-11-15. Scope: `compass-tools-updated`. Production, the VPS, its sched
 
 | Mechanism | Does it send sequence steps? |
 | --- | --- |
-| `/api/cron/sequences` route | Yes when called (Bearer `CRON_SECRET`; refuses when unset in production). **Nothing called it** on the VPS (`compose.yaml`, `deploy/*`, systemd units, CI) or on Vercel (`vercel.json` lists only `/api/cron/tasks`). |
+| `/api/cron/sequences` route | Yes when called (Bearer `CRON_SECRET`; refuses when unset in production). **Nothing called it** on the VPS (`compose.yaml`, `deploy/*`, systemd units, CI) or on a serverless host (the removed cron configuration listed only `/api/cron/tasks`). |
 | In-process poller (`src/instrumentation.ts`) | Before: only `runDueTaskNotifications`. **Now: both jobs, every 60 s.** |
 | `deploy/run-daily-maintenance.sh` + timer | Calls `/api/cron/tasks` daily; not sequences (unchanged, and not needed). |
 | "Process Due Steps" button | Removed from the UI (a manual, unreliable step). |
 
 **Resolution (no second scheduler introduced):** the existing poller, which the self-hosted deployment already depends on (Docker `node server.js` runs `register()`; on by default), now also calls `drainDueSequenceSteps()` on every tick. A new optional external trigger (`deploy/run-sequence-sweep.sh` + `deploy/systemd/compass-tools-sequences.{service,timer}`) is provided **but not installed or enabled by anything**; it is only needed as a redundant trigger or if the poller is switched off.
 
-**Answer to "will automatic sending run in production without manual processing?"** On the self-hosted Docker/VPS deployment: **yes in design**, as soon as this code is deployed with `DISABLE_IN_PROCESS_POLLER` unset (the default) - the server process itself sends due steps every minute. This is **not proven in production**: no deployment was made, Docker was not built, no database was available. On Vercel (serverless) it would **not** run unless a scheduler calls `/api/cron/sequences` once a minute (Vercel Hobby cron is once a day at best).
+**Answer to "will automatic sending run in production without manual processing?"** On the self-hosted Docker/VPS deployment: **yes in design**, as soon as this code is deployed with `DISABLE_IN_PROCESS_POLLER` unset (the default) - the server process itself sends due steps every minute. This is **not proven in production**: no deployment was made, Docker was not built, no database was available. On a serverless platform it would **not** run unless a scheduler calls `/api/cron/sequences` once a minute (a free serverless cron is typically once a day at best).
 
 ## 2. Behaviour of the scheduler (verified by tests)
 
@@ -46,7 +46,7 @@ Date: 2026-11-15. Scope: `compass-tools-updated`. Production, the VPS, its sched
 3. **Unenroll versus an email already in flight.** Unenroll is a conditional update; the worker re-checks `ACTIVE` immediately before the provider call. Nothing can send **after the unenroll has committed**, except an email that had already been handed to Gmail when it committed - that email cannot be recalled. Closing that window entirely would require holding a database lock across the external call.
 4. **No send-rate limit.** Sequence sends are sequential (about one per provider round trip); there is no per-agent daily cap. Gmail's own limits apply and produce a temporary failure that is retried with backoff.
 5. **Real database behaviour is unverified**: advisory locks, the conditional-update claim and transaction timeouts were exercised only against an in-memory fake.
-6. **Vercel**: not a supported place for automatic sequences without an external once-a-minute caller.
+6. **A serverless platform**: not a supported place for automatic sequences without an external once-a-minute caller.
 
 ## 5. Proposed production configuration (NOT applied)
 

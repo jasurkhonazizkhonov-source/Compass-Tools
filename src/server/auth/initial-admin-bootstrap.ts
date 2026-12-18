@@ -5,8 +5,8 @@
 // describes (creating an Account normally requires already being a
 // signed-in Admin, which is impossible on a database with zero accounts) —
 // this is the in-app alternative to running that CLI script by hand
-// against production, which Vercel's serverless environment has no shell
-// access to do.
+// against production, which an operator without a shell on the
+// server cannot do.
 //
 // INITIAL_ADMIN_EMAIL is intentionally NOT a standing privilege-escalation
 // mechanism: it is only ever consulted while prisma.account.count() === 0.

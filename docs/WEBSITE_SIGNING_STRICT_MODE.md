@@ -16,7 +16,7 @@ creates one (`src/server/website-signing-policy.ts`).
 | secret missing or shorter than 32 characters | **every request refused, `503`**; startup logs it, System Health is **Critical** | **refused** |
 
 Outside production (`next dev`, tests) signatures are required only when `WEBSITE_SIGNATURE_REQUIRED=true`; with that switch and no usable secret the routes also
-answer `503`. "Production" means `NODE_ENV=production`, `APP_ENV=production` or a Vercel production/preview deployment (`src/lib/env.ts`), so a local `next start`
+answer `503`. "Production" means `NODE_ENV=production`, or `APP_ENV=production` (`src/lib/env.ts`), so a local `next start`
 is production too.
 
 The guarded routes:

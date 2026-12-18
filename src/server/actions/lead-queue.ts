@@ -443,7 +443,7 @@ export async function skipLeadOffer(leadId: string) {
 
 /**
  * Lazy, reactive expiry sweep — there's no reliable periodic scheduler for
- * this in the current deployment (/api/cron/leads has no Vercel cron
+ * this in the current deployment (/api/cron/leads has no scheduler
  * trigger wired up), so expired offers are caught opportunistically by
  * whatever CRM activity happens to run next: every getMyLeadOffer() poll
  * (from any logged-in user's browser, via the centered lead-offer modal)

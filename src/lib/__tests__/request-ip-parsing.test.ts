@@ -137,7 +137,7 @@ describe("getClientIp - trust and precedence matrix (mocked headers, fake addres
 
   it("TRUSTED_PROXY=cloudflare: a forged X-Forwarded-For / X-Real-IP / Forwarded / True-Client-IP never replaces it, and never fills in when it is missing", () => {
     vi.stubEnv("TRUSTED_PROXY", "cloudflare");
-    const forged = { "x-forwarded-for": FORGED, "x-real-ip": FORGED, forwarded: `for=${FORGED}`, "true-client-ip": FORGED, "x-vercel-forwarded-for": FORGED };
+    const forged = { "x-forwarded-for": FORGED, "x-real-ip": FORGED, forwarded: `for=${FORGED}`, "true-client-ip": FORGED };
     expect(getClientIp(new Headers({ ...forged, "cf-connecting-ip": VISITOR4 }))).toBe(VISITOR4);
     expect(getClientIp(new Headers(forged))).toBeUndefined(); // explicitly unavailable, not guessed
   });
@@ -156,15 +156,13 @@ describe("getClientIp - trust and precedence matrix (mocked headers, fake addres
     }
   });
 
-  it.each(["none", "vercel", "nginx", "generic", ""])("TRUSTED_PROXY=%j: a client-supplied CF-Connecting-IP is NOT believed", (mode) => {
+  it.each(["none", "nginx", "generic", ""])("TRUSTED_PROXY=%j: a client-supplied CF-Connecting-IP is NOT believed", (mode) => {
     vi.stubEnv("TRUSTED_PROXY", mode);
-    vi.stubEnv("VERCEL", "");
     expect(getClientIp(new Headers({ "cf-connecting-ip": FORGED }))).toBeUndefined();
   });
 
   it("unset or 'none': nothing is trusted at all, whatever the headers say", () => {
     vi.stubEnv("TRUSTED_PROXY", "");
-    vi.stubEnv("VERCEL", "");
     expect(getClientIp(new Headers({ "x-forwarded-for": VISITOR4, "cf-connecting-ip": VISITOR4, "x-real-ip": VISITOR4, forwarded: `for=${VISITOR4}` }))).toBeUndefined();
     vi.stubEnv("TRUSTED_PROXY", "none");
     expect(getClientIp(new Headers({ "x-forwarded-for": VISITOR4 }))).toBeUndefined();
@@ -177,12 +175,6 @@ describe("getClientIp - trust and precedence matrix (mocked headers, fake addres
     expect(getClientIp(new Headers({ "x-forwarded-for": `[${VISITOR6}]:4711, 10.0.0.1` }))).toBe(VISITOR6);
     expect(getClientIp(new Headers({ "x-forwarded-for": "10.0.0.5, 203.0.113.7" }))).toBeUndefined();
     expect(getClientIp(new Headers({ "x-real-ip": VISITOR4 }))).toBe(VISITOR4);
-  });
-
-  it("vercel: only the platform's own headers are read; CF-Connecting-IP and Forwarded are ignored", () => {
-    vi.stubEnv("TRUSTED_PROXY", "vercel");
-    expect(getClientIp(new Headers({ "cf-connecting-ip": FORGED, forwarded: `for=${FORGED}` }))).toBeUndefined();
-    expect(getClientIp(new Headers({ "x-vercel-forwarded-for": VISITOR4, "cf-connecting-ip": FORGED }))).toBe(VISITOR4);
   });
 
   it("an IPv4-mapped IPv6 value from a trusted proxy is stored as the IPv4 it stands for, in every spelling", () => {

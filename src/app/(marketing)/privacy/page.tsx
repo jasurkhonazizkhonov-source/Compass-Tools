@@ -128,8 +128,8 @@ export default function PrivacyPage() {
         <section>
           <h2>Service providers</h2>
           <p>
-            We use Google (for sign-in and, where connected, Gmail sending), a managed PostgreSQL database provider,
-            and Vercel (for application hosting) to operate {PRODUCT_NAME}. We do not sell any information — from
+            We use Google (for sign-in and, where connected, Gmail sending), Cloudflare (for network security and
+            delivery), and a hosting provider that runs the application and its PostgreSQL database to operate {PRODUCT_NAME}. We do not sell any information — from
             this website or from the CRM — to third parties.
           </p>
         </section>

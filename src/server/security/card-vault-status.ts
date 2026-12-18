@@ -6,7 +6,7 @@
 //
 // The vault opens only when ALL of these hold:
 //   1. The key ring is valid (card-keyring.ts): a usable current key exists.
-//   2. In a production-class environment (production or a Vercel preview),
+//   2. In a production-class environment (production),
 //      the owner has explicitly accepted application-level encryption by
 //      setting CARD_VAULT_MODE to the exact phrase below. This is deliberately
 //      NOT a boolean and NOT tied to the environment label: APP_ENV="staging",

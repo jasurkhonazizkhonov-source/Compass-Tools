@@ -5,8 +5,8 @@ import { destroyExpiredCvvs } from "@/server/security/booking-cvv";
 // Destroys every retained security code (CVV/CVC) whose 24-hour window has ended — and NOTHING else.
 //
 // Why this exists next to /api/cron/tasks (which also destroys expired codes): that endpoint also sends task-due notifications,
-// runs the opt-in card-number retention purge and sweeps attachment uploads. A self-hosted deployment (Docker Compose, no Vercel
-// Cron) needs a scheduled CVV cleanup without triggering that unrelated work. This one has a single job.
+// runs the opt-in card-number retention purge and sweeps attachment uploads. A self-hosted deployment (Docker Compose, with a host
+// scheduler) needs a scheduled CVV cleanup without triggering that unrelated work. This one has a single job.
 //
 // Safe to call at any time and any number of times: it only deletes rows whose expiresAt has passed (so it can never shorten or
 // extend the 24 hours), the delete is idempotent, and a second call simply reports 0. The reveal path refuses and destroys an

@@ -14,10 +14,9 @@ export type RateLimitResult = { allowed: true } | { allowed: false; retryAfterSe
 
 /**
  * Pass 25 §28 / Pass 28 §30 — DB-backed, serverless-safe rate limiting for
- * PUBLIC (unauthenticated) mutation endpoints, keyed by client IP. This app
- * deploys to Vercel (see vercel.json) — genuinely serverless, so an
- * in-memory counter would be actively wrong (no shared state across
- * instances).
+ * PUBLIC (unauthenticated) mutation endpoints, keyed by client IP. The
+ * counters live in the database rather than in process memory, so they stay
+ * correct across restarts and across more than one instance.
  *
  * Fails OPEN — never blocks — when no trustworthy client IP is available
  * (see src/lib/request-ip.ts: `getClientIp` returns `undefined` whenever
@@ -164,8 +163,8 @@ export function describeWait(retryAfterSeconds: number): string {
  * Pass 28 §30 — best-effort cleanup for the fixed-window counter table
  * above. Every window that's ever been hit leaves exactly one row behind
  * forever unless something prunes it — cheap individually, but unbounded
- * over time. Piggybacks on the one cron route this app's own vercel.json
- * actually schedules (`/api/cron/tasks`) rather than registering a new,
+ * over time. Piggybacks on the daily cron route the deployment
+ * already schedules (`/api/cron/tasks`, see deploy/run-daily-maintenance.sh) rather than registering a new,
  * separately-scheduled route purely for this — see that route's own call
  * site. Never awaited as a blocking precondition of a real rate-limit
  * check; correctness of the limiter itself never depends on this having

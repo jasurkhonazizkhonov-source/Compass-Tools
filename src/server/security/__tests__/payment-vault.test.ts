@@ -11,7 +11,6 @@ beforeEach(() => {
   vi.stubEnv("CARD_ENCRYPTION_KEYS", "");
   vi.stubEnv("CARD_ENCRYPTION_KEY_ID", "");
   vi.stubEnv("CARD_VAULT_MODE", "");
-  vi.stubEnv("VERCEL_ENV", "");
   vi.stubEnv("APP_ENV", "");
 });
 afterEach(() => {
@@ -75,15 +74,12 @@ describe("getPaymentVault", () => {
     await expect(mod.getPaymentVault().store(PAN, "row-1")).rejects.toMatchObject({ code: "VAULT_UNAVAILABLE" });
   });
 
-  it("a Vercel production/preview deployment is production-class even with APP_ENV=staging and NODE_ENV=development", async () => {
-    vi.stubEnv("NODE_ENV", "development");
+  it("a production build is production-class even with APP_ENV=staging", async () => {
+    vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("APP_ENV", "staging");
-    for (const vercelEnv of ["production", "preview"]) {
-      vi.stubEnv("VERCEL_ENV", vercelEnv);
-      vi.resetModules();
-      const { getPaymentVault } = await import("../payment-vault");
-      await expect(getPaymentVault().store(PAN, "row-1"), vercelEnv).rejects.toMatchObject({ code: "VAULT_UNAVAILABLE" });
-    }
+    vi.resetModules();
+    const { getPaymentVault } = await import("../payment-vault");
+    await expect(getPaymentVault().store(PAN, "row-1")).rejects.toMatchObject({ code: "VAULT_UNAVAILABLE" });
   });
 
   it("APP_ENV=production closes the vault even locally (it can only tighten)", async () => {

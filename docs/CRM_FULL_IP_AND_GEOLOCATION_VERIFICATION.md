@@ -13,7 +13,6 @@ IPv4 and IPv6 client addresses are captured in full, in one canonical text form,
 | `TRUSTED_PROXY` | Headers read | Everything else |
 | --- | --- | --- |
 | `cloudflare` (what `compose.yaml` sets) | `CF-Connecting-IP` only | `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `True-Client-IP` ignored, even if CF-Connecting-IP is missing |
-| `vercel` | `x-vercel-forwarded-for`, `x-real-ip`, `x-forwarded-for` | `CF-Connecting-IP`, `Forwarded` ignored |
 | `nginx` / `generic` | `Forwarded`, then the **first** `X-Forwarded-For` hop, then `X-Real-IP` | `CF-Connecting-IP` ignored |
 | `none` / unset | nothing | the address is "unavailable" |
 
@@ -38,11 +37,11 @@ All IP columns are `TEXT` (checked in `prisma/schema.prisma`), so the longest va
 
 ## 5. Geolocation: what is and is not claimed
 
-Order of sources for a sign-in: (1) platform/edge headers (Vercel; Cloudflare city/region), (2) the **local** DB-IP MMDB file (`data/geoip/city.mmdb`, optional, git- and docker-ignored, no network lookup, no third-party provider), (3) Cloudflare's country-only `CF-IPCountry`, (4) nothing. Every stored location carries a source label and a resolved-at time. A country-only Cloudflare header is deliberately not treated as a "location" so a more specific local-database answer still wins.
+Order of sources for a sign-in: (1) platform/edge headers (Cloudflare city/region), (2) the **local** DB-IP MMDB file (`data/geoip/city.mmdb`, optional, git- and docker-ignored, no network lookup, no third-party provider), (3) Cloudflare's country-only `CF-IPCountry`, (4) nothing. Every stored location carries a source label and a resolved-at time. A country-only Cloudflare header is deliberately not treated as a "location" so a more specific local-database answer still wins.
 
 - It is an **approximate, network-level** location (where an IP address probably is), never an address and never the person's position. UI wording and source labels say "approximate"; no screen shows it as exact.
 - **Latitude/longitude are not read or stored.** The request asked for them only "if available and useful". The standing project policy (no coordinates anywhere) was kept, and tests assert no `lat`/`lon` key appears in any returned or stored shape. Flagged as an owner decision, not changed.
-- Known cosmetic limitation: a location that arrives through the website's *signed* visitor context is labelled "Vercel edge geolocation" even when the website is not on Vercel.
+- Known cosmetic limitation: a location that arrives through the website's *signed* visitor context is labelled the default edge label even when the website is not on that edge.
 
 ## 6. Display and permissions (unchanged, not broadened)
 

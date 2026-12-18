@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the application's DAILY housekeeping once, from the VPS:  GET /api/cron/tasks  (what Vercel Cron used to do).
+# Runs the application's DAILY housekeeping once, from the VPS:  GET /api/cron/tasks  (the daily housekeeping route).
 #
 #   bash deploy/run-daily-maintenance.sh
 #

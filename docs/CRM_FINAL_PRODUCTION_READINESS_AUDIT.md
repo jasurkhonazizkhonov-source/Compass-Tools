@@ -39,7 +39,7 @@ Findings (none newly introduced by this task):
 | B-3 | Sequence sweep not scheduled | add a scheduler call or enable it in the poller |
 | B-4 | Live VPS stack does not match any pushed branch (`docs/` live-vs-git note) | reconcile before `deploy.sh` |
 | B-5 | `origin` push URL is disabled; commit identity unset | owner decision (a review branch was pushed with an explicit URL, see the release report) |
-| B-6 | Policy decisions: privacy text, reveal grants, coordinates, "Vercel" label on signed context locations | owner |
+| B-6 | Policy decisions: privacy text, reveal grants, coordinates, hosted-platform label on signed context locations | owner |
 
 ## 4. What was not done on purpose
 

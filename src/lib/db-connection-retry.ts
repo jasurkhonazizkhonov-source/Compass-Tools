@@ -1,7 +1,7 @@
 // Connection-ACQUISITION retry for the shared pg pool.
 //
-// Why this exists: a Vercel function talks to Postgres over a high-latency
-// public link, so a page that issues 20-40 statements against a small
+// Why this exists: a request handler talks to Postgres over a high-latency
+// link, so a page that issues 20-40 statements against a small
 // pool queues behind itself (and behind every other in-flight request and
 // every open tab's pollers). pg-pool then fails a queued caller with
 // "timeout exceeded when trying to connect" — which surfaced as the CRM's

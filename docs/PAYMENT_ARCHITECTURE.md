@@ -49,10 +49,10 @@ describes engineering boundaries only.
    minutes** in production, and writes an audit entry. Every other query omits the
    ciphertext column (Prisma global `omit`).
 4. **The vault fails closed.** `getPaymentVault()` opens only with a valid key ring
-   and, in any production-class environment (production or a Vercel preview),
+   and, in any production-class environment (a production build, or `APP_ENV=production`),
    only when the owner has set `CARD_VAULT_MODE` to the exact acceptance phrase.
    `APP_ENV=staging` (or any label) cannot open it — `APP_ENV` can only tighten.
-   Until then a customer's "Finish Booking" is refused with "nothing was charged
+   Until then a customer's "Finish Booking" is refused with "no payment details were saved
    and no booking was recorded", and Admins see why in the readiness banner,
    System Health and `GET /api/health`. Full model, key management and rotation:
    **`docs/CARD_VAULT_SECURITY.md`**; enablement steps: `docs/DEPLOYMENT.md` §5c.

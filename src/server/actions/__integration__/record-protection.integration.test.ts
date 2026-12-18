@@ -333,6 +333,21 @@ describe.skipIf(!enabled)("record protection - real PostgreSQL", () => {
       expect(failedNote.some((a) => /successful payment is already recorded/.test(a.description))).toBe(true);
     });
 
+    it("setting the status directly cannot walk a card with a recorded successful payment back to failed, pending or authorized; the history and the status stay as they were", async () => {
+      const x = await makeBooked();
+      as("ADMIN");
+      await payments.confirmPaymentReceived({ bookingId: x.booking.id, paymentMethodId: x.card.id, amount: 100, status: "SUCCEEDED", requestId: randomUUID() });
+      const status = async () => (await prisma.paymentMethod.findUniqueOrThrow({ where: { id: x.card.id } })).workflowStatus;
+      expect(await status()).toBe("CONFIRMED");
+      for (const workflowStatus of ["FAILED", "PENDING", "AUTHORIZED"] as const) {
+        await expect(payments.updatePaymentMethodWorkflowStatus({ bookingId: x.booking.id, paymentMethodId: x.card.id, workflowStatus })).rejects.toThrow(/successful payment is already recorded/);
+        expect(await status()).toBe("CONFIRMED");
+      }
+      expect(await prisma.paymentCharge.count({ where: { paymentMethodId: x.card.id } })).toBe(1);
+      await payments.updatePaymentMethodWorkflowStatus({ bookingId: x.booking.id, paymentMethodId: x.card.id, workflowStatus: "CANCELLED" }); // voiding stays possible
+      expect(await status()).toBe("CANCELLED");
+    });
+
     it("an amount with more than two decimals is compared and stored as the database rounds it", async () => {
       const x = await makeBooked();
       as("ADMIN");

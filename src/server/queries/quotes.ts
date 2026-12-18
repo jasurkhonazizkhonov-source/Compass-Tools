@@ -158,6 +158,8 @@ export type ExpiredQuoteNoticeData = {
   logoUrl: string;
   companyPhone: string | null;
   agent: { fullName: string; email: string; phone: string | null } | null;
+  /** The quote has a booking: the link then led to the customer's booking details, so the page must not talk about prices having changed. A flag only; nothing of the booking is read. */
+  hasBooking: boolean;
 };
 
 /**
@@ -170,11 +172,11 @@ export async function getExpiredQuoteNotice(token: string): Promise<ExpiredQuote
   if (!(await quoteLinkLookupAllowed())) return null;
   const quote = await prisma.quote.findFirst({
     where: { secureToken: token, linkExpiresAt: { lte: new Date() } },
-    select: { contactId: true, agent: { select: { fullName: true, email: true, phone: true } } },
+    select: { contactId: true, agent: { select: { fullName: true, email: true, phone: true } }, booking: { select: { id: true } } },
   });
   if (!quote) return null;
   const company = await getCompanyForContactId(quote.contactId);
-  return { companyName: company.name, logoUrl: company.logoWebUrl, companyPhone: company.phone, agent: quote.agent ? { fullName: quote.agent.fullName, email: quote.agent.email, phone: quote.agent.phone } : null };
+  return { companyName: company.name, logoUrl: company.logoWebUrl, companyPhone: company.phone, agent: quote.agent ? { fullName: quote.agent.fullName, email: quote.agent.email, phone: quote.agent.phone } : null, hasBooking: !!quote.booking };
 }
 
 function findQuoteByActiveToken(token: string) {

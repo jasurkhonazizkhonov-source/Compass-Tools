@@ -28,7 +28,7 @@ A live crawl of the production build found **218 sitemap URLs, 218 × HTTP 200, 
 
 | Area | Change |
 | --- | --- |
-| Architecture | Removed: `prisma/`, `src/generated/prisma`, `src/lib/{prisma,db-error,db-tls,schema-guard,readiness-cache,migration-bundle.generated,schema-shape.generated}.ts`, `src/server/{contact,create-website-lead,crm-company,lead-distribution,save-submission-info,schema-ready}.ts`, `src/lib/submission-id.ts`, runtime-role SQL/scripts, `vercel-build`. Replaced by `src/lib/crm-api/*`, `src/server/crm-api.ts` (API-only; a structural test asserts no DB code, no DB packages, no DB env). |
+| Architecture | Removed: `prisma/`, `src/generated/prisma`, `src/lib/{prisma,db-error,db-tls,schema-guard,readiness-cache,migration-bundle.generated,schema-shape.generated}.ts`, `src/server/{contact,create-website-lead,crm-company,lead-distribution,save-submission-info,schema-ready}.ts`, `src/lib/submission-id.ts`, runtime-role SQL/scripts, the hosted-platform build script. Replaced by `src/lib/crm-api/*`, `src/server/crm-api.ts` (API-only; a structural test asserts no DB code, no DB packages, no DB env). |
 | Behaviour kept | Flight request → CRM `POST /api/v1/website/flight-inquiries` (Bearer key, Idempotency-Key = the form's submission id, signed visitor context). Contact → `/api/public/contact-inquiry`. Newsletter → `/api/public/subscribe`. Lead distribution moved to the CRM. |
 | Contact details | Phone `+1 415 570 9267`, `info@businessflights.travel`, `350 Sansome St, San Francisco, CA 94104`. The old address/e-mail appear only inside a test asserting they are absent. |
 | UX / a11y | Unique ids for the two newsletter forms, `autocomplete`, `role="alert"` errors, focus-to-first-error, return-date clearing, calendar range highlight, consent notice, list semantics, stock-photo alt text, non-misleading Trustpilot icon (no five stars). |
@@ -126,7 +126,7 @@ Not testable here (marked NOT TESTED): CSRF behaviour of authenticated actions b
 | Issue | Root cause | Files | Fix | Regression test | Result |
 | --- | --- | --- | --- | --- | --- |
 | Unbounded public request bodies | `Request.json()` buffers everything | `server/public-inquiry.ts`, `app/api/public/{lead-capture,subscribe}/route.ts`, new `server/security/read-limited-json.ts` | bounded reader, 413 | `read-limited-json.test.ts`, `public-endpoints-body-limit.test.ts` | PASS (18) and re-measured live |
-| Bookings and flight leads had no location when the platform sent none | location only from Vercel headers | `security/ip-capture.ts`, `lead-submission-info.ts` | local DB-IP fallback | `ip-capture.test.ts`, `lead-submission-info-local-geo.test.ts` | PASS |
+| Bookings and flight leads had no location when the platform sent none | location only from a hosted platform's headers | `security/ip-capture.ts`, `lead-submission-info.ts` | local DB-IP fallback | `ip-capture.test.ts`, `lead-submission-info-local-geo.test.ts` | PASS |
 | Inquiries recorded no IP/location | no table | schema + migration + `inquiry-submission-info.ts` | new table, masked + audited Reveal | 39 tests (builder 14, routes 8, reveal 7, query 4, component 6) | PASS (DB part BLOCKED) |
 
 No other defect was reproduced. Recorded but not fixed: the issues in section F marked "not edited".
@@ -237,7 +237,7 @@ Why a global setup rather than editing the 26 gated test files: two of them (`le
 
 Rules enforced (`INTEGRATION_DATABASE_URL`): scheme `postgres(ql)://`; host exactly `127.0.0.1` or `[::1]` (not `localhost`, `0.0.0.0`, `127.1`, decimal/hex spellings); explicit port; explicit user; exactly one `@`; no fragment, no empty `?`, no whitespace/control characters; query empty or exactly one `sslmode` of `require`/`verify-ca`/`verify-full` (`disable`/`allow`/`prefer`, duplicates, `host=`, `hostaddr=`, `dbname=`, `options=` all refused); database exactly `compass_test` (case-sensitive; `production`, `postgres`, `compass_tools_test`, `compass_test_2` refused). An ambient `DATABASE_URL` (including a `.env` one) never activates anything. Error messages name the broken rule only — never the URL, host, user, password or database.
 
-**The admin exception** (`INTEGRATION_ADMIN_DATABASE_URL`). It is required by exactly one test, `scripts/__integration__/vercel-build.integration.test.ts`, which connects to the maintenance database to `CREATE`/`DROP` its own `recovery_it_<timestamp>` databases. It is accepted only if all of these hold: `INTEGRATION_DATABASE_URL` is also configured and approved; every rule above applies; the database is exactly `postgres`; and host **and** port equal the approved URL's (the same local server). It grants nothing for any other server. Caveat: the admin credentials can touch every database on that server, so that server must hold only disposable databases. The CI settings (`127.0.0.1:5432/compass_test?sslmode=require` and `.../postgres?sslmode=require`) satisfy the guard.
+**The admin exception** (`INTEGRATION_ADMIN_DATABASE_URL`). It is required by exactly one test, the removed hosted-platform build integration test, which connects to the maintenance database to `CREATE`/`DROP` its own `recovery_it_<timestamp>` databases. It is accepted only if all of these hold: `INTEGRATION_DATABASE_URL` is also configured and approved; every rule above applies; the database is exactly `postgres`; and host **and** port equal the approved URL's (the same local server). It grants nothing for any other server. Caveat: the admin credentials can touch every database on that server, so that server must hold only disposable databases. The CI settings (`127.0.0.1:5432/compass_test?sslmode=require` and `.../postgres?sslmode=require`) satisfy the guard.
 
 Results:
 
@@ -255,7 +255,7 @@ Results:
 | --- | --- | --- |
 | 25 `*.integration.test.ts` files + `reference-data.test.ts` (569 tests) | BLOCKED | no disposable database |
 | Sequence advisory-lock concurrency test | BLOCKED | needs a real server with several connections |
-| `scripts/__integration__/vercel-build.integration.test.ts` (migrations from scratch) | BLOCKED | needs the admin URL on a real server |
+| the removed hosted-platform build integration test (migrations from scratch) | BLOCKED | needs the admin URL on a real server |
 | Validation of the two new migrations (`20261108000100_sign_in_location_provenance`, `20261113000100_inquiry_submission_info`) | BLOCKED — **static checks only**: `prisma validate` PASS, the migration SQL was compared with Prisma's own generated SQL earlier (identical), manifest regenerated; **never applied** | no database |
 | Website→CRM live contract tests (6) | BLOCKED | need the CRM above, a throwaway `WEBSITE_API_KEY`, `CRM_CONTRACT_URL`, `CRM_CONTRACT_KEY`. The 40 stand-in tests pass; they are not the live contract |
 | Database-backed browser flows | BLOCKED | need the CRM above |

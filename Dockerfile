@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
 # Compass Tools - production image for the self-hosted (OVHcloud VPS + Docker Compose + Cloudflare Tunnel) deployment.
-# See docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md. NOT used by the Vercel or Cloudflare Workers deployments.
+# See docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md. NOT used by the Cloudflare Workers build.
 #
 # Stages
 #   deps     reproducible dependency install from package-lock.json (+ `prisma generate` via the project's postinstall)
@@ -11,7 +11,7 @@
 #
 # Build:   docker compose build app            (or: docker build --build-arg APP_BASE_URL=https://compass-tools.com -t compass-tools .)
 #
-# SECRETS: none are needed, accepted or baked in. The only build argument is APP_BASE_URL, which is a PUBLIC origin. Every secret
+# SECRETS: none are needed, accepted or baked in. The only build arguments are APP_BASE_URL (a PUBLIC origin) and the two optional, equally public quote-page settings ASSET_PREFIX and PUBLIC_QUOTE_BASE_URL. Every secret
 # (DATABASE_URL, CARD_ENCRYPTION_KEY, GOOGLE_CLIENT_SECRET, ...) reaches the container at RUN time from the protected .env file via
 # compose.yaml. The build context must not contain .env or key files: see .dockerignore.
 
@@ -41,8 +41,13 @@ COPY . .
 # The statically generated public pages (canonical URLs, sitemap, Open Graph) bake the site's origin in AT BUILD TIME, and the
 # Gmail OAuth redirect URI is derived from the same value at run time. Changing the domain therefore needs a rebuild.
 ARG APP_BASE_URL
+# Optional, PUBLIC and empty by default: only for quote pages served under the company website's host (docs/PUBLIC_QUOTE_URL.md).
+ARG ASSET_PREFIX=
+ARG PUBLIC_QUOTE_BASE_URL=
 ENV NEXT_OUTPUT=standalone \
     APP_BASE_URL=${APP_BASE_URL} \
+    ASSET_PREFIX=${ASSET_PREFIX} \
+    PUBLIC_QUOTE_BASE_URL=${PUBLIC_QUOTE_BASE_URL} \
     NODE_OPTIONS=--max-old-space-size=3072
 RUN case "${APP_BASE_URL}" in \
       https://*) ;; \

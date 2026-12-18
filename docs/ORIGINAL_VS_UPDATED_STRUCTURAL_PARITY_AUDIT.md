@@ -12,7 +12,7 @@ Decision for this report — **Structural parity: READY WITH CONDITIONS** (secti
 | Source parity | For each of the 435 non-test source files under `src/` of the original, the same path was looked up in the updated tree and the list of exported names (`export function/const/class/type/interface/enum`, `export { … }`) compared. |
 | Route inventory | Every `page.tsx`/`route.ts` (and the metadata routes) under `src/app`, route groups removed; for the 16 route handlers the exported HTTP methods were compared and every differing handler was diffed. |
 | Schema/migrations | `prisma/schema.prisma` diff; every migration directory compared by name, order and (BOM/line-ending-normalised) content. |
-| Infrastructure | `Dockerfile`, `compose.yaml`, `.dockerignore`, `deploy/*`, `.github/workflows/ci.yml`, `wrangler.jsonc`, `open-next.config.ts`, `vercel.json` compared by content; environment-variable names read by the code and listed in `.env.example` compared; `compose.yaml` parsed. |
+| Infrastructure | `Dockerfile`, `compose.yaml`, `.dockerignore`, `deploy/*`, `.github/workflows/ci.yml`, `wrangler.jsonc`, `open-next.config.ts` compared by content; environment-variable names read by the code and listed in `.env.example` compared; `compose.yaml` parsed. |
 | Git | `git status`, `git diff --cached`, `git rev-parse`, blob comparison of every staged path with `MERGE_HEAD`. Nothing was staged, unstaged, committed, reset, stashed or checked out. |
 | Execution | `tsc`, `eslint`, `prisma validate`, the complete no-database Vitest suite (twice), a production standalone build against a throw-away database URL, `npm audit`. No database, no server of the CRM was started. |
 | Limits | The original CRM's `.env` was **not opened** (it points at a remote database). The original's `.git/config` is unreadable, so its Git history was not used. Nothing was sent to any production service. |
@@ -36,7 +36,7 @@ Note: the report you pasted said "seven files were reported as changed"; the act
 
 ## 3. Root-level structure
 
-Identical in both (after line-ending normalisation): `Dockerfile`, `compose.yaml`, `.dockerignore`, `.gitattributes`, `wrangler.jsonc`, `open-next.config.ts`, `vercel.json`, `.github/workflows/ci.yml`, `components.json`, `eslint.config.mjs`, `postcss.config.mjs`, `tsconfig.json`, `prisma.config.ts`, `AGENTS.md`, `CLAUDE.md`, `deploy/{deploy,common,compose,backup-*,restore-*,rollback,check-migration-drift…}.sh`, `scripts/healthcheck.mjs`, `public/*` (7 of 8; `_headers` differs only in line endings).
+Identical in both (after line-ending normalisation): `Dockerfile`, `compose.yaml`, `.dockerignore`, `.gitattributes`, `wrangler.jsonc`, `open-next.config.ts`, `.github/workflows/ci.yml`, `components.json`, `eslint.config.mjs`, `postcss.config.mjs`, `tsconfig.json`, `prisma.config.ts`, `AGENTS.md`, `CLAUDE.md`, `deploy/{deploy,common,compose,backup-*,restore-*,rollback,check-migration-drift…}.sh`, `scripts/healthcheck.mjs`, `public/*` (7 of 8; `_headers` differs only in line endings).
 
 Different in the updated project:
 
@@ -109,7 +109,7 @@ Handlers (16 `route.ts` files) — exported methods are identical in every file.
 | 14 | `X-Powered-By` removed | Intentional improvement | `next.config.ts` |
 | 15 | R2 storage module and tests deleted (staged) | Intentional removal | uploads are local-VPS only (documented earlier); no source reference remains except tests asserting its absence |
 | 16 | Dockerfile, compose, deploy scripts, CI workflow present in the working tree | **Preserved** (identical to the original's files) — but they exist **only in the index/working tree** (staged `A`), not in `HEAD` | section 9 |
-| 17 | `package.json` dev/start port 3001 | Intentional replacement (local) | no Docker/Vercel use |
+| 17 | `package.json` dev/start port 3001 | Intentional replacement (local) | no Docker use |
 | 18 | 7 NUL-corrupted original files intact in the update | Intentional improvement (repair) | section 5 |
 | 19 | Migration directory set: 73 original + 2 new, same order | **Preserved** + Intentional improvement | database report |
 | 20 | 2 hand-merged staged files (`.env.example`, `prisma/schema.prisma`) | Preserved + Intentional improvement | blob comparison; both differences are additive |

@@ -37,7 +37,7 @@ export function captureSignInContext(headerList: Headers): SignInContext {
 
 /**
  * captureSignInContext plus the local geolocation database. Order of preference:
- *   1. the platform's own geo headers (Vercel / Cloudflare; read only when the trusted-proxy rule says that platform set them) — unchanged behaviour;
+ *   1. the edge's own geo headers (Cloudflare; read only when the trusted-proxy rule says that platform set them) — unchanged behaviour;
  *   2. the LOCAL database, looked up by the trusted-path IP only — so a request with no trustworthy IP is never geolocated, and a
  *      forged forwarded-for header (which getClientIp refuses) can never pick someone else's location. It also COMPLETES a partial platform
  *      location (a country with no city) with the fields it knows, and adds postal code / estimated coordinates / radius, when its answer

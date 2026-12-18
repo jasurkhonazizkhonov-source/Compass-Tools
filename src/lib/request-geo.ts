@@ -1,16 +1,18 @@
-// Approximate, IP-derived location — read from the geolocation headers Vercel's
-// edge network adds to every request it serves (x-vercel-ip-*). The same rule the
-// public website applies to its own lead form, so a lead captured by either path
-// and a booking signed through the CRM carry location in one shape.
+// Approximate, IP-derived location — read from the visitor-location headers the
+// Cloudflare edge adds to a request it serves (CF-IPCity, CF-Region, CF-Timezone,
+// ...), or from the same four fields when the public website forwards them in its
+// signed visitor context. The same rule the public website applies to its own lead
+// form, so a lead captured by either path and a booking signed through the CRM carry
+// location in one shape.
 //
-// Why no external IP-intelligence provider: the platform already supplies the
-// useful part (city, region, country, time zone) with no credentials, no extra
-// network call, no added latency and no failure mode that could touch a booking
-// or a lead — and it avoids sending every customer's IP address to a third party.
-// There is therefore no API key anywhere to protect, and the lookup is performed
-// by the server's own request handling, never by the browser. What the platform
-// does NOT supply (network owner / ISP, ASN, accuracy radius) is not captured and
-// not guessed.
+// Why no external IP-intelligence provider: the edge already supplies the useful
+// part (city, region, country, time zone) with no credentials, no extra network
+// call, no added latency and no failure mode that could touch a booking or a lead —
+// and it avoids sending every customer's IP address to a third party. There is
+// therefore no API key anywhere to protect, and the lookup is performed by the
+// server's own request handling, never by the browser. What the edge does NOT
+// supply (network owner / ISP, ASN, accuracy radius) is not captured and not
+// guessed.
 //
 // Everything here is an ESTIMATE of where the NETWORK is, never of where the
 // person is: VPNs, proxies, mobile networks, corporate gateways, privacy relays
@@ -20,11 +22,10 @@
 // coordinates and postal codes are deliberately not read — they would add
 // precision this data does not have.
 //
-// Trust: these headers are only trustworthy where Vercel's edge itself sets them
-// (a client could send them to a directly reachable server). They are therefore
-// read ONLY when the existing trusted-proxy resolution (request-ip.ts) says the
-// platform is "vercel" — the same gate that decides whether x-forwarded-for may be
-// believed.
+// Trust: these headers are only trustworthy where the edge itself sets them (a
+// client could send them to a directly reachable server). They are therefore read
+// ONLY when the existing trusted-proxy resolution (request-ip.ts) says the edge is
+// "cloudflare" — the same gate that decides whether CF-Connecting-IP may be believed.
 import { trustedProxyMode } from "@/lib/request-ip";
 
 export type ApproximateLocation = {
@@ -38,11 +39,12 @@ export type ApproximateLocation = {
   countryCode?: string;
   /** IANA zone, e.g. "America/Los_Angeles". */
   timeZone?: string;
-  /** Which edge produced this location, when it is not Vercel (see geoSourceOf). Never read from a request body; set only by the readers below. */
+  /** Which edge produced this location, when it is not the default label (see geoSourceOf). Never read from a request body; set only by the readers below. */
   source?: string;
 };
 
-export const GEO_SOURCE = "Vercel edge geolocation (approximate)";
+/** The stored label for a location whose edge is not named (an older website's signed context, or fields forwarded without a source). */
+export const GEO_SOURCE = "Edge geolocation (approximate)";
 export const CLOUDFLARE_GEO_SOURCE = "Cloudflare edge geolocation (approximate)";
 
 /** The stored "where did this location come from" label for a location read from request headers. */
@@ -107,20 +109,23 @@ function validTimeZone(value: string | undefined): string | undefined {
   }
 }
 
-/** Reads Vercel's geolocation headers. Returns undefined when none of them yielded a usable value. */
-export function readApproximateLocation(headerList: Headers): ApproximateLocation | undefined {
-  const countryRaw = headerList.get("x-vercel-ip-country")?.trim().toUpperCase();
+/** The four raw location values an edge (or the website's signed context) supplies; the city stays percent-encoded exactly as the edge sent it. */
+export type RawLocationFields = { country?: string | null; region?: string | null; city?: string | null; timezone?: string | null };
+
+/** Validates raw edge location values into an ApproximateLocation. Returns undefined when none of them yielded a usable value. */
+export function readApproximateLocation(fields: RawLocationFields): ApproximateLocation | undefined {
+  const countryRaw = fields.country?.trim().toUpperCase();
   const countryCode = countryRaw && /^[A-Z]{2}$/.test(countryRaw) ? countryRaw : undefined;
-  const regionRaw = headerList.get("x-vercel-ip-country-region")?.trim().toUpperCase();
+  const regionRaw = fields.region?.trim().toUpperCase();
   const regionCode = regionRaw && /^[A-Z0-9]{1,4}$/.test(regionRaw) ? regionRaw : undefined;
 
   const location: ApproximateLocation = {
-    city: cleanText(headerList.get("x-vercel-ip-city"), 80),
+    city: cleanText(fields.city ?? null, 80),
     regionCode,
     region: countryCode && regionCode ? REGION_NAMES[countryCode]?.[regionCode] : undefined,
     country: countryCode ? countryName(countryCode) : undefined,
     countryCode,
-    timeZone: validTimeZone(cleanText(headerList.get("x-vercel-ip-timezone"), 64)),
+    timeZone: validTimeZone(cleanText(fields.timezone ?? null, 64)),
   };
   if (!Object.values(location).some((v) => v !== undefined)) return undefined;
   // Drop undefined keys so a stored/serialised object only holds what was obtained.
@@ -160,12 +165,11 @@ export function readCloudflareLocation(headerList: Headers): ApproximateLocation
 
 /**
  * The location to store with a request-derived record, or undefined. Honours the trusted-proxy gate described in the module comment: a platform's
- * location headers are read ONLY when the trusted-proxy resolution says that platform is in front of the app ("vercel" -> x-vercel-ip-*,
- * "cloudflare" -> CF-IP*); in every other mode nothing is read, whatever headers the request carries.
+ * location headers are read ONLY when the trusted-proxy resolution says that platform is in front of the app ("cloudflare" -> CF-IP*); in every
+ * other mode nothing is read, whatever headers the request carries.
  */
 export function getRequestLocation(headerList: Headers): ApproximateLocation | undefined {
   const mode = trustedProxyMode();
-  if (mode === "vercel") return readApproximateLocation(headerList);
   if (mode === "cloudflare") return readCloudflareLocation(headerList);
   return undefined;
 }

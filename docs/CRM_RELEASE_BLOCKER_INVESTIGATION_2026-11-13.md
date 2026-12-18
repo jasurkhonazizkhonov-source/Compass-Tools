@@ -79,7 +79,7 @@ They are gated by `INTEGRATION_DATABASE_URL` and the fail-closed guard (`src/tes
 | Reporting and bulk actions | 19 + 28 | pay-period aggregation SQL, bulk selection over real row sets |
 | System health / readiness | 28 | real `_prisma_migrations` comparison, pool statistics |
 | Reference data / airline reference | 22 + 29 | seeded airport/airline lookups, partial unique indexes |
-| Vercel-build migration script | 5 | obsolete for the VPS release path |
+| Hosted-platform build migration script | 5 | obsolete for the VPS release path |
 
 Everything outside this table is verified by mocks or static tests, which prove **logic**, not **database behaviour**. The previous "3,990 passed" therefore says nothing about the items in this table.
 

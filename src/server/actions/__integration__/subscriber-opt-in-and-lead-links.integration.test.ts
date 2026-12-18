@@ -106,7 +106,8 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
 
     it("an address already subscribed is left exactly as it was, whatever its letter case", async () => {
       const email = addr("already");
-      const existing = await prisma.subscriber.create({ data: { companyId: "default-company", email: email.toUpperCase(), source: "website", firstName: "Keep" } });
+      // a customer's own sign-up: its basis is already recorded, so re-offering the address changes nothing about it
+      const existing = await prisma.subscriber.create({ data: { companyId: "default-company", email: email.toUpperCase(), source: "website", firstName: "Keep", consentBasis: "CUSTOMER_OPT_IN", consentRecordedAt: new Date() } });
       const out = await optIn.offerAddressesToSubscribers({ companyId: "default-company", addresses: [email], source: "crm_test", actorId: actors.Admin.id, wording: "test wording", entity: { type: "Company", id: "default-company" } });
       expect(out).toEqual({ added: 0, alreadySubscribed: 1, optedOut: 0, skipped: 0 });
       const after = await prisma.subscriber.findUnique({ where: { id: existing.id } });
@@ -349,20 +350,66 @@ describe.skipIf(!enabled)("subscribers tick boxes, customer-to-lead links and le
     it("the campaign audience is exactly the active subscribers with a recorded basis: a typed address, an unsubscribed one and a suppressed one are left out", async () => {
       const created = await worker.snapshotAudienceChunk(campaignId, COMPANY, null);
       const sends = await prisma.marketingCampaignSend.findMany({ where: { campaignId }, select: { subscriber: { select: { email: true } } } });
-      expect(created).toBe(3);
-      expect(sends.map((s) => s.subscriber.email).sort()).toEqual([addr("attested"), addr("customer"), addr("legacy")].sort());
+      // The safe default leaves out older records with no recorded origin too (LEGACY_UNVERIFIED), as well as the typed, unsubscribed and suppressed ones.
+      expect(created).toBe(2);
+      expect(sends.map((s) => s.subscriber.email).sort()).toEqual([addr("attested"), addr("customer")].sort());
     });
 
-    it("MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=true also leaves out older records with no recorded origin; nobody is unsubscribed by it", async () => {
-      process.env.MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS = "true";
+    it("MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=false is the business's explicit decision to keep sending to older records with no recorded origin; the default leaves them out and unsubscribes nobody", async () => {
+      process.env.MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS = "false";
       try {
         const { marketableSubscriberWhere } = await import("@/lib/subscriber-opt-in");
         const emails = (await prisma.subscriber.findMany({ where: marketableSubscriberWhere(COMPANY), select: { email: true } })).map((s) => s.email).sort();
-        expect(emails).toEqual([addr("attested"), addr("customer")].sort());
+        expect(emails).toEqual([addr("attested"), addr("customer"), addr("legacy")].sort());
       } finally {
         delete process.env.MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS;
       }
       expect((await subscriber(addr("legacy"), COMPANY))?.status).toBe("SUBSCRIBED");
+    });
+
+    it("re-offering an address that is already on the list records the staff member's statement for typed and older records only; an unsubscribed or suppressed row is never touched", async () => {
+      const optIn = await import("@/server/subscriber-opt-in");
+      const sub = (name: string) => prisma.subscriber.findFirstOrThrow({ where: { companyId: COMPANY, email: addr(name) } });
+      const before = { unsub: await sub("unsub"), suppressed: await sub("suppressed"), customer: await sub("customer") };
+      const out = await optIn.offerAddressesToSubscribers({
+        companyId: COMPANY,
+        addresses: [addr("typed"), addr("legacy"), addr("unsub"), addr("suppressed"), addr("customer"), addr("attested")],
+        source: "crm_test",
+        actorId: actors.Admin.id,
+        wording: "These customers have agreed (test wording)",
+        entity: { type: "Company", id: COMPANY },
+      });
+      expect(out).toMatchObject({ added: 0, alreadySubscribed: 4, optedOut: 2, qualified: 2 });
+      for (const name of ["typed", "legacy"]) {
+        expect(await sub(name)).toMatchObject({ status: "SUBSCRIBED", consentBasis: "STAFF_ATTESTED", consentRecordedById: actors.Admin.id, consentWording: "These customers have agreed (test wording)" });
+        expect((await sub(name)).consentRecordedAt).toBeInstanceOf(Date);
+      }
+      // nothing else moved: an opt-out wins, and a customer's own sign-up keeps its own basis and time
+      expect(await sub("unsub")).toEqual(before.unsub);
+      expect(await sub("suppressed")).toEqual(before.suppressed);
+      expect(await sub("customer")).toEqual(before.customer);
+      const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: "SUBSCRIBERS_OFFERED_BY_STAFF", entityId: COMPANY }, orderBy: { createdAt: "desc" } });
+      expect(JSON.stringify(audit.metadata)).not.toContain("@"); // counts only, never an address
+      expect(audit.metadata).toMatchObject({ qualified: 2 });
+    });
+
+    it("pasting a list that includes an address already on the list records the Administrator's statement on typed and older rows, and leaves an unsubscribed one alone", async () => {
+      as("Admin");
+      const company = actors.Admin.companyId; // createBulkSubscribers works on the signed-in person's own company
+      const seed = (name: string, data: Record<string, unknown>) => prisma.subscriber.create({ data: { companyId: company, email: addr(name), ...data } as never });
+      await seed("paste-typed", { source: "crm_new_lead", consentBasis: "STAFF_ENTERED" });
+      await seed("paste-legacy", { source: null, consentBasis: "LEGACY_UNVERIFIED" });
+      await seed("paste-unsub", { source: "crm_new_lead", consentBasis: "STAFF_ENTERED", status: "UNSUBSCRIBED", unsubscribedAt: new Date() });
+      const unsubBefore = await prisma.subscriber.findFirstOrThrow({ where: { companyId: company, email: addr("paste-unsub") } });
+      const out = await subs.createBulkSubscribers(`${addr("paste-typed")}
+${addr("paste-legacy")}
+${addr("paste-unsub")}`, true);
+      expect(out).toMatchObject({ created: 0, qualified: 2 });
+      for (const name of ["paste-typed", "paste-legacy"]) {
+        expect(await prisma.subscriber.findFirstOrThrow({ where: { companyId: company, email: addr(name) } })).toMatchObject({ status: "SUBSCRIBED", consentBasis: "STAFF_ATTESTED", consentRecordedById: actors.Admin.id });
+      }
+      expect(await prisma.subscriber.findFirstOrThrow({ where: { companyId: company, email: addr("paste-unsub") } })).toEqual(unsubBefore);
+      await prisma.subscriber.deleteMany({ where: { companyId: company, email: { in: ["paste-typed", "paste-legacy", "paste-unsub"].map(addr) } } });
     });
 
     it("pasting a list needs the Administrator's own statement: without it nothing is created; with it every address records who, when and the exact words", async () => {

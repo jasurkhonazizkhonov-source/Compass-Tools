@@ -1,11 +1,11 @@
 // Authenticated "who really submitted this" context for server-to-server lead ingestion.
 //
 // The public company website's server calls the CRM's /api/public/lead-capture on a visitor's behalf, so from the
-// CRM's side the connection (and every x-forwarded-for / x-vercel-ip-* header on it) describes THE WEBSITE'S SERVER,
+// CRM's side the connection (and every x-forwarded-for / CF-IP* header on it) describes THE WEBSITE'S SERVER,
 // not the visitor. Believing those would store the wrong IP and location. Instead the website forwards what ITS edge
 // observed in a signed envelope:
 //
-//   x-ct-visitor-context:   base64url(JSON { v:1, ts, ip?, city?, region?, country?, timezone? })   (raw Vercel header values)
+//   x-ct-visitor-context:   base64url(JSON { v:1, ts, ip?, city?, region?, country?, timezone? })   (raw edge location values)
 //   x-ct-visitor-signature: hex( HMAC-SHA256( LEAD_INGEST_SECRET, <the context header exactly as sent> ) )
 //
 // The secret is shared only between the two servers, so a visitor or script POSTing directly to the public endpoint
@@ -23,9 +23,9 @@ import { CLOUDFLARE_GEO_SOURCE, GEO_SOURCE, readApproximateLocation, type Approx
 /**
  * The only location sources the website may name in its signed context, each mapped to the stored label. The value is looked up here, never copied from
  * the payload, so a context can never inject an arbitrary text into the stored source. Anything else (or nothing: an older website) keeps the label
- * this CRM has always used for a signed context, "Vercel edge geolocation (approximate)".
+ * default label, GEO_SOURCE. The location fields themselves are still accepted whatever the source says; only the label differs.
  */
-const CONTEXT_LOCATION_SOURCES: Readonly<Record<string, string>> = { vercel: GEO_SOURCE, cloudflare: CLOUDFLARE_GEO_SOURCE };
+const CONTEXT_LOCATION_SOURCES: Readonly<Record<string, string>> = { cloudflare: CLOUDFLARE_GEO_SOURCE };
 
 export const VISITOR_CONTEXT_HEADER = "x-ct-visitor-context";
 export const VISITOR_SIGNATURE_HEADER = "x-ct-visitor-signature";
@@ -44,12 +44,12 @@ export type VisitorContextPayload = {
   /** Unix seconds when the website signed it. */
   ts: number;
   ip?: string;
-  /** Raw x-vercel-ip-* header values exactly as the website's edge supplied them (the city stays percent-encoded). */
+  /** Raw edge location values exactly as the website's edge supplied them (the city stays percent-encoded). */
   city?: string;
   region?: string;
   country?: string;
   timezone?: string;
-  /** Which edge produced the location fields above: "cloudflare" or "vercel" (anything else is ignored). Optional, so an older website keeps working. */
+  /** Which edge produced the location fields above: "cloudflare" (anything else is ignored and the default label is stored). Optional, so an older website keeps working. */
   source?: string;
 };
 
@@ -87,7 +87,7 @@ export function resolveVisitorContext(headers: Headers, nowMs: number = Date.now
 
 /**
  * The visitor facts of an ALREADY AUTHENTICATED context payload (v1 here, v2 in website-request-signature.ts). Even a correctly signed value is
- * validated like any other: shape, never a private/reserved address, location values only through the same reader the platform headers use, and the
+ * validated like any other: shape, never a private/reserved address, location values only through the same reader the edge headers use, and the
  * location source only from the allow-list above.
  */
 export function visitorFromContextPayload(payload: Partial<Pick<VisitorContextPayload, "ip" | "city" | "region" | "country" | "timezone" | "source">>): {
@@ -101,16 +101,7 @@ export function visitorFromContextPayload(payload: Partial<Pick<VisitorContextPa
     if (isValidIpAddress(candidate) && !isPrivateOrReservedIp(candidate)) ip = candidate;
   }
   const str = (v: unknown) => (typeof v === "string" && v.length <= 120 ? v : undefined);
-  const geoHeaders = new Headers();
-  const city = str(payload.city);
-  const region = str(payload.region);
-  const country = str(payload.country);
-  const timezone = str(payload.timezone);
-  if (city) geoHeaders.set("x-vercel-ip-city", city);
-  if (region) geoHeaders.set("x-vercel-ip-country-region", region);
-  if (country) geoHeaders.set("x-vercel-ip-country", country);
-  if (timezone) geoHeaders.set("x-vercel-ip-timezone", timezone);
-  const location = readApproximateLocation(geoHeaders);
+  const location = readApproximateLocation({ city: str(payload.city), region: str(payload.region), country: str(payload.country), timezone: str(payload.timezone) });
   const named = typeof payload.source === "string" && Object.prototype.hasOwnProperty.call(CONTEXT_LOCATION_SOURCES, payload.source) ? CONTEXT_LOCATION_SOURCES[payload.source] : undefined;
   return { ip, location, ...(location ? { locationSource: named ?? GEO_SOURCE } : {}) };
 }

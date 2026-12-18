@@ -3,9 +3,9 @@
 // own trusted path — never from the JSON body or a form field a visitor (or a
 // script POSTing directly to the public endpoint) could fill in:
 //   • the IP via getClientIp(), which believes forwarded-for style headers only
-//     when TRUSTED_PROXY / the Vercel runtime says a proxy we control overwrites
+//     when TRUSTED_PROXY says a proxy we control overwrites
 //     them, and rejects private/reserved/garbage values;
-//   • the location via getRequestLocation(), which reads the platform's x-vercel-ip-*
+//   • the location via getRequestLocation(), which reads the edge's CF-IP* location
 //     headers only behind that same trust gate.
 // When either cannot be determined it is simply absent — nothing is invented, and
 // when neither is known no row is written at all.

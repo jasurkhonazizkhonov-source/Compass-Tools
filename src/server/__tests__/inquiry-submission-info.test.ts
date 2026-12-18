@@ -28,7 +28,7 @@ const signed = (payload: object, secret = SECRET) => {
 beforeEach(() => {
   lookup = async () => ({ status: "unresolved", reason: "not-found" });
   vi.stubEnv("LEAD_INGEST_SECRET", SECRET);
-  vi.stubEnv("TRUSTED_PROXY", "vercel");
+  vi.stubEnv("TRUSTED_PROXY", "cloudflare");
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -39,59 +39,59 @@ const build = async (headers: Record<string, string>, serverToServer: boolean) =
 
 describe("buildInquirySubmissionInfo - a visitor posting directly (CRM Inquiries)", () => {
   it("records the trusted-proxy IPv4 and the platform's approximate location, with the capture time and no coordinates the database did not confirm", async () => {
-    const info = await build({ "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-city": "Los%20Angeles", "x-vercel-ip-country": "US", "x-vercel-ip-country-region": "CA", "x-vercel-ip-timezone": "America/Los_Angeles" }, false);
-    expect(info).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", geoSource: "Vercel edge geolocation (approximate)", capturedAt: NOW });
+    const info = await build({ "cf-connecting-ip": "203.0.113.42", "cf-ipcity": "Los%20Angeles", "cf-ipcountry": "US", "cf-region-code": "CA", "cf-timezone": "America/Los_Angeles" }, false);
+    expect(info).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles", geoSource: "Cloudflare edge geolocation (approximate)", capturedAt: NOW });
     expect(info).toMatchObject({ latitude: null, longitude: null, postalCode: null, accuracyRadiusKm: null });
   });
 
   it("records an IPv6 client in full, and falls back to the LOCAL database (with its source) when the platform sent no location", async () => {
     lookup = async (ip) => (ip === "2001:db8::7334" ? resolved() : { status: "unresolved", reason: "not-found" });
-    const info = await build({ "x-vercel-forwarded-for": "2001:db8::7334" }, false);
+    const info = await build({ "cf-connecting-ip": "2001:db8::7334" }, false);
     expect(info).toMatchObject({ ipAddress: "2001:db8::7334", ipVersion: "v6", city: "Sydney", region: "New South Wales", country: "Australia", countryCode: "AU", timeZone: "Australia/Sydney", geoSource: "DBIP-City-Lite (2026-11-01)" });
   });
 
   it("an IP the database cannot place is still recorded, honestly without any location (and without a geo source)", async () => {
-    const info = await build({ "x-vercel-forwarded-for": "198.51.100.7" }, false);
+    const info = await build({ "cf-connecting-ip": "198.51.100.7" }, false);
     expect(info).toMatchObject({ ipAddress: "198.51.100.7", ipVersion: "v4", city: null, region: null, country: null, countryCode: null, timeZone: null, geoSource: null });
   });
 
   it("a forged x-forwarded-for / Forwarded / x-real-ip cannot override the platform's address, and with NO trusted proxy forged headers record nothing", async () => {
     const forged = { "x-forwarded-for": "8.8.8.8", forwarded: "for=1.1.1.1", "x-real-ip": "9.9.9.9" };
-    expect((await build({ "x-vercel-forwarded-for": "203.0.113.42", ...forged }, false))!.ipAddress).toBe("203.0.113.42");
+    expect((await build({ "cf-connecting-ip": "203.0.113.42", ...forged }, false))!.ipAddress).toBe("203.0.113.42");
     vi.stubEnv("TRUSTED_PROXY", "none");
-    expect(await build({ "x-vercel-forwarded-for": "203.0.113.42", ...forged }, false)).toBeUndefined();
+    expect(await build({ "cf-connecting-ip": "203.0.113.42", ...forged }, false)).toBeUndefined();
   });
 
   it("private, loopback, carrier-grade-NAT and garbage addresses are never stored as a visitor's IP", async () => {
     for (const bad of ["10.0.0.5", "192.168.1.1", "127.0.0.1", "100.64.0.1", "169.254.1.1", "::1", "fe80::1", "not-an-ip"]) {
-      expect(await build({ "x-vercel-forwarded-for": bad }, false), bad).toBeUndefined();
+      expect(await build({ "cf-connecting-ip": bad }, false), bad).toBeUndefined();
     }
   });
 
   it("an IPv4-mapped IPv6 address is stored as the IPv4 it really is", async () => {
-    expect(await build({ "x-vercel-forwarded-for": "::ffff:203.0.113.9" }, false)).toMatchObject({ ipAddress: "203.0.113.9", ipVersion: "v4" });
+    expect(await build({ "cf-connecting-ip": "::ffff:203.0.113.9" }, false)).toMatchObject({ ipAddress: "203.0.113.9", ipVersion: "v4" });
   });
 
   it("a failing geolocation lookup never loses the IP and never throws", async () => {
     lookup = async () => {
       throw new Error("mmdb exploded");
     };
-    expect(await build({ "x-vercel-forwarded-for": "203.0.113.42" }, false)).toMatchObject({ ipAddress: "203.0.113.42", city: null, geoSource: null });
+    expect(await build({ "cf-connecting-ip": "203.0.113.42" }, false)).toMatchObject({ ipAddress: "203.0.113.42", city: null, geoSource: null });
   });
 
   it("a direct visitor who also sends a signed context is believed only if it verifies; an unverifiable one records NOTHING (it is not silently replaced by headers)", async () => {
-    expect(await build({ "x-vercel-forwarded-for": "203.0.113.42", ...signed({ ip: "198.51.100.77" }) }, false)).toMatchObject({ ipAddress: "198.51.100.77" });
-    expect(await build({ "x-vercel-forwarded-for": "203.0.113.42", ...signed({ ip: "198.51.100.77" }, "a-completely-different-secret-value-xx") }, false)).toBeUndefined();
+    expect(await build({ "cf-connecting-ip": "203.0.113.42", ...signed({ ip: "198.51.100.77" }) }, false)).toMatchObject({ ipAddress: "198.51.100.77" });
+    expect(await build({ "cf-connecting-ip": "203.0.113.42", ...signed({ ip: "198.51.100.77" }, "a-completely-different-secret-value-xx") }, false)).toBeUndefined();
   });
 });
 
 describe("buildInquirySubmissionInfo - the website's SERVER posting for the visitor (Business Flights Get In Touch)", () => {
   it("the connection's own headers describe the WEBSITE'S server and are never consulted: with no signed context nothing is recorded", async () => {
-    expect(await build({ "x-vercel-forwarded-for": "76.76.21.21", "x-forwarded-for": "76.76.21.21", "x-vercel-ip-country": "US" }, true)).toBeUndefined();
+    expect(await build({ "cf-connecting-ip": "76.76.21.21", "x-forwarded-for": "76.76.21.21", "cf-ipcountry": "US" }, true)).toBeUndefined();
   });
 
   it("a verified signed context supplies the visitor's IP and the website edge's approximate location", async () => {
-    const info = await build({ "x-vercel-forwarded-for": "76.76.21.21", ...signed({ ip: "203.0.113.42", city: "Los%20Angeles", region: "CA", country: "US", timezone: "America/Los_Angeles" }) }, true);
+    const info = await build({ "cf-connecting-ip": "76.76.21.21", ...signed({ ip: "203.0.113.42", city: "Los%20Angeles", region: "CA", country: "US", timezone: "America/Los_Angeles" }) }, true);
     expect(info).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Los Angeles", region: "California", country: "United States", countryCode: "US", timeZone: "America/Los_Angeles" });
     expect(info!.ipAddress).not.toBe("76.76.21.21");
   });
@@ -105,7 +105,7 @@ describe("buildInquirySubmissionInfo - the website's SERVER posting for the visi
     lookup = async () => resolved();
     const info = await build({ ...signed({ ip: "203.0.113.42", country: "AU" }) }, true);
     expect(info).toMatchObject({ ipAddress: "203.0.113.42", city: "Sydney", region: "New South Wales", countryCode: "AU", timeZone: "Australia/Sydney" });
-    expect(info!.geoSource).toBe("Vercel edge geolocation (approximate) + DBIP-City-Lite (2026-11-01)");
+    expect(info!.geoSource).toBe("Edge geolocation (approximate) + DBIP-City-Lite (2026-11-01)");
   });
 
   it("a country-only context whose country the database contradicts is NOT blended: it stays country-only, with the website's own label", async () => {

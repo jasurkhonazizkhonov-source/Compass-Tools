@@ -65,14 +65,14 @@ beforeEach(() => {
   failGeo = false;
   vi.stubEnv("LEAD_INGEST_SECRET", SECRET);
   vi.stubEnv("WEBSITE_SIGNATURE_REQUIRED", "true"); // strict mode (the final rollout state)
-  vi.stubEnv("TRUSTED_PROXY", "vercel");
+  vi.stubEnv("TRUSTED_PROXY", "cloudflare");
 });
 afterEach(() => vi.unstubAllEnvs());
 
 describe("POST /api/public/crm-inquiry (CRM Inquiries) - the request IS the visitor", () => {
   it("stores the trusted IPv4 and approximate location in the same insert as the inquiry", async () => {
     const { POST } = await import("@/app/api/public/crm-inquiry/route");
-    const res = await POST(post("crm-inquiry", { "x-vercel-forwarded-for": "203.0.113.42", "x-vercel-ip-city": "Los%20Angeles", "x-vercel-ip-country": "US", "x-vercel-ip-country-region": "CA" }));
+    const res = await POST(post("crm-inquiry", { "cf-connecting-ip": "203.0.113.42", "cf-ipcity": "Los%20Angeles", "cf-ipcountry": "US", "cf-region-code": "CA" }));
     expect(res.status).toBe(200);
     expect(created).toHaveLength(1); // one insert - the info cannot be lost or detached
     expect(created[0].source).toBe("CRM_WEBSITE");
@@ -81,7 +81,7 @@ describe("POST /api/public/crm-inquiry (CRM Inquiries) - the request IS the visi
 
   it("an IP, location or nested submissionInfo typed into the JSON body is ignored", async () => {
     const { POST } = await import("@/app/api/public/crm-inquiry/route");
-    await POST(post("crm-inquiry", { "x-vercel-forwarded-for": "203.0.113.42" }, { ...BODY, ipAddress: "8.8.8.8", city: "Atlantis", country: "Mars", submissionInfo: { create: { ipAddress: "6.6.6.6" } } }));
+    await POST(post("crm-inquiry", { "cf-connecting-ip": "203.0.113.42" }, { ...BODY, ipAddress: "8.8.8.8", city: "Atlantis", country: "Mars", submissionInfo: { create: { ipAddress: "6.6.6.6" } } }));
     expect(infoOf()).toMatchObject({ ipAddress: "203.0.113.42", city: null });
     expect(JSON.stringify(created[0])).not.toMatch(/8\.8\.8\.8|6\.6\.6\.6|Atlantis|Mars/);
   });
@@ -98,7 +98,7 @@ describe("POST /api/public/crm-inquiry (CRM Inquiries) - the request IS the visi
   it("a geolocation failure never fails the inquiry and never loses the IP", async () => {
     failGeo = true;
     const { POST } = await import("@/app/api/public/crm-inquiry/route");
-    const res = await POST(post("crm-inquiry", { "x-vercel-forwarded-for": "203.0.113.42" }));
+    const res = await POST(post("crm-inquiry", { "cf-connecting-ip": "203.0.113.42" }));
     expect(res.status).toBe(200);
     expect(infoOf()).toMatchObject({ ipAddress: "203.0.113.42", city: null });
   });
@@ -107,7 +107,7 @@ describe("POST /api/public/crm-inquiry (CRM Inquiries) - the request IS the visi
 describe("POST /api/public/contact-inquiry (Business Flights Get In Touch) - the request is the website's SERVER", () => {
   it("a verified signed visitor context supplies the visitor's IP and location - not the website server's connection", async () => {
     const { POST } = await import("@/app/api/public/contact-inquiry/route");
-    const res = await POST(post("contact-inquiry", { "x-vercel-forwarded-for": "76.76.21.21", ...signedHeaders({ ip: "203.0.113.42", city: "Sydney", region: "NSW", country: "AU", timezone: "Australia/Sydney" }) }));
+    const res = await POST(post("contact-inquiry", { "cf-connecting-ip": "76.76.21.21", ...signedHeaders({ ip: "203.0.113.42", city: "Sydney", region: "NSW", country: "AU", timezone: "Australia/Sydney" }) }));
     expect(res.status).toBe(200);
     expect(created[0].source).toBe("BUSINESS_FLIGHTS_WEBSITE");
     expect(infoOf()).toMatchObject({ ipAddress: "203.0.113.42", ipVersion: "v4", city: "Sydney", countryCode: "AU", timeZone: "Australia/Sydney" });
@@ -116,14 +116,14 @@ describe("POST /api/public/contact-inquiry (Business Flights Get In Touch) - the
 
   it("with no signature the request is refused (no unsigned fallback); with no secret it is refused too; only development without the switch accepts it, recording nothing", async () => {
     const { POST } = await import("@/app/api/public/contact-inquiry/route");
-    const res = await POST(post("contact-inquiry", { "x-vercel-forwarded-for": "76.76.21.21", "x-vercel-ip-country": "US" }));
+    const res = await POST(post("contact-inquiry", { "cf-connecting-ip": "76.76.21.21", "cf-ipcountry": "US" }));
     expect(res.status).toBe(401);
     expect(created).toHaveLength(0);
     vi.stubEnv("LEAD_INGEST_SECRET", ""); // required but nothing can be verified: fail closed
-    expect((await POST(post("contact-inquiry", { "x-vercel-forwarded-for": "76.76.21.21", "x-vercel-ip-country": "US" }))).status).toBe(503);
+    expect((await POST(post("contact-inquiry", { "cf-connecting-ip": "76.76.21.21", "cf-ipcountry": "US" }))).status).toBe(503);
     expect(created).toHaveLength(0);
     vi.stubEnv("WEBSITE_SIGNATURE_REQUIRED", ""); // development without the switch
-    const legacy = await POST(post("contact-inquiry", { "x-vercel-forwarded-for": "76.76.21.21", "x-vercel-ip-country": "US" }));
+    const legacy = await POST(post("contact-inquiry", { "cf-connecting-ip": "76.76.21.21", "cf-ipcountry": "US" }));
     expect(legacy.status).toBe(200);
     expect(created).toHaveLength(1);
     expect(infoOf()).toBeUndefined();

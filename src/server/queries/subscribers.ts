@@ -40,6 +40,11 @@ export async function getSubscribers(params: { companyId: string; status?: Subsc
         unsubscribeReason: true,
         unsubscribeSource: true,
         unsubscribeRespondedAt: true,
+        // How the address arrived (consent evidence): shown to staff. The recorded wording is a fixed sentence, never customer-entered text.
+        consentBasis: true,
+        consentRecordedAt: true,
+        consentRecordedById: true,
+        consentWording: true,
       },
       // `id` tiebreaker for deterministic pagination (Pass 7 §25).
       orderBy: [{ subscribedAt: "desc" }, { id: "desc" }],
@@ -60,20 +65,26 @@ export async function getSubscribers(params: { companyId: string; status?: Subsc
         select: { subscriberId: true, sentAt: true, campaign: { select: { name: true } } },
       })
     : [];
+  const recorderIds = [...new Set(rows.map((r) => r.consentRecordedById).filter((id): id is string => !!id))];
+  const recorders = recorderIds.length ? await prisma.account.findMany({ where: { id: { in: recorderIds } }, select: { id: true, fullName: true } }) : [];
   const subscribers = rows.map((r) => {
     const last = r.status === "UNSUBSCRIBED" ? sends.find((s) => s.subscriberId === r.id && (!r.unsubscribedAt || !s.sentAt || s.sentAt <= r.unsubscribedAt)) : undefined;
-    return { ...r, email: emailRestricted ? maskCustomerEmail(r.email) : r.email, lastCampaignName: last?.campaign.name ?? null };
+    const { consentRecordedById, ...rest } = r;
+    return { ...rest, email: emailRestricted ? maskCustomerEmail(r.email) : r.email, lastCampaignName: last?.campaign.name ?? null, consentRecordedByName: recorders.find((a) => a.id === consentRecordedById)?.fullName ?? null };
   });
 
   return { subscribers, total, page, pageSize, pageCount: Math.max(1, Math.ceil(total / pageSize)) };
 }
 
 export async function getSubscriberCounts(companyId: string) {
-  const [total, subscribed, unsubscribed, suppressed] = await Promise.all([
+  const [total, subscribed, unsubscribed, suppressed, noAgreementRecorded, originUnknown] = await Promise.all([
     prisma.subscriber.count({ where: { companyId } }),
     prisma.subscriber.count({ where: { companyId, status: "SUBSCRIBED" } }),
     prisma.subscriber.count({ where: { companyId, status: "UNSUBSCRIBED" } }),
     prisma.subscriber.count({ where: { companyId, status: "SUPPRESSED" } }),
+    // Active subscribers marketing e-mail cannot reach because no agreement is recorded: typed by staff, or older with no recorded origin.
+    prisma.subscriber.count({ where: { companyId, status: "SUBSCRIBED", consentBasis: "STAFF_ENTERED" } }),
+    prisma.subscriber.count({ where: { companyId, status: "SUBSCRIBED", consentBasis: "LEGACY_UNVERIFIED" } }),
   ]);
-  return { total, subscribed, unsubscribed, suppressed };
+  return { total, subscribed, unsubscribed, suppressed, noAgreementRecorded, originUnknown };
 }

@@ -10,7 +10,7 @@
 // 'strict-dynamic' is deliberately NOT used here: it would make browsers ignore 'self', and the parser-inserted <script src> tags of a static page cannot carry a nonce.
 //
 // Safe by construction: nothing is changed for a page when anything about it is unexpected (no HTML, no base policy found); a failure leaves the base policy in force (the build is
-// not failed unless --require is given, which CI may use) and says so. Cloudflare/Vercel builds do not run this (they have their own build scripts): they keep the base policy.
+// not failed unless --require is given, which CI may use) and says so. The Cloudflare build does not run this (it has its own build script): they keep the base policy.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

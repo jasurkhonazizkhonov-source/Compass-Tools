@@ -79,6 +79,9 @@ services:
       args:
         # Public origin (not a secret). Baked into the static pages at build time and used for the Gmail OAuth redirect URI at run time.
         APP_BASE_URL: ${APP_BASE_URL:?Set APP_BASE_URL in .env, e.g. https://www.compass-tools.com}
+        # Optional and PUBLIC (empty = unchanged): only for quote pages served under the company website's host, docs/PUBLIC_QUOTE_URL.md.
+        ASSET_PREFIX: ${ASSET_PREFIX:-}
+        PUBLIC_QUOTE_BASE_URL: ${PUBLIC_QUOTE_BASE_URL:-}
     restart: unless-stopped
     depends_on:
       db:
@@ -97,9 +100,9 @@ services:
       APP_BASE_URL: ${APP_BASE_URL}
       # Optional address customers' quote links start with (src/lib/company-config.ts). Leave EMPTY until the public address really serves the quote pages: docs/PUBLIC_QUOTE_URL.md.
       PUBLIC_QUOTE_BASE_URL: ${PUBLIC_QUOTE_BASE_URL:-}
-      # How long a customer's quote link works after it was last SUCCESSFULLY e-mailed (src/lib/quote-link.ts). Empty = 20 days; 0 = no expiry.
+      # How long a customer's quote link works after it was last SUCCESSFULLY e-mailed (src/lib/quote-link.ts). Empty = 20 days; supported 15 to 365 (else 20 is used and a warning is logged); 0 = no expiry.
       QUOTE_LINK_TTL_DAYS: ${QUOTE_LINK_TTL_DAYS:-}
-      # "true" = marketing e-mail is not sent to subscribers whose origin was never recorded (consentBasis LEGACY_UNVERIFIED). Empty = they are still sent to.
+      # Empty (the safe default) = marketing e-mail is NOT sent to subscribers whose origin was never recorded (consentBasis LEGACY_UNVERIFIED). "false" = keep sending to them (an explicit business decision).
       MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: ${MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS:-}
       # The ONLY way to reach this container is through cloudflared, which receives Cloudflare's CF-Connecting-IP. Never publish the
       # app port on the host: with a reachable port a client could forge that header. See the guide, "Trusted proxy".
@@ -239,6 +242,8 @@ services:
       target: tools
       args:
         APP_BASE_URL: ${APP_BASE_URL:?Set APP_BASE_URL in .env}
+        ASSET_PREFIX: ${ASSET_PREFIX:-}
+        PUBLIC_QUOTE_BASE_URL: ${PUBLIC_QUOTE_BASE_URL:-}
     restart: "no"
     depends_on:
       db:

@@ -32,6 +32,16 @@ describe("AccountMenu - Connect Gmail", () => {
     expect(startGmailConnect).not.toHaveBeenCalled();
   });
 
+  it("the explanation is valid HTML (block content is never inside a paragraph) and logs no nesting or hydration error", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { dialog } = await openConnect("NOT_CONNECTED");
+    const explainer = within(dialog).getByTestId("gmail-permissions-explainer");
+    expect(explainer.closest("p")).toBeNull();
+    expect(explainer.parentElement?.tagName).toBe("DIV");
+    expect(errors.mock.calls.map((c) => String(c[0])).filter((m) => /cannot be a descendant|cannot contain a nested|hydration/i.test(m))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("Continue to Google starts the connection; Cancel does not", async () => {
     const first = await openConnect("NOT_CONNECTED");
     await first.user.click(within(first.dialog).getByRole("button", { name: "Cancel" }));

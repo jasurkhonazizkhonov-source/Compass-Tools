@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { describeSubscribeOutcome, marketableSubscriberWhere, SUBSCRIBE_BULK_LABEL, SUBSCRIBE_IMPORT_LABEL, SUBSCRIBE_LEAD_LABEL, SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED } from "../subscriber-opt-in";
+import { describeSubscribeOutcome, marketableSubscriberWhere, excludesUnverifiedSubscribers, SUBSCRIBE_BULK_LABEL, SUBSCRIBE_IMPORT_LABEL, SUBSCRIBE_LEAD_LABEL, SUBSCRIBE_CHECKBOX_DEFAULT_CHECKED } from "../subscriber-opt-in";
 
 describe("subscriber opt-in wording", () => {
   it("the tick box is the staff member's statement that the person agreed, and starts UNticked", () => {
@@ -11,8 +11,14 @@ describe("subscriber opt-in wording", () => {
   });
 
   it("marketing e-mail goes only to active subscribers with a recorded basis; an address a staff member only typed never qualifies", () => {
-    expect(marketableSubscriberWhere("co", {})).toEqual({ companyId: "co", status: "SUBSCRIBED", consentBasis: { in: ["CUSTOMER_OPT_IN", "STAFF_ATTESTED", "LEGACY_UNVERIFIED"] } });
-    expect(marketableSubscriberWhere("co", { MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: "true" })).toEqual({ companyId: "co", status: "SUBSCRIBED", consentBasis: { in: ["CUSTOMER_OPT_IN", "STAFF_ATTESTED"] } });
+    const safe = { companyId: "co", status: "SUBSCRIBED", consentBasis: { in: ["CUSTOMER_OPT_IN", "STAFF_ATTESTED"] } };
+    // The SAFE default: records whose origin was never recorded are not sent to unless the business explicitly says so.
+    expect(marketableSubscriberWhere("co", {})).toEqual(safe);
+    expect(marketableSubscriberWhere("co", { MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: "true" })).toEqual(safe);
+    for (const odd of ["", "  ", "no", "0", "FALSE1", "off"]) expect(marketableSubscriberWhere("co", { MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: odd }), odd).toEqual(safe); // a typo never opens the list
+    expect(marketableSubscriberWhere("co", { MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: " False " })).toEqual({ companyId: "co", status: "SUBSCRIBED", consentBasis: { in: ["CUSTOMER_OPT_IN", "STAFF_ATTESTED", "LEGACY_UNVERIFIED"] } });
+    expect(excludesUnverifiedSubscribers({})).toBe(true);
+    expect(excludesUnverifiedSubscribers({ MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: "false" })).toBe(false);
     for (const env of [{}, { MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: "true" }, { MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: "false" }, { MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS: "1" }]) {
       expect(JSON.stringify(marketableSubscriberWhere("co", env))).not.toContain("STAFF_ENTERED");
     }

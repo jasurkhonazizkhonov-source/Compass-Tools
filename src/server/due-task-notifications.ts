@@ -14,7 +14,7 @@ import { resolveBaseUrl } from "@/lib/company-config";
 const DUE_SOON_WINDOW_MS = 60 * 60 * 1000; // notify once a task is within 1 hour of its due time, or overdue
 
 /**
- * Extension point for a real scheduler (Vercel Cron, GitHub Actions schedule,
+ * Extension point for a real scheduler (a host cron job or systemd timer, GitHub Actions schedule,
  * an external queue worker, etc.) — see /api/cron/tasks. Scans pending tasks
  * that are due soon or overdue and haven't been notified yet, creates an
  * in-app Notification for the assigned agent (the only mechanism guaranteed

@@ -22,7 +22,7 @@ Automated evidence for the whole tree at this commit: `tsc --noEmit` clean, `esl
 | --- | --- | --- | --- |
 | Auth | Sign-in, session gate (`proxy.ts`), single-device sessions, sign-out-all | MT + DB | `session-enforcement-coverage`, `proxy` tests; `session-lifecycle.integration` skipped |
 | Auth | Google/Gmail connect, re-authorisation | EXT | needs real Google OAuth |
-| Auth | Last sign-in IP/location (Users page, Admin-only) | VWL / DB | IPv4/IPv6 + Cloudflare/Vercel/local-DB locations tested with mocks; no MMDB file shipped; DB columns unverified |
+| Auth | Last sign-in IP/location (Users page, Admin-only) | VWL / DB | IPv4/IPv6 + Cloudflare/local-DB locations tested with mocks; no MMDB file shipped; DB columns unverified |
 | Roles | Role checks, visibility (Admin/Manager teams/Agent/Ticketing) | MT + DB | `visibility`, `permissions` tests; manager-team integration skipped |
 | Leads | Create from website API/lead-capture, list, filters, detail, status, assignment, queue/pickup | MT + DB | route + action tests; `lead-queue`, `lead-capture` integration skipped |
 | Leads | Lead submission info (masked IP, audited reveal) | VWL / DB | reveal grant model is Admin **or granted** Manager/Ticketing (policy decision) |

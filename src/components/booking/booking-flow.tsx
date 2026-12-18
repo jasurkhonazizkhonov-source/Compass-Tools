@@ -106,7 +106,7 @@ export function BookingFlow({
   taxes: number;
   serviceFee: number;
   /** Customer-facing currency for this quote (frozen at send). The actual
-   * charge is always processed in USD — the "Amount to Charge (USD)"/"Full
+   * payment is always taken in USD — the "Amount you authorize (USD)"/"Full
    * booking total" figures below stay in USD, unchanged; this only affects
    * the DISPLAYED total the customer sees at the top of the price summary,
    * with a USD-equivalent note so it's never ambiguous which figure the
@@ -302,7 +302,7 @@ export function BookingFlow({
       if (!isValidCardNumber(card.cardNumber)) return `${label}Please enter a valid card number`;
       if (!isValidExpiry(Number(card.expiryMonth), Number(card.expiryYear))) return `${label}Please enter a valid expiration date`;
       if (!isValidCvvFormat(card.cvv, detectCardBrand(card.cardNumber))) return `${label}Please enter the card's security code (CVV/CVC)`;
-      if (amountFor(card) <= 0) return `${label}Please enter an amount to charge`;
+      if (amountFor(card) <= 0) return `${label}Please enter the amount you authorize`;
     }
     if (Math.abs(remaining) > 0.01) {
       return remaining > 0
