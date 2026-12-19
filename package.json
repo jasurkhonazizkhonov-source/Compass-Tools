@@ -117,6 +117,7 @@
   },
   "overrides": {
     "effect": "3.22.5",
+    "terser": "5.51.4",
     "@opennextjs/cloudflare": {
       "glob": "14.0.6"
     },

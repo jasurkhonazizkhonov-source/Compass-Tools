@@ -37,7 +37,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   const viewer = currentAccount ? { id: currentAccount.id, role: currentAccount.role, companyId: currentAccount.companyId } : null;
   const booking = await getBookingDetail(id, viewer);
   if (!booking) {
-    if (await bookingRecordExists(id)) return <AccessRestricted />;
+    if (await bookingRecordExists(id, viewer?.companyId)) return <AccessRestricted />;
     notFound();
   }
 

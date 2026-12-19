@@ -205,6 +205,7 @@ describe("Stripe removal — repo-wide verification", () => {
     path.join("src", "components", "booking", "booking-flow.tsx"), // validation + the one submit payload + clearing
     path.join("src", "lib", "card-validation.ts"), // isValidCvvFormat (format check only)
     path.join("src", "server", "actions", "booking.ts"), // schema key, format check, hand-off to the encrypting retention module, discard
+    path.join("src", "server", "actions", "booking-schema.ts"), // the card entry's input shape only (a string of at most 8 characters): moved here from booking.ts, which cannot export a schema; it handles no value
   ];
   const RETENTION_FILES = [
     path.join("src", "server", "security", "booking-cvv.ts"), // creation prep, destroy, 24h cleanup

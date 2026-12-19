@@ -69,9 +69,10 @@ export async function getQuotes(params: {
 
 // See contactRecordExists in queries/contacts.ts for why this exists —
 // unscoped existence check for the not-found vs. not-visible distinction.
-export async function quoteRecordExists(quoteId: string): Promise<boolean> {
-  const row = await prisma.quote.findUnique({ where: { id: quoteId }, select: { id: true } });
-  return row !== null;
+// With `companyId` (every page passes the viewer's own), a record of ANOTHER company counts as not existing: "access restricted" must never confirm that an id exists in a different tenant (audit L-05).
+export async function quoteRecordExists(quoteId: string, companyId?: string): Promise<boolean> {
+  const row = await prisma.quote.findUnique({ where: { id: quoteId }, select: { id: true, contact: { select: { companyId: true } } } });
+  return row !== null && (companyId === undefined || row.contact.companyId === companyId);
 }
 
 export async function getQuoteDetail(quoteId: string, viewer: Viewer) {

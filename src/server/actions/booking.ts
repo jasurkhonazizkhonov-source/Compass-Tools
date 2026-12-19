@@ -17,7 +17,7 @@ import { isValidCardNumber, isValidExpiry, isValidCvvFormat, detectCardBrand, la
 import { getClientIp } from "@/lib/request-ip";
 import { getRequestLocation } from "@/lib/request-geo";
 import { recordIpCapture } from "@/server/security/ip-capture";
-import { passengerSchema } from "@/server/actions/booking-schema";
+import { submitBookingSchema } from "@/server/actions/booking-schema";
 import { BOOKING_LIMITS as L } from "@/lib/booking-limits";
 import { sendBookingSignedNotification } from "@/server/booking-notification";
 import { resolveBaseUrl } from "@/lib/company-config";
@@ -131,44 +131,6 @@ export async function trackBookingFormStarted(token: string) {
 // still has the page open from before this field was restored is not
 // rejected mid-checkout; the form itself requires it, and when it IS sent it
 // must be well-formed.
-const cardEntrySchema = z.object({
-  cardholderName: z.string().min(1).max(L.signedName),
-  cardNumber: z.string().min(12).max(23), // allows spaces; stripped before validation
-  cvv: z.string().max(8).optional(),
-  expiryMonth: z.number().int().min(1).max(12),
-  expiryYear: z.number().int(),
-  amount: z.number().positive(),
-});
-
-const submitBookingSchema = z.object({
-  token: z.string(),
-  // A quote prices a handful of travellers; the exact number is checked against the quote below. The ceiling only stops an enormous list from being parsed.
-  passengers: z.array(passengerSchema).min(1).max(100),
-  // The customer may type a contact number or address, or leave it blank to keep the one on file (the page only ever receives a masked copy): the server then fills it in from
-  // the quote's own contact. One or the other is required; the final values are validated below exactly as before.
-  contactPhone: z.string().max(L.phone).optional(),
-  contactEmail: z.string().max(L.email).optional(),
-  useContactPhoneOnFile: z.boolean().optional(),
-  useContactEmailOnFile: z.boolean().optional(),
-  billingAddress: z.string().min(1).max(L.addressLine),
-  billingApt: z.string().max(L.addressPart).optional(),
-  billingCity: z.string().min(1).max(L.addressPart),
-  billingState: z.string().min(1).max(L.addressPart),
-  billingZip: z.string().min(1).max(L.postalCode),
-  billingCountry: z.string().min(1).max(L.addressPart),
-  // Card collection — native CRM fields, no external processor. One or
-  // more payment methods, each with its own allocated amount (a booking
-  // may split payment across multiple cards) — the server independently
-  // re-validates every one of these (format checks on the client are UX
-  // only, never trusted as a security control) and independently
-  // re-validates that the allocated amounts sum to the booking total.
-  paymentMethods: z.array(cardEntrySchema).min(1).max(6),
-  paymentConsent: z.literal(true),
-  gratuityAmount: z.number().min(0),
-  termsAccepted: z.literal(true),
-  signedName: z.string().min(1).max(L.signedName),
-});
-
 export type SubmitBookingInput = z.infer<typeof submitBookingSchema>;
 
 export type SubmitBookingResult =

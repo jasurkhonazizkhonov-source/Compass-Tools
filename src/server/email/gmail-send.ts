@@ -226,7 +226,20 @@ export async function checkGmailSendReadiness(accountId: string, options: { veri
   }
 }
 
+/** True when a value carries a line break or a NUL. Those are the characters that turn one address field into several headers or recipients (header injection). */
+function hasLineBreakOrNul(value: string | undefined): boolean {
+  return typeof value === "string" && /[\r\n\0\u2028\u2029]/.test(value);
+}
+
+export const INVALID_RECIPIENT_MESSAGE = "That recipient address is not valid, so nothing was sent.";
+
 export async function sendViaGmail(input: GmailSendInput): Promise<GmailSendResult> {
+  // Defence in depth (security audit L-04): the address fields must be single-line. The callers validate addresses, but this is the one place every message leaves from, and
+  // nodemailer would read "a@x.com\r\nBcc: b@y.com" as an address GROUP that still delivers to b@y.com. Refused before the connection is even looked up.
+  const bcc = Array.isArray(input.bcc) ? input.bcc : [input.bcc];
+  if (hasLineBreakOrNul(input.to) || hasLineBreakOrNul(input.replyTo) || bcc.some(hasLineBreakOrNul) || hasLineBreakOrNul(input.senderName)) {
+    return { ok: false, code: "SEND_FAILED", error: INVALID_RECIPIENT_MESSAGE };
+  }
   const connection = await prisma.gmailConnection.findUnique({ where: { accountId: input.accountId }, include: { account: { select: { status: true } } } });
   // The one place every email leaves from: nothing is sent from a deactivated person's mailbox, whoever or whatever asked for it. The stored connection is left alone, so
   // reactivating the account restores sending. There is no authorised stand-in sender; adding one is a business decision, not a fallback to take silently.

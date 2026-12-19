@@ -57,7 +57,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   ]);
 
   if (!lead) {
-    if (await leadRecordExists(id)) return <AccessRestricted />;
+    if (await leadRecordExists(id, currentAccount?.companyId)) return <AccessRestricted />;
     notFound();
   }
 

@@ -107,9 +107,10 @@ export async function searchContacts(query: string, viewer: Viewer, excludeConta
 // at all" (real 404) from "record exists but this viewer can't see it"
 // (Access Restricted page). Never returns any field beyond `id` so it can't
 // leak data about a record the viewer isn't authorized to see.
-export async function contactRecordExists(contactId: string): Promise<boolean> {
-  const row = await prisma.contact.findUnique({ where: { id: contactId }, select: { id: true } });
-  return row !== null;
+// With `companyId` (every page passes the viewer's own), a record of ANOTHER company counts as not existing: "access restricted" must never confirm that an id exists in a different tenant (audit L-05).
+export async function contactRecordExists(contactId: string, companyId?: string): Promise<boolean> {
+  const row = await prisma.contact.findUnique({ where: { id: contactId }, select: { id: true, companyId: true } });
+  return row !== null && (companyId === undefined || row.companyId === companyId);
 }
 
 // Deliberately `select`-narrowed to {id, fullName} — never a bare `true` —

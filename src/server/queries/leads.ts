@@ -116,9 +116,10 @@ export async function listLeadsForEnrollment(viewer: Viewer) {
 
 // See contactRecordExists in queries/contacts.ts for why this exists —
 // unscoped existence check for the not-found vs. not-visible distinction.
-export async function leadRecordExists(leadId: string): Promise<boolean> {
-  const row = await prisma.lead.findUnique({ where: { id: leadId }, select: { id: true } });
-  return row !== null;
+// With `companyId` (every page passes the viewer's own), a record of ANOTHER company counts as not existing: "access restricted" must never confirm that an id exists in a different tenant (audit L-05).
+export async function leadRecordExists(leadId: string, companyId?: string): Promise<boolean> {
+  const row = await prisma.lead.findUnique({ where: { id: leadId }, select: { id: true, contact: { select: { companyId: true } } } });
+  return row !== null && (companyId === undefined || row.contact.companyId === companyId);
 }
 
 // Every nested Account relation below is deliberately `select`-narrowed to

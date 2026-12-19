@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { buildBaseCsp } from "./src/lib/csp";
 import { HTTPS_UPGRADE_REDIRECT } from "./src/lib/https-redirect";
+import { PRIVATE_DISALLOW } from "./src/lib/marketing/crawl-rules";
 import { assetPrefixRewrites, canonicalHostRedirects, resolveAssetPrefix, serverActionAllowedOrigins } from "./src/lib/canonical-host";
 
 // Content-Security-Policy, two tiers (src/lib/csp.ts). Every signed-in CRM page, the customer card-entry pages and the sign-in page get the STRICT per-request-nonce
@@ -36,18 +37,9 @@ const SECURITY_HEADERS = [
 // pages private/no-store; this makes it an explicit, tested guarantee (and
 // keeps it true if a page were ever made static by mistake). Static assets
 // under /_next are intentionally NOT listed — they stay cacheable.
-const NO_STORE_SOURCES = [
-  "/quote/:path*",
-  "/bookings/:path*",
-  "/contacts/:path*",
-  "/users/:path*",
-  "/system-health/:path*",
-  "/failed-signins/:path*",
-  "/leads/:path*",
-  "/quotes/:path*",
-  "/subscriptions/:path*",
-  "/api/:path*",
-];
+// Derived from the one list of private route prefixes (src/lib/marketing/crawl-rules.ts, which a test keeps complete against src/app/(crm)), so a new private section
+// cannot be left without this header. "/api/" becomes "/api/:path*", "/dashboard" becomes "/dashboard/:path*" (which also matches "/dashboard" itself).
+const NO_STORE_SOURCES = PRIVATE_DISALLOW.map((prefix) => `${prefix.replace(/\/$/, "")}/:path*`);
 const NO_STORE = [{ key: "Cache-Control", value: "private, no-cache, no-store, max-age=0, must-revalidate" }];
 // A customer's quote link is private: if it is ever shared somewhere public, it must still not be listed in a search index.
 const NO_INDEX = [{ key: "X-Robots-Tag", value: "noindex, nofollow" }];

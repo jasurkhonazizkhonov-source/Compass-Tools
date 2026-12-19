@@ -41,7 +41,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
   const viewer = currentAccount ? { id: currentAccount.id, role: currentAccount.role, companyId: currentAccount.companyId } : null;
   const quote = await getQuoteDetail(id, viewer);
   if (!quote) {
-    if (await quoteRecordExists(id)) return <AccessRestricted />;
+    if (await quoteRecordExists(id, currentAccount?.companyId)) return <AccessRestricted />;
     notFound();
   }
 

@@ -45,7 +45,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
     currentAccount ? listLeadEligibleAgents(currentAccount.companyId) : Promise.resolve([]),
   ]);
   if (!contact) {
-    if (await contactRecordExists(id)) return <AccessRestricted />;
+    if (await contactRecordExists(id, currentAccount?.companyId)) return <AccessRestricted />;
     notFound();
   }
 

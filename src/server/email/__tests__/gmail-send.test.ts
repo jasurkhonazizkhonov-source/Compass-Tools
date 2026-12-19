@@ -343,3 +343,43 @@ describe("sendViaGmail — the provider's answers a campaign worker must tell ap
     expect(result).toEqual({ ok: true, messageId: "accepted-without-id" });
   });
 });
+
+// Security audit L-04: a line break in an address field must never reach Gmail. nodemailer already folds a break in a SUBJECT into a space (no extra header), but it
+// reads a break inside a recipient as an address group that still delivers to the smuggled address, so the recipient fields are refused outright.
+describe("sendViaGmail — header injection", () => {
+  const BREAKS = ["\r\nBcc: evil@example.test", "\nBcc: evil@example.test", "\u2028Bcc: evil@example.test", "\u0000"];
+
+  it.each(BREAKS)("refuses a recipient, bcc, reply-to or sender name containing a line break or NUL (%j) and never calls Gmail", async (bad) => {
+    seedConnection();
+    getAccessToken.mockResolvedValue({ token: "fresh-access-token" });
+    const { sendViaGmail } = await import("../gmail-send");
+    for (const patch of [{ to: `victim@example.test${bad}` }, { bcc: `staff@example.test${bad}` }, { bcc: ["ok@example.test", `x@example.test${bad}`] }, { replyTo: `r@example.test${bad}` }, { senderName: `Agent${bad}` }]) {
+      const result = await sendViaGmail({ ...BASE_INPUT, ...patch });
+      expect(result.ok, JSON.stringify(patch)).toBe(false);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("a line break in the SUBJECT is folded by the mail library: it can add no header and no recipient", async () => {
+    seedConnection();
+    getAccessToken.mockResolvedValue({ token: "fresh-access-token" });
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ id: "gmail-msg-1" }) });
+    const { sendViaGmail } = await import("../gmail-send");
+    const result = await sendViaGmail({ ...BASE_INPUT, subject: "Hello\r\nBcc: evil@example.test\r\nX-Injected: yes" });
+    expect(result.ok).toBe(true);
+    const decoded = Buffer.from(JSON.parse(fetchMock.mock.calls[0][1].body).raw, "base64url").toString("utf8");
+    const head = decoded.split(/\r?\n\r?\n/)[0].split(/\r?\n/);
+    expect(head.filter((line) => /^(Bcc|X-Injected):/i.test(line))).toEqual([]);
+    expect(head.filter((line) => /^Subject:/i.test(line))).toHaveLength(1);
+  });
+
+  it("ordinary single-line recipients, including a bcc list, still go through", async () => {
+    seedConnection();
+    getAccessToken.mockResolvedValue({ token: "fresh-access-token" });
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ id: "gmail-msg-2" }) });
+    const { sendViaGmail } = await import("../gmail-send");
+    const result = await sendViaGmail({ ...BASE_INPUT, bcc: ["a@example.test", "b@example.test"], replyTo: "agent@example.test" });
+    expect(result).toEqual({ ok: true, messageId: "gmail-msg-2" });
+  });
+});

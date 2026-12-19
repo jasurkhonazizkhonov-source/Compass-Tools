@@ -53,6 +53,19 @@ describe("security headers", () => {
     }
   );
 
+  it("every private route prefix is no-store (the list is derived from the one list of private prefixes, so none can be forgotten)", async () => {
+    const { PRIVATE_DISALLOW } = await import("../lib/marketing/crawl-rules");
+    expect(PRIVATE_DISALLOW.length).toBeGreaterThan(15);
+    for (const prefix of PRIVATE_DISALLOW) {
+      const base = prefix.replace(/\/$/, "");
+      for (const path of [base, `${base}/some/sub/page`]) {
+        const cc = (await headersFor(path)).get("cache-control") ?? "";
+        expect(cc, path).toMatch(/no-store/);
+        expect(cc, path).toMatch(/private/);
+      }
+    }
+  });
+
   it("the framework is not advertised: poweredByHeader is off, and no configured header re-adds X-Powered-By", async () => {
     expect(nextConfig.poweredByHeader).toBe(false);
     const rules = (await nextConfig.headers!()) as Array<{ headers: Array<{ key: string }> }>;

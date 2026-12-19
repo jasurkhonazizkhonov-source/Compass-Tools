@@ -8,6 +8,7 @@ import path from "node:path";
 //   effect   <= 3.22.0            GHSA-7589-6fvf-x4pw  (ReDoS in Schema.TemplateLiteral)   - pulled in by Prisma's config loader (@prisma/config pins an exact old version)
 //   glob     >= 9.0.0 <= 14.0.1   GHSA-3g3m-2fjr-6pw4  (AbortSignal cancellation bypass)   - pulled in by the Cloudflare adapter
 //   minimatch>= 7.0.0 <  11.0.1   GHSA-g3hv-75wg-m249  (DoS via globparts amplification)    - pulled in by glob and by ts-morph (shadcn CLI)
+//   terser   >= 5.0.0 <  5.51.3   GHSA-6jpm-p5cq-9q44  (input sourcemap sourcesContent leaks)  - @node-minify/terser (Cloudflare adapter tooling) pins an exact old version; 2026-12-19
 
 const root = process.cwd();
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { overrides?: Record<string, unknown> };
@@ -39,11 +40,19 @@ describe("the overrides that make the advisories fixable are in place", () => {
   it("glob is raised only for the Cloudflare adapter, and ts-morph only for the shadcn CLI (scoped: nothing else is moved)", () => {
     expect(pkg.overrides?.["@opennextjs/cloudflare"]).toEqual({ glob: "14.0.6" });
     expect(pkg.overrides?.shadcn).toEqual({ "ts-morph": "28.0.0" });
-    expect(Object.keys(pkg.overrides ?? {}).sort()).toEqual(["@opennextjs/cloudflare", "effect", "shadcn"]);
+    expect(Object.keys(pkg.overrides ?? {}).sort()).toEqual(["@opennextjs/cloudflare", "effect", "shadcn", "terser"]);
+  });
+  it("terser is pinned to a patched 5.x release (the Cloudflare adapter's minifier pins an exact old one, so only an override reaches the fix; same major, patch-level newer)", () => {
+    expect(pkg.overrides?.terser).toBe("5.51.4");
   });
 });
 
 describe("the lockfile resolves no copy inside a vulnerable range", () => {
+  it("terser: no copy from 5.0.0 up to (not including) 5.51.3", () => {
+    const copies = copiesOf("terser").filter((c) => !c.path.includes("@node-minify/terser/node_modules/@") && c.path.endsWith("node_modules/terser"));
+    expect(copies.length).toBeGreaterThan(0);
+    for (const c of copies) expect(inRange(c.version, [5, 0, 0], null, [5, 51, 3]), `${c.path}@${c.version}`).toBe(false);
+  });
   it("effect: every copy is newer than 3.22.0", () => {
     const copies = copiesOf("effect");
     expect(copies.length).toBeGreaterThan(0);

@@ -2271,9 +2271,9 @@ model Subscriber {
   // The exact wording the staff member confirmed (or the sign-up text), so a later review can see what was asserted.
   consentWording      String?          @db.VarChar(500)
   unsubscribedAt  DateTime?
-  // Opaque token embedded in the one-click unsubscribe link — never the
+  // Opaque token embedded in the one-click unsubscribe link (UUID v4: 122 random bits, applied by the client, so no migration; older rows keep their cuid) — never the
   // subscriber's own id/email, so the link can't be used to probe/enumerate.
-  unsubscribeToken String          @unique @default(cuid())
+  unsubscribeToken String          @unique @default(uuid(4))
 
   // Optional, customer-provided reason given on the unsubscribe page. Stored
   // only when the customer actually supplied one; cleared if they re-subscribe.
