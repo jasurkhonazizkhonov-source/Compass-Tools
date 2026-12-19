@@ -1,0 +1,182 @@
+/*
+ * Public website — Concept C "Enterprise Confidence".
+ *
+ * Everything here is scoped to the `.pub` wrapper rendered by (marketing)/layout.tsx, and this file is imported only from that layout, so
+ * the CRM, /login and the customer quote pages never receive any of it. The colour utilities used by the components (bg-pub-ink,
+ * text-pub-accent, ...) are declared in globals.css; this file defines what the themed ones resolve to, plus the few things Tailwind
+ * utilities cannot express (keyframes, focus colours per surface, the hero glow).
+ *
+ * Documentation: docs/PUBLIC_SITE_DESIGN_SYSTEM.md
+ */
+
+.pub {
+  /* Content surfaces (light). The ink / navy / teal / gold constants are not themed: they are the brand. */
+  --pub-bg: #ffffff;
+  --pub-paper: #f3f6f9;
+  --pub-surface: #ffffff;
+  --pub-line: #dbe3ec;
+  --pub-text: #101c2e;
+  --pub-muted: #526074;
+  /* Teal as TEXT on a light surface must be the deeper shade (the bright brand teal is only 2.4:1 on white). */
+  --pub-accent: #0b7567;
+  --pub-focus: #0b7567;
+
+  /* Motion tokens. */
+  --pub-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --pub-dur-fast: 160ms;
+  --pub-dur: 260ms;
+  --pub-dur-slow: 600ms;
+
+  background: var(--pub-bg);
+  color: var(--pub-text);
+}
+
+.dark .pub {
+  --pub-bg: #0a1424;
+  --pub-paper: #0d1a2e;
+  --pub-surface: #101f37;
+  --pub-line: #223555;
+  --pub-text: #e6edf8;
+  --pub-muted: #9db0cb;
+  --pub-accent: #2cc9b6;
+  --pub-focus: #2cc9b6;
+}
+
+/* Dark bands (hero, workflow, CTA, footer) always use the light-on-dark focus colour, in either theme. */
+.pub .pub-on-ink {
+  --pub-focus: #19b9a7;
+  --pub-accent: #19b9a7;
+  --pub-text: #e8eef7;
+  --pub-muted: #9fb2cf;
+  --pub-line: #1d3150;
+}
+
+/* One visible, 3:1+ focus ring for every interactive element on public pages (unlayered, so it beats the CRM base-layer rule). */
+.pub :focus-visible {
+  outline: 2px solid var(--pub-focus);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* Hero: a soft teal glow in the top-right corner of the ink band. A background image only, so nothing shifts and nothing animates. */
+.pub-hero-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(720px 340px at 88% 6%, rgb(25 185 167 / 0.18), transparent 70%);
+}
+
+/* Entrance: opacity + transform only (no layout, no shift). `both` keeps the element visible if the animation is removed. */
+@keyframes pub-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pub-rise {
+  animation: pub-rise var(--pub-dur-slow) var(--pub-ease) both;
+  animation-delay: var(--pub-delay, 0ms);
+}
+
+/* The workflow connectors. A short glow travels along the line, repeating every few seconds. Transform-only, clipped by the track. */
+@keyframes pub-flow-y {
+  0% {
+    transform: translateY(-120%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(330%);
+    opacity: 0;
+  }
+}
+@keyframes pub-flow-x {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(330%);
+    opacity: 0;
+  }
+}
+.pub-track {
+  /* No `position` here: this file is unlayered, so it would beat Tailwind (layered) `absolute` and pull the track into the grid. Each track sets its own. */
+  overflow: hidden;
+}
+.pub-pulse {
+  position: absolute;
+  pointer-events: none;
+}
+.pub-track-y .pub-pulse {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 30%;
+  background: linear-gradient(to bottom, transparent, #19b9a7, transparent);
+  animation: pub-flow-y 5.5s var(--pub-ease) infinite;
+  animation-delay: var(--pub-pulse-delay, 0s);
+}
+.pub-track-x .pub-pulse {
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 30%;
+  background: linear-gradient(to right, transparent, #19b9a7, transparent);
+  animation: pub-flow-x 5.5s var(--pub-ease) infinite;
+  animation-delay: var(--pub-pulse-delay, 0s);
+}
+
+/* Cards: the top rule grows on hover; the lift is a transform. */
+.pub-card {
+  transition:
+    transform var(--pub-dur) var(--pub-ease),
+    box-shadow var(--pub-dur) var(--pub-ease),
+    border-color var(--pub-dur) var(--pub-ease);
+}
+@media (hover: hover) {
+  .pub-card:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-pub-card);
+  }
+}
+
+/* Reading layout for the legal pages: a comfortable measure and generous rhythm. */
+.pub-prose {
+  max-width: 68ch;
+}
+.pub-prose h2 {
+  scroll-margin-top: 6rem;
+}
+.pub-prose p + p {
+  margin-top: 0.85rem;
+}
+
+/* Reading-progress-free table of contents: the current target gets a teal marker from the URL hash alone (no scroll listener). */
+.pub-toc a:target-within,
+.pub-toc a[aria-current="true"] {
+  color: var(--pub-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The global reduced-motion rule already collapses durations; the travelling glow is purely decorative, so hide it outright. */
+  .pub-pulse {
+    display: none;
+  }
+}

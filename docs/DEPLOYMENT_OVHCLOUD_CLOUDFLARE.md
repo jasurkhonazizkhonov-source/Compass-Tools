@@ -176,7 +176,7 @@ openssl rand -base64 32     # GMAIL_TOKEN_ENCRYPTION_KEY, CARD_ENCRYPTION_KEY, I
 | `APP_BASE_URL` | yes | `https://compass-tools.com`. **Baked into the static pages at build time** and used for the Gmail OAuth redirect URI at run time → changing the domain needs a rebuild. Must be `https://`. |
 | `POSTGRES_PASSWORD` | yes | Hex only (no characters needing URL escaping). Also builds the app's `DATABASE_URL` (`compose.yaml` does this; you never write `DATABASE_URL` for Docker). |
 | `POSTGRES_USER`, `POSTGRES_DB` | no | Default `compass`. Only applied when the volume is first created. |
-| `TUNNEL_TOKEN` | yes | Cloudflare dashboard → Networking → Tunnels → `compass-tools-vps`. A **secret**. |
+| `CLOUDFLARE_TUNNEL_TOKEN` | yes | Cloudflare dashboard → Networking → Tunnels → `compass-tools-vps`. A **secret**. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | yes | The existing OAuth client (§8). |
 | `INITIAL_ADMIN_EMAIL` | first start only | The Google account that becomes the first Admin; inert once any account exists (DEPLOYMENT.md §2b). |
 | `GMAIL_TOKEN_ENCRYPTION_KEY`, `CARD_ENCRYPTION_KEY`, `IP_ENCRYPTION_KEY`, `IP_HASH_KEY` | yes | See the warning above. |
@@ -801,7 +801,7 @@ bash deploy/rollback.sh <version>                                       # restar
 | Secret | How to rotate | Consequence / warning |
 |---|---|---|
 | `CRON_SECRET` | New value in `.env` → `bash deploy/compose.sh up -d app cvv-cleanup` | Safe, instant. Both containers read the same variable. |
-| `TUNNEL_TOKEN` | Dashboard → the tunnel → refresh/rotate the token; new value in `.env` → `bash deploy/compose.sh up -d cloudflared` | Brief tunnel interruption. Do this if the token may have been exposed. |
+| `CLOUDFLARE_TUNNEL_TOKEN` | Dashboard → the tunnel → refresh/rotate the token; new value in `.env` → `bash deploy/compose.sh up -d cloudflared` | Brief tunnel interruption. Do this if the token may have been exposed. |
 | `POSTGRES_PASSWORD` | `docker compose exec db psql -U compass -c "ALTER USER compass PASSWORD '<new>'"` (use a hex value), then edit `.env`, then `docker compose up -d` | Editing `.env` **alone does nothing** to an existing database. |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud → create a new secret → `.env` → `bash deploy/compose.sh up -d app` → delete the old secret | Sign-in uses the client **ID**; the secret matters for Connect Gmail. |
 | `CARD_ENCRYPTION_KEY` | **Never replace.** Add a new key to the key ring and re-encrypt: CARD_VAULT_SECURITY.md §6 (`bash deploy/compose.sh run --rm tools npm run cards:rotate`) | Replacing the value destroys access to every stored card. Keep every old key while any backup or card uses it. |
@@ -845,6 +845,10 @@ CARD_VAULT_SECURITY.md §13 and §19.7 and **require QSA/acquirer review**. In p
   pinned images (§18). Docker restarts crashed containers (`restart: unless-stopped`) but not unhealthy ones.
 * The image build needs ≈ 3 GB of memory (swap helps) and takes a few minutes; the site keeps serving the old container while it builds, but
   keep the build off peak hours.
+* The image build needs outbound HTTPS from the VPS: to the npm registry (dependencies), `apt.postgresql.org` and the Debian mirrors (the Dockerfile
+  installs the PostgreSQL 17 client), and to Google Fonts (`next/font` downloads the typefaces once at build time and serves them from the app itself;
+  the visitor's browser never contacts Google for fonts). Nothing at run time needs those hosts. A build with no internet access fails at the font step
+  with a clear error rather than producing an image without fonts.
 * `/api/health` is public and exposes readiness *categories* only (no hosts, keys, or values). Block it in Cloudflare WAF
   if you do not use an external monitor.
 * Approximate visitor **location** (city/region/country) is captured only when Cloudflare's "Add visitor location headers" transform is on, or from the local geolocation database (`docs/GEOIP.md`); the IP always is.

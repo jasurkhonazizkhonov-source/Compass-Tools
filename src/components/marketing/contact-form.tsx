@@ -128,7 +128,7 @@ export function ContactForm() {
 
   if (submitted) {
     return (
-      <div role="status" className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-300 flex flex-col items-center rounded-2xl border bg-background p-10 text-center shadow-sm">
+      <div role="status" className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-300 flex flex-col items-center p-10 text-center">
         <CheckCircle2 className="h-10 w-10 text-emerald-600 dark:text-emerald-400" aria-hidden />
         <h2 ref={successRef} tabIndex={-1} className="mt-4 text-lg font-semibold text-foreground outline-none">Thank you — your inquiry has been received</h2>
         <p className="mt-2 max-w-sm text-sm text-muted-foreground">
@@ -143,7 +143,7 @@ export function ContactForm() {
     <form
       onSubmit={(e) => handleSubmit(onSubmit)(e)}
       noValidate
-      className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-300 space-y-5 rounded-2xl border bg-background p-6 shadow-sm sm:p-8"
+      className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-300 space-y-5 p-6 sm:p-8"
     >
       {/* Honeypot — visually hidden AND removed from the accessibility tree
           (aria-hidden on the wrapper), so a screen reader never announces or
@@ -285,7 +285,7 @@ export function ContactForm() {
         </p>
       )}
 
-      <Button type="submit" size="lg" className="h-11 w-full gap-2" disabled={isSubmitting}>
+      <Button type="submit" size="lg" className="h-11 w-full gap-2 rounded-sm bg-pub-ink font-display text-[0.8125rem] font-semibold uppercase tracking-[0.1em] text-white hover:bg-pub-navy-2" disabled={isSubmitting}>
         {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
         {isSubmitting ? "Sending…" : "Send message"}
       </Button>

@@ -24,6 +24,16 @@ const uncommented = (s: string) => s.split("\n").filter((l) => !/^\s*#/.test(l))
 /** Source without full-line comments (`//` or `#`), so a rule is checked against what actually runs, not against prose that mentions it. */
 const code = (s: string) => s.split("\n").filter((l) => !/^\s*(\/\/|#)/.test(l)).join("\n");
 
+describe("compose.yaml: the variables it requires are the ones .env.example tells the owner to set", () => {
+  it("every ${NAME:?...} (a value compose refuses to start without) has a NAME= line in .env.example", () => {
+    // Regression: compose required CLOUDFLARE_TUNNEL_TOKEN while .env.example and the guide said TUNNEL_TOKEN, so following the guide stopped
+    // `compose up` (the CI smoke test sets the variable itself and could not notice).
+    const required = [...new Set([...uncommented(compose).matchAll(/\$\{([A-Z][A-Z0-9_]*):\?/g)].map((m) => m[1]))];
+    expect(required.length).toBeGreaterThan(3);
+    for (const name of required) expect(envExample, `${name} is required by compose.yaml but missing from .env.example`).toMatch(new RegExp(`^${name}=`, "m"));
+  });
+});
+
 describe("compose.yaml: nothing is exposed on the host", () => {
   it("no service publishes a port", () => {
     expect(uncommented(compose)).not.toMatch(/^\s+ports:/m);
@@ -103,7 +113,7 @@ describe("secrets stay out of the repository, the image and the build", () => {
 
   it(".env.example holds placeholders only and the git ignore rules protect real files", () => {
     // every secret-bearing variable is empty or an obvious "replace-with-…" placeholder - never a real-looking value
-    for (const m of envExample.matchAll(/^(POSTGRES_PASSWORD|TUNNEL_TOKEN|CARD_ENCRYPTION_KEY|IP_ENCRYPTION_KEY|IP_HASH_KEY|GMAIL_TOKEN_ENCRYPTION_KEY|CRON_SECRET|GOOGLE_CLIENT_SECRET)="([^"]*)"/gm)) {
+    for (const m of envExample.matchAll(/^(POSTGRES_PASSWORD|TUNNEL_TOKEN|CLOUDFLARE_TUNNEL_TOKEN|CARD_ENCRYPTION_KEY|IP_ENCRYPTION_KEY|IP_HASH_KEY|GMAIL_TOKEN_ENCRYPTION_KEY|CRON_SECRET|GOOGLE_CLIENT_SECRET)="([^"]*)"/gm)) {
       expect(m[2] === "" || /^(replace-with|your-)/.test(m[2]), `${m[1]} must be empty or a placeholder`).toBe(true);
     }
     const ignore = read(".gitignore");

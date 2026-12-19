@@ -81,8 +81,8 @@ describe("wrangler.jsonc", () => {
     expect(wranglerJson.services).toContainEqual({ binding: "WORKER_SELF_REFERENCE", service: wranglerJson.name });
   });
 
-  it("carries APP_BASE_URL as the production www origin and no secrets", () => {
-    expect(wranglerJson.vars.APP_BASE_URL).toBe("https://www.compass-tools.com");
+  it("carries APP_BASE_URL as the canonical (apex) production origin and no secrets", () => {
+    expect(wranglerJson.vars.APP_BASE_URL).toBe("https://compass-tools.com");
     expect(Object.keys(wranglerJson.vars)).toEqual(["APP_BASE_URL"]);
     // (comments may name the secrets that live in the dashboard; the configuration itself must not carry any)
     expect(JSON.stringify(wranglerJson)).not.toMatch(/DATABASE_URL|SECRET|PASSWORD|_KEY\b|TOKEN|postgres(ql)?:\/\//i);
@@ -117,7 +117,7 @@ describe("build entry point", () => {
     expect(script).toMatch(/refusing to build with a localhost origin/);
     expect(script).toMatch(/process\.env\.CLOUDFLARE_BUILD = "1"/);
     // the regex the script uses finds the https value in the committed wrangler.jsonc
-    expect(/"APP_BASE_URL"\s*:\s*"(https:\/\/[^"]+)"/.exec(wrangler)?.[1]).toBe("https://www.compass-tools.com");
+    expect(/"APP_BASE_URL"\s*:\s*"(https:\/\/[^"]+)"/.exec(wrangler)?.[1]).toBe("https://compass-tools.com");
   });
 
   it("build output and local state are git-ignored", () => {

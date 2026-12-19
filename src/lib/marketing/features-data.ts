@@ -22,6 +22,8 @@ export type MarketingFeature = {
   description: string;
   icon: LucideIcon;
   bullets: string[];
+  /** "The problem it addresses": one plain sentence about the everyday problem, with no product claim in it. */
+  problem: string;
   /** "How it works": three short, ordered steps that describe what the product really does. */
   steps: FeatureStep[];
   /** "What stays in your hands": honest limits and controls, stated plainly. */
@@ -33,6 +35,7 @@ export type MarketingFeature = {
 export const MARKETING_FEATURES: MarketingFeature[] = [
   {
     slug: "leads",
+    problem: "When inquiries arrive from several places, it is easy for one to wait unanswered, and it is not always clear who owns it.",
     navLabel: "Lead Management",
     seoTitle: "Lead Management for Travel Agencies",
     headline: "Every inquiry, tracked from first contact to first quote",
@@ -69,6 +72,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
   },
   {
     slug: "quotes",
+    problem: "Building an itinerary by hand and retyping it into an email is slow, and every retyped detail is a chance for a mistake.",
     navLabel: "Quote & Itinerary Management",
     seoTitle: "Quote and Itinerary Management",
     headline: "Build a professional fare quote in minutes",
@@ -105,6 +109,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
   },
   {
     slug: "customer-management",
+    problem: "A customer who books more than once is easy to record twice, and notes kept in different places lose the history.",
     navLabel: "Customer Management",
     seoTitle: "Customer Records and Contact Management",
     headline: "One record per customer, not one per trip",
@@ -141,6 +146,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
   },
   {
     slug: "bookings",
+    problem: "Once a quote is signed, the details end up in several places, and it is easy to lose track of what has been ticketed.",
     navLabel: "Booking Management",
     seoTitle: "Booking and Ticketing Status Tracking",
     headline: "From signed quote to ticketed booking",
@@ -177,6 +183,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
   },
   {
     slug: "email",
+    problem: "Messages sent from personal inboxes leave no record that the rest of the team can see.",
     navLabel: "Email Communication",
     seoTitle: "Send Email from Your Own Gmail Account",
     headline: "Send from your own inbox, logged where your team can see it",
@@ -213,6 +220,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
   },
   {
     slug: "sequences",
+    problem: "Follow-up depends on someone remembering to do it, and it slips when the day gets busy.",
     navLabel: "Automated Follow-Up",
     seoTitle: "Automated Email Follow-Up Sequences",
     headline: "Consistent follow-up, without a manual reminder for every lead",
@@ -249,6 +257,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
   },
   {
     slug: "analytics",
+    problem: "Managers need an accurate picture of the team’s work without having to ask each agent for a status.",
     navLabel: "Sales Visibility",
     seoTitle: "Sales Board, Commissions and Dashboard",
     headline: "See performance across the team, in your own currency",

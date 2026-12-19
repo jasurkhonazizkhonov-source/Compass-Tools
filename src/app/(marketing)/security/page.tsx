@@ -3,6 +3,7 @@ import { marketingMetadata } from "@/lib/marketing/seo";
 import { ShieldCheck, Lock, KeyRound, Server } from "lucide-react";
 import { PRODUCT_NAME } from "@/lib/company-config";
 import { Reveal } from "@/components/marketing/reveal";
+import { Container, CtaBand, PageHero, Section } from "@/components/marketing/public-ui";
 
 export const metadata: Metadata = marketingMetadata({
   title: `Security — ${PRODUCT_NAME}`,
@@ -41,36 +42,39 @@ const PRACTICES = [
 
 export default function SecurityPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6 sm:py-20">
-      <div className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-500">
-        <h1 className="text-4xl font-semibold tracking-tight text-foreground">Security</h1>
-        <p className="mt-4 max-w-2xl text-pretty text-muted-foreground">
-          A practical summary of how {PRODUCT_NAME} protects account access and customer information. This page
-          describes how the system is actually built — it does not claim any third-party certification.
-        </p>
-      </div>
+    <>
+      <PageHero
+        trail={[{ label: "Home", href: "/" }, { label: "Security" }]}
+        title={`How ${PRODUCT_NAME} protects access and customer information`}
+        lede={`A practical summary of how ${PRODUCT_NAME} protects account access and customer information.`}
+      />
 
-      <div className="mt-12 grid gap-6 sm:grid-cols-2">
-        {PRACTICES.map(({ icon: Icon, title, body }, i) => (
-          <Reveal key={title} delayMs={Math.min(i * 60, 180)}>
-            <div className="h-full rounded-xl border bg-background p-6 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-md">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1c3a5e]/10 dark:bg-[#d4a24e]/10">
-                <Icon className="h-5 w-5 text-[#1c3a5e] dark:text-[#d4a24e]" aria-hidden />
-              </div>
-              <h2 className="mt-3 text-sm font-semibold text-foreground">{title}</h2>
-              <p className="mt-2 text-sm text-muted-foreground">{body}</p>
-            </div>
-          </Reveal>
-        ))}
-      </div>
+      <Section className="py-12 sm:py-20">
+        <Container>
+          <ul className="grid gap-5 md:grid-cols-2">
+            {PRACTICES.map(({ icon: Icon, title, body }, i) => (
+              <li key={title}>
+                <Reveal delayMs={Math.min((i % 2) * 80, 160)} className="h-full">
+                  <div className="pub-card h-full rounded-md border border-l-4 border-pub-line border-l-pub-teal bg-pub-surface p-6 sm:p-8">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-sm bg-pub-ink">
+                        <Icon className="h-5 w-5 text-pub-teal" aria-hidden />
+                      </span>
+                      <h2 className="font-display text-2xl font-semibold tracking-tight text-pub-text">{title}</h2>
+                    </div>
+                    <p className="mt-4 text-[16px] leading-[1.7] text-pub-muted">{body}</p>
+                  </div>
+                </Reveal>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-8 rounded-sm border border-pub-gold bg-pub-gold/10 px-5 py-4 text-[15px] leading-relaxed text-pub-text">
+            This page describes how the system is actually built — it does not claim any third-party certification.
+          </p>
+        </Container>
+      </Section>
 
-      <p className="mt-10 text-sm text-muted-foreground">
-        Questions about a specific security practice?{" "}
-        <a href="/contact" className="underline underline-offset-4 transition-colors hover:text-foreground">
-          Get in touch
-        </a>
-        .
-      </p>
-    </div>
+      <CtaBand headingId="security-cta" title="Questions about a specific security practice?" />
+    </>
   );
 }

@@ -4,6 +4,7 @@ import { JsonLd } from "@/components/marketing/json-ld";
 import { LayoutDashboard, Clock, ShieldCheck } from "lucide-react";
 import { PRODUCT_NAME } from "@/lib/company-config";
 import { ContactForm } from "@/components/marketing/contact-form";
+import { Container, PageHero, Section } from "@/components/marketing/public-ui";
 
 // This page is Compass Tools' OWN public contact form (posts to
 // /api/public/crm-inquiry, shown only in the Admin "CRM Inquiries" inbox —
@@ -26,29 +27,33 @@ const REASSURANCES = [
 
 export default function ContactPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6 sm:py-20">
+    <>
       <JsonLd data={pageJsonLd("ContactPage", { name: `Contact ${PRODUCT_NAME}`, description: CONTACT_DESCRIPTION, path: "/contact" })} />
-      <div className="motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300 text-center">
-        <h1 className="text-4xl font-semibold tracking-tight text-balance text-foreground">Contact {PRODUCT_NAME}</h1>
-        <p className="mt-4 text-pretty text-muted-foreground">
-          Have a question about a demo, a feature, your account, or billing? Send us a message below and our team will get
-          back to you.
-        </p>
-      </div>
-
-      <div className="motion-safe:animate-in motion-safe:fade-in motion-safe:duration-500 mt-10 grid gap-4 sm:grid-cols-3">
-        {REASSURANCES.map(({ icon: Icon, title, body }) => (
-          <div key={title} className="rounded-xl border bg-background p-4 shadow-sm transition-colors hover:border-foreground/15">
-            <Icon className="h-5 w-5 text-[#1c3a5e] dark:text-[#d4a24e]" aria-hidden />
-            <h2 className="mt-2 text-sm font-semibold text-foreground">{title}</h2>
-            <p className="mt-1 text-xs text-muted-foreground">{body}</p>
+      <PageHero
+        trail={[{ label: "Home", href: "/" }, { label: "Contact" }]}
+        title={`Contact ${PRODUCT_NAME}`}
+        lede="Have a question about a demo, a feature, your account, or billing? Send us a message below and our team will get back to you."
+      />
+      <Section tone="paper" className="py-12 sm:py-20">
+        <Container className="grid items-start gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-14">
+          <ul className="space-y-4">
+            {REASSURANCES.map(({ icon: Icon, title, body }) => (
+              <li key={title} className="flex gap-4 rounded-md border border-l-4 border-pub-line border-l-pub-teal bg-pub-surface p-5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm bg-pub-ink">
+                  <Icon className="h-5 w-5 text-pub-teal" aria-hidden />
+                </span>
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-pub-text">{title}</h2>
+                  <p className="mt-1 text-sm leading-relaxed text-pub-muted">{body}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="rounded-md border border-t-[3px] border-pub-line border-t-pub-teal bg-pub-surface shadow-pub-card">
+            <ContactForm />
           </div>
-        ))}
-      </div>
-
-      <div className="mt-8">
-        <ContactForm />
-      </div>
-    </div>
+        </Container>
+      </Section>
+    </>
   );
 }

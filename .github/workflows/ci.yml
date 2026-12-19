@@ -67,7 +67,7 @@ jobs:
           fi
           # .env.example must contain placeholders only: no long base64/hex value assigned to a key/secret/token/password variable
           # (an obvious "replace-with-..." / "your-..." placeholder is fine).
-          if grep -nE '^(POSTGRES_PASSWORD|TUNNEL_TOKEN|CARD_ENCRYPTION_KEY|GMAIL_TOKEN_ENCRYPTION_KEY|IP_ENCRYPTION_KEY|IP_HASH_KEY|CRON_SECRET|GOOGLE_CLIENT_SECRET)="[A-Za-z0-9+/=_-]{40,}"' .env.example | grep -vE '="(replace-with|your-)'; then
+          if grep -nE '^(POSTGRES_PASSWORD|TUNNEL_TOKEN|CLOUDFLARE_TUNNEL_TOKEN|CARD_ENCRYPTION_KEY|GMAIL_TOKEN_ENCRYPTION_KEY|IP_ENCRYPTION_KEY|IP_HASH_KEY|CRON_SECRET|GOOGLE_CLIENT_SECRET)="[A-Za-z0-9+/=_-]{40,}"' .env.example | grep -vE '="(replace-with|your-)'; then
             echo ".env.example looks like it contains a real secret."; exit 1
           fi
           echo "clean"

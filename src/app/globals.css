@@ -56,6 +56,29 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Public website — Concept C "Enterprise Confidence" tokens. Purely additive: new names only (pub-*), so no CRM token above changes. The themed ones read
+   --pub-* variables that src/app/(marketing)/public-site.css defines on the public wrapper, so they exist only on public pages. See docs/PUBLIC_SITE_DESIGN_SYSTEM.md. */
+@theme inline {
+  --color-pub-ink: #08111f;
+  --color-pub-navy: #0d1b30;
+  --color-pub-navy-2: #13253f;
+  --color-pub-teal: #19b9a7;
+  --color-pub-gold: #c9a24a;
+  --color-pub-on-dark: #e8eef7;
+  --color-pub-on-dark-muted: #9fb2cf;
+  --color-pub-on-dark-line: #1d3150;
+  --color-pub-bg: var(--pub-bg);
+  --color-pub-paper: var(--pub-paper);
+  --color-pub-surface: var(--pub-surface);
+  --color-pub-line: var(--pub-line);
+  --color-pub-text: var(--pub-text);
+  --color-pub-muted: var(--pub-muted);
+  --color-pub-accent: var(--pub-accent);
+  --font-display: var(--font-pub-display), "Bahnschrift", "Segoe UI", sans-serif;
+  --shadow-pub-lift: 0 28px 50px -30px rgb(8 17 31 / 0.5);
+  --shadow-pub-card: 0 1px 2px rgb(8 17 31 / 0.04), 0 12px 28px -18px rgb(8 17 31 / 0.35);
+}
+
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);

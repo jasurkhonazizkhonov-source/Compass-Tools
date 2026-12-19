@@ -23,6 +23,9 @@ Deployment is **not** approved by any of this, and none of it changes production
 | 15 | Reply-detection real check | Real Gmail account | no |
 | 16 | Terser advisory | Decision | no |
 | 17 | Deployment approval | Owner | n/a |
+| 18 | Google Search Console follow-up (section 18) | Deployment + Cloudflare setting | **yes** (the www / http duplicates only disappear after a deploy and Always Use HTTPS) |
+| 19 | New public wording to read (section 19) | Review | no |
+| 20 | VPS `.env`: rename `TUNNEL_TOKEN` to `CLOUDFLARE_TUNNEL_TOKEN` if it was made from the old example (section 20) | Server access | **yes** (compose will not start without it) |
 
 ---
 
@@ -151,7 +154,7 @@ In **System Health** the reply-detection check should show every connected mailb
 ## 16. Terser advisory (build tooling only)
 
 `npm audit` (including dev dependencies) reports four moderate findings in one chain: `terser` (source-map content can leak into minified output) ← `@node-minify/terser` ← `@opennextjs/aws` ← `@opennextjs/cloudflare`. The production audit (`npm audit --omit=dev`) reports **0**. The chain is used only by the Cloudflare Workers build (`npm run cf:build`); the Docker/VPS image does not run it. `@opennextjs/aws` 4.3.1 (the newest) still pins the older `@node-minify/terser`; the patched `@node-minify/terser` 11.1.0 exists but nothing depends on it yet, so there is no non-breaking upgrade. Options: **wait** for upstream (recommended while Workers is not in use); **remove** the unused Workers tooling (`@opennextjs/cloudflare`, `wrangler`, the `cf:*` scripts, `open-next.config.ts`, `wrangler.jsonc`) after confirming you will not deploy to Workers; or add an `overrides` entry (not recommended: unsupported combination).
-Checked again on 18 Dec 2026: no newer `@opennextjs/aws` exists (4.3.1 is the latest and still depends on `@node-minify/terser` ^10.5.0). The Workers build cannot be run on the development machine (its launcher fails on the space in `F:Claude Workspace`), so an override could not be proven safe here and none was made. `terser` also appears under Vite as an optional helper, so removing the Workers tooling would probably clear the finding, but that has not been tested (check with `npm ls terser` and `npm audit` after any removal). One more thing to know before any Workers deploy: `wrangler.jsonc` sets `APP_BASE_URL` to the **www** host, while the live canonical host is the apex `compass-tools.com`; the canonical tags and the www/apex redirect are derived from that value, so a Workers deploy as configured would point them the other way. Change it first.
+Checked again on 18 Dec 2026: no newer `@opennextjs/aws` exists (4.3.1 is the latest and still depends on `@node-minify/terser` ^10.5.0). The Workers build cannot be run on the development machine (its launcher fails on the space in `F:Claude Workspace`), so an override could not be proven safe here and none was made. `terser` also appears under Vite as an optional helper, so removing the Workers tooling would probably clear the finding, but that has not been tested (check with `npm ls terser` and `npm audit` after any removal). Resolved in the repository on 19 Dec 2026: `wrangler.jsonc` set `APP_BASE_URL` to the **www** host while the live canonical host is the apex `compass-tools.com`. The canonical tags and the www/apex redirect are derived from that value, so a Workers deploy as configured would have pointed them the other way. It now names the apex (a test pins the value, and `docs/CLOUDFLARE_DEPLOYMENT.md` matches). This is a file in the repository only: nothing on Cloudflare was changed.
 
 ## 17. Deployment
 
@@ -171,3 +174,25 @@ Measured on 18 Dec 2026 (23:40 PST, plain public GET requests; the live site the
 | **Not found (404)**: `https://www.compass-tools.com/login` | Answered 404 when Google crawled it; on 18 Dec 2026 23:40 PST it answered **200** (noindex). A past crawl result, not a current fault. | Resolved | None | None. It will update at the next crawl. |
 
 Everything else checked and found correct: `robots.txt` (allows public pages, blocks private CRM prefixes and `/quote/`, lists the sitemap), `sitemap.xml` (14 canonical https URLs, no login, no duplicates), unique titles and descriptions on all public pages, no images without alt text, no internal links to `http` or `www` addresses, breadcrumb and site structured data with no invented ratings, prices or awards.
+
+## 19. Public website: Concept C is implemented (review the new wording)
+
+On 19 Dec 2026 the approved **Concept C (Enterprise Confidence)** design was applied to every public page: `/`, `/features`, the seven `/features/<slug>` pages, `/about`, `/security`, `/contact`, `/privacy`, `/terms`. The login page, the CRM, the customer quote and booking pages and the shared 404 page were deliberately not changed. How it is built and kept separate from the CRM: `docs/PUBLIC_SITE_DESIGN_SYSTEM.md`.
+
+**Legal wording is unchanged.** The Privacy and Terms pages only moved into a reading layout with a table of contents; a text comparison against the previous build found every sentence still present, the same sections in the same order. One thing to know, unchanged from before: the Terms page prints "Last updated: <the month it was built>" (it is generated from the build date, not from a revision date), so it shows the month of each rebuild. Whether that is the right way to date a legal document is yours to decide.
+
+**New wording written for the redesign, for you to read.** It uses only facts already stated elsewhere on the site, and invents no figure, customer, certification or guarantee:
+
+* Home: the "Built for everyone who touches a booking" section (agents, booking staff, managers and administrators, taken from the About page); the closing line "Talk to the Compass Tools team"; the four short Security-at-a-glance statements under the hero (each is a shorter form of a sentence on the Security page).
+* Each feature page: a one-sentence **"The problem it addresses"** (general, with no product claim in it) and a **"Where it fits in the workflow"** line built from the existing workflow text.
+* Security: the page heading is now "How Compass Tools protects access and customer information" (it was "Security"); the sentence that the page claims no third-party certification is now a highlighted note.
+
+**Measured (19 Dec 2026, production build, this development machine, which was under memory pressure so single runs vary a lot):** layout shift 0 everywhere; accessibility, best-practices and SEO scores 100 in every Lighthouse run; desktop performance 96 to 100; mobile performance (simulated slow phone) 95 to 99 on a feature page but only 67 to 88 on the home page, where the cost is main-thread JavaScript (hydration of the shared app providers plus the header menu), not loading (largest content 1.4 s). axe-core found no violations on any of the 14 pages in light and dark at phone and desktop width. One thing to do later for a faster phone score, deliberately **not** done here because it touches the shared root layout used by the CRM: load the toast and tooltip providers only inside the CRM instead of on every page.
+
+**Not verified here:** real-device and real-browser testing beyond Chromium (Safari and Firefox were not run), and the Docker image build (Docker is not installed on this machine; the CI Docker smoke test is the build evidence).
+
+## 20. Docker / VPS preparation notes (found while checking deployment readiness)
+
+* **Fixed in the repository:** `compose.yaml` requires `CLOUDFLARE_TUNNEL_TOKEN` in `.env`, but `.env.example` and the deployment guide said `TUNNEL_TOKEN`, so following the guide would have stopped `compose up` with a "Set CLOUDFLARE_TUNNEL_TOKEN" error (the CI smoke test sets the variable itself, so it could not notice). `.env.example` and the guide now use the name compose requires, and a test checks that every variable compose requires appears in `.env.example`. **If the VPS `.env` was written from the old example, rename the line before the next `deploy.sh`.** The container itself still receives it as `TUNNEL_TOKEN`; nothing about the tunnel changes.
+* The image build needs outbound HTTPS (npm registry, the PostgreSQL apt repository, Google Fonts for the self-hosted typefaces); now stated in the guide.
+* Nothing in this release changes the database schema, the Dockerfile, `compose.yaml`, the deploy scripts or any dependency.

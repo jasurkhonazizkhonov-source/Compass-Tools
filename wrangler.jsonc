@@ -25,8 +25,10 @@
   // NON-SECRET runtime variables only. Secrets (DATABASE_URL, CARD_ENCRYPTION_KEY, GOOGLE_CLIENT_SECRET, CRON_SECRET, …) are
   // set in the Cloudflare dashboard (Worker → Settings → Variables and Secrets) and are never written to this file.
   // APP_BASE_URL is also read by scripts/cloudflare-build.mjs as the build-time default for the statically generated pages.
+  // It is the CANONICAL origin: the apex. src/lib/canonical-host.ts redirects the other spelling (www) to whatever host this names, so a www value here
+  // would make the apex redirect to www, the opposite of the production system (docs/DEPLOYMENT_OVHCLOUD_CLOUDFLARE.md).
   "vars": {
-    "APP_BASE_URL": "https://www.compass-tools.com"
+    "APP_BASE_URL": "https://compass-tools.com"
   },
   "observability": {
     "enabled": true

@@ -8,6 +8,13 @@ import { PRODUCT_NAME } from "@/lib/company-config";
 // every public page and from each other, and must never contain text that Cloudflare's e-mail obfuscation turns into a link to /cdn-cgi/l/email-protection.
 const SRC = path.resolve(__dirname, "..", "..");
 const read = (...p: string[]) => readFileSync(path.join(SRC, ...p), "utf-8");
+
+/** A public page has exactly one H1: it comes from the shared PageHero (which renders the only <h1>), the page itself must not add another. */
+function expectSingleH1(page: string) {
+  expect((page.match(/<PageHero[\s>]/g) ?? []).length).toBe(1);
+  expect((page.match(/<h1[\s>]/g) ?? []).length).toBe(0);
+  expect((read("components", "marketing", "public-ui.tsx").match(/<h1[\s>]/g) ?? []).length).toBe(1);
+}
 const stripComments = (text: string) =>
   text
     .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -108,9 +115,12 @@ describe("meta descriptions and the overview's workflow", () => {
   it("the overview page renders the workflow with a link to every step and keeps a single H1", () => {
     const page = code("app", "(marketing)", "features", "page.tsx");
     expect(page).toContain("From first inquiry to a confirmed booking");
-    expect(page).toMatch(/FEATURE_FLOW\.map\(/);
-    expect(page).toMatch(/href=\{`\/features\/\$\{item\.slug\}`\}/);
-    expect((page.match(/<h1[\s>]/g) ?? []).length).toBe(1);
+    // The stages are drawn by the shared FlowPath component (workflow.tsx): every stage is a link to its page.
+    expect(page).toMatch(/<FlowPath\s*\/>/);
+    const flow = read("components", "marketing", "workflow.tsx");
+    expect(flow).toMatch(/FEATURE_FLOW\.map\(/);
+    expect(flow).toMatch(/href=\{`\/features\/\$\{item\.slug\}`\}/);
+    expectSingleH1(page);
   });
 });
 
@@ -123,7 +133,7 @@ describe("linking", () => {
 
   it("the detail page has one H1, a How it works list, a controls list, related-feature links and links to Security, Privacy, About and Contact", () => {
     const page = read("app", "(marketing)", "features", "[slug]", "page.tsx");
-    expect((page.match(/<h1[\s>]/g) ?? []).length).toBe(1);
+    expectSingleH1(page);
     for (const heading of ["How it works", "What stays in your hands", "Related features"]) expect(page).toContain(heading);
     for (const href of ["/security", "/privacy", "/about", "/contact", "/features"]) expect(page).toContain(`href="${href}"`);
     expect(page).toMatch(/feature\.related/);
