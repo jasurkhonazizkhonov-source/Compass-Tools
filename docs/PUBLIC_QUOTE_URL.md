@@ -23,7 +23,12 @@ The customer-facing link is **`https://businessflights.travel/quote/<token>`** (
 The quote pages are rendered by the CRM. Serving them under the website's host means requests for that host must reach the CRM and everything those pages load must come back from the CRM. Documented only;
 nothing is applied.
 
-1. **Forward** `GET` and `POST` for `/quote/<token>`, `/quote/<token>/book`, `/quote/<token>/confirmation` and `GET /api/track/quote-open/<token>` to the CRM origin, token shape `[A-Za-z0-9_-]{32}` only. Everything
+1. **Forward only these exact shapes** (an allow-list, never a bare prefix), `GET` and `POST` where the page is a form:
+   `^/quote/[A-Za-z0-9_-]{32}(/book|/confirmation)?$`, `^/api/track/quote-open/[A-Za-z0-9_-]{32}$` (GET) and `^/crm-static/_next/static/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$` (GET). That last pattern is deliberately written so that it cannot match a dot-segment on its own: every `.` must sit between two
+   name characters, so `..`, `/./`, a leading dot, an empty segment (`//`), a trailing `/` and any `%` are all rejected by the pattern itself (a looser `[A-Za-z0-9_./-]+` would still accept `/crm-static/_next/static/../../api/health`
+   and only a separate "no `..`" rule would stop it). It matches every file of a real production build (111 of 111 checked on 18 Dec 2026). A query string is not part of the path; the edge may keep it or drop it. **Why strict:** a web server resolves `/crm-static/%2e%2e/api/health` to `/api/health` before routing (standard URL dot-segment handling; measured on a production build of the
+   CRM, 18 Dec 2026), so a rule written as "forward `/crm-static/*`" would also reach every public CRM route through a dot-segment path. Keep Cloudflare's "Normalize incoming URLs" on as a second layer.
+   The CRM itself answers 404 for every other path under the prefix (`/crm-static/api/...`, `/crm-static/quote/...`, uploads, `/_next/data`, a missing file). Everything
    else under `/quote` stays the website's own 404. The website must not publish a `/quote` page of its own and must not list `/quote/*` in its sitemap.
 2. **The `/_next` collision (fixed on the CRM side with a build setting).** The quote page loads its scripts and styles from `/_next/static/...` on the host that served it; on the website host those paths belong to
    the *website's* build. Build the CRM with **`ASSET_PREFIX=/crm-static`** (a short lower-case path; docker build argument, see `.env.example`). The CRM's own files are then requested under `/crm-static/_next/...`,

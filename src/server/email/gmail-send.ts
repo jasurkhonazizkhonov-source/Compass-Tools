@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getGoogleClientId, getGoogleClientSecret } from "@/server/auth/google-config";
 import { decryptRefreshToken } from "@/server/security/gmail-token-encryption";
 import { GMAIL_SEND_SCOPE } from "@/server/auth/gmail-oauth-config";
+import { htmlToPlainText } from "@/server/email/design-system";
 import { DEFAULT_RATE_LIMIT_BACKOFF_MS } from "@/server/sender-quota";
 
 // Sends email via the Gmail API (users.messages.send), authenticated as
@@ -83,7 +84,8 @@ async function buildRawMessage(input: {
     bcc: input.bcc,
     subject: input.subject,
     html: input.html,
-    text: input.text,
+    // Every message carries a text part: the caller's own when it gave one (campaigns and sequences do), otherwise one derived from the HTML.
+    text: input.text ?? htmlToPlainText(input.html),
     replyTo: input.replyTo,
     // RFC 8058 one-click unsubscribe. Only an https URL is ever put in a header (a value with angle brackets, spaces or line breaks is refused, so a header can
     // never be injected); anything else sends the message without the pair rather than with a malformed one.

@@ -1,20 +1,7 @@
-// The premium visual layer of the outbound email system. Everything that
-// makes a Marketing / one-to-one / Sequence email look the way it does lives
-// here, on top of the SAME tokens the transactional templates already use —
-// one visual language, four deliberately different personalities:
-//
-//   marketing    — branded and editorial: logo header, a dark hero band that
-//                  carries the subject as the title, generous body, a clean
-//                  footer with the unsubscribe line.
-//   personal     — a one-to-one message from an agent (Lead / Contact
-//                  composer, Get in Touch replies): a quiet header, the agent's
-//                  own words in plain correspondence typography, a refined
-//                  signature. Nothing that reads as a mass mailing.
-//   sequence     — automated correspondence: the personal layout plus the
-//                  footer note and one-click unsubscribe an unattended send
-//                  must carry. Subtle branding, no hero.
-//   transactional / internal — still rendered by templates.ts' renderEmailCard,
-//                  which shares these tokens.
+// Shared tokens and helpers of the outbound e-mail system: colours, the escaping functions, the button, the author-content typography (PREMIUM_STYLE), the plain-text conversion.
+// The page every customer-facing e-mail is drawn on (navy header, light band, white signature section, navy footer) is itinerary-design.ts: the flight-itinerary e-mails, the ordinary
+// one-to-one e-mail, the sequence e-mail and the marketing e-mail all use it, with the itinerary or the author's message in the middle. The internal staff notifications keep their own page
+// (templates.ts' renderEmailCard), which shares the tokens below.
 //
 // Email HTML is not web HTML: tables for layout, inline styles for anything
 // that must survive, explicit widths, web-safe font stacks, a `<style>` block
@@ -24,7 +11,6 @@
 // background images. Anything written between the backticks of a template
 // literal below — CSS comments included — is literal text in every outbound
 // email, so engineering commentary stays up here in the TS comments.
-import type { ResolvedCompanyBranding } from "@/lib/company-config";
 
 export const EMAIL_TOKENS = {
   // A soft, restrained blue-gray page background — not a plain flat gray and
@@ -209,102 +195,49 @@ export const PREMIUM_STYLE = `<style>
   }
 </style>`;
 
-export type PremiumVariant = "marketing" | "personal" | "sequence";
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", middot: "·", rarr: "→", larr: "←", mdash: "—", ndash: "–", hellip: "…", bull: "•", copy: "©", reg: "®", trade: "™", laquo: "«", raquo: "»" };
 
-const CARD_WIDTH: Record<PremiumVariant, number> = { marketing: 640, personal: 620, sequence: 620 };
-
-function logoOrName(company: ResolvedCompanyBranding, width: number, height: number, nameSize: number): string {
-  return company.logoEmailUrl
-    ? `<img src="${escapeAttr(company.logoEmailUrl)}" alt="${escapeAttr(company.name)}" width="${width}" height="${height}" style="display:block; width:${width}px; height:${height}px; max-width:100%; object-fit:contain; object-position:left; border:0;" />`
-    : `<span style="font-family:${EMAIL_TOKENS.headingFont}; font-size:${nameSize}px; font-weight:700; color:${EMAIL_TOKENS.ink}; letter-spacing:-0.01em;">${escapeHtml(company.name)}</span>`;
-}
-
-/** Company name · website · phone, wrapped safely — never invents a legal line. */
-export function renderContactLine(company: ResolvedCompanyBranding): string {
-  const parts = [
-    company.website
-      ? `<a href="${escapeAttr(company.website)}" style="color:${EMAIL_TOKENS.textSubtle}; text-decoration:none; word-break:break-all; overflow-wrap:anywhere;">${escapeHtml(company.website.replace(/^https?:\/\//, ""))}</a>`
-      : null,
-    company.phone ? escapeHtml(company.phone) : null,
-  ].filter(Boolean);
-  return parts.join(" &middot; ");
-}
-
-export function renderPremiumShell(params: {
-  variant: PremiumVariant;
-  company: ResolvedCompanyBranding;
-  /** Already-rendered body HTML. */
-  bodyHtml: string;
-  /** Marketing only: the hero title (the campaign subject). */
-  title?: string;
-  preheader?: string;
-  /** Already-rendered footer inner HTML. */
-  footerHtml: string;
-  /** Personal/sequence: the already-rendered signature block, placed under the body. */
-  signatureHtml?: string;
-}): string {
-  const { variant, company, bodyHtml, title, preheader, footerHtml, signatureHtml } = params;
-  const brand = parseHex(company.brandColor) ? company.brandColor : EMAIL_TOKENS.ink;
-  const width = CARD_WIDTH[variant];
-  const isMarketing = variant === "marketing";
-
-  const header = isMarketing
-    ? `<td class="ct-pad" style="padding:26px 40px 22px; background:#ffffff;">${logoOrName(company, 144, 61, 21)}</td>`
-    : `<td class="ct-pad" style="padding:20px 32px 16px; background:#ffffff; border-bottom:1px solid ${EMAIL_TOKENS.hairline};">${logoOrName(company, 108, 45, 17)}</td>`;
-
-  const hero =
-    isMarketing && title
-      ? `<tr>
-      <td class="ct-pad" bgcolor="${EMAIL_TOKENS.ink}" style="background:${EMAIL_TOKENS.ink}; padding:40px 40px 38px;">
-        <p style="margin:0 0 14px; font-family:${EMAIL_TOKENS.fontFamily}; font-size:11px; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:${EMAIL_TOKENS.inkMuted};">${escapeHtml(company.name)}</p>
-        <h1 class="ct-hero-title" style="margin:0; font-family:${EMAIL_TOKENS.headingFont}; font-size:30px; line-height:1.25; font-weight:700; color:#ffffff; letter-spacing:-0.01em; word-wrap:break-word; overflow-wrap:anywhere;">${escapeHtml(title)}</h1>
-        <table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 0;"><tr><td style="width:44px; height:2px; background:${EMAIL_TOKENS.champagne}; font-size:0; line-height:0;">&nbsp;</td></tr></table>
-      </td>
-    </tr>`
-      : "";
-
-  const bodyPad = isMarketing ? "38px 40px 14px" : "30px 32px 6px";
-  const personalType = `font-family:${EMAIL_TOKENS.fontFamily}; font-size:15px; line-height:1.75; color:${EMAIL_TOKENS.bodyText};`;
-  const marketingType = `font-family:${EMAIL_TOKENS.fontFamily}; font-size:16px; line-height:1.7; color:${EMAIL_TOKENS.bodyText};`;
-  const footerAlign = isMarketing ? "center" : "left";
-
-  return `<!DOCTYPE html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta http-equiv="X-UA-Compatible" content="IE=edge" />
-<meta name="color-scheme" content="light" />
-<meta name="supported-color-schemes" content="light" />
-<!--[if mso]>
-<noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>
-<![endif]-->
-${PREMIUM_STYLE}
-</head>
-<body style="margin:0; padding:0; background:${EMAIL_TOKENS.pageBackground};">
-${preheader ? renderPreheader(preheader) : ""}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${EMAIL_TOKENS.pageBackground}" style="background-color:${EMAIL_TOKENS.pageBackground}; background-image:linear-gradient(180deg, ${EMAIL_TOKENS.pageBackground} 0%, ${EMAIL_TOKENS.pageBackgroundDeep} 100%);">
-  <tr>
-    <td align="center" style="padding:${isMarketing ? "36px" : "28px"} 12px 40px; font-family:${EMAIL_TOKENS.fontFamily};">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${width}px; margin:0 auto; background:#ffffff; border:1px solid ${EMAIL_TOKENS.cardBorder}; border-radius:16px; overflow:hidden; box-shadow:0 1px 2px rgba(15,27,45,0.05), 0 12px 32px rgba(15,27,45,0.07); table-layout:fixed;">
-        <tr><td style="height:4px; background:${brand}; font-size:0; line-height:0;">&nbsp;</td></tr>
-        <tr>${header}</tr>
-        ${hero}
-        <tr>
-          <td class="ct-pad" style="padding:${bodyPad}; text-align:left;">
-            <div class="ct-prose" style="${isMarketing ? marketingType : personalType}">${bodyHtml}</div>
-          </td>
-        </tr>
-        ${signatureHtml ? `<tr><td class="ct-pad" style="padding:6px 32px 32px; text-align:left;">${signatureHtml}</td></tr>` : ""}
-        <tr>
-          <td class="ct-pad" style="padding:22px ${isMarketing ? "40px" : "32px"}; background:${EMAIL_TOKENS.mutedBackground}; border-top:1px solid ${EMAIL_TOKENS.hairline}; text-align:${footerAlign}; font-family:${EMAIL_TOKENS.fontFamily};">
-            ${footerHtml}
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>
-</table>
-</body>
-</html>`;
+/**
+ * A readable plain-text alternative for an HTML e-mail, used when the caller did not supply one. A message with only an HTML part is treated more suspiciously by mail filters
+ * and cannot be read at all by a text-only client or some assistive set-ups; every customer message therefore carries a text part. What it keeps: the words, one line per
+ * row, and every real link as "label (address)" (a customer on a text-only client can still open View Deal). What it drops: styles, scripts, the hidden preview line, images
+ * (a tracking pixel has no text) and every tag. Only http(s), mailto and tel addresses are written out; anything else (javascript:, data:) is dropped. It reads only the HTML it is
+ * given and adds nothing of its own, so it can never expose a field the HTML does not already show.
+ */
+export function htmlToPlainText(html: string): string {
+  let s = html.replace(/\r\n?/g, "\n");
+  s = s.replace(/<(script|style|head|title|noscript)\b[\s\S]*?<\/\1\s*>/gi, "");
+  s = s.replace(/<!--[\s\S]*?-->/g, "");
+  // hidden blocks: the inbox preview line is display:none text that must not appear in the body
+  s = s.replace(/<([a-z0-9]+)\b[^>]*style\s*=\s*"[^"]*(?:display\s*:\s*none|max-height\s*:\s*0)[^"]*"[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
+  s = s.replace(/<img\b[^>]*>/gi, "");
+  // Line breaks and indentation in the HTML source are only spacing (a browser shows them as one space); real line breaks come from <br> and the closing tags below.
+  s = s.replace(/\s+/g, " ");
+  s = s.replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_m, attrs: string, inner: string) => {
+    const href = /\bhref\s*=\s*"([^"]*)"/i.exec(attrs)?.[1]?.trim() ?? "";
+    const label = inner.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+    const safe = /^(https?:\/\/|mailto:|tel:)/i.test(href) ? href : "";
+    if (!safe) return label;
+    const shown = safe.replace(/^(mailto:|tel:)/i, "");
+    if (!label || label === shown || label === safe) return shown;
+    return /^(mailto:|tel:)/i.test(safe) ? label : `${label} (${safe})`;
+  });
+  s = s.replace(/<br\s*\/?>/gi, "\n");
+  s = s.replace(/<li\b[^>]*>/gi, "\n- ");
+  // A paragraph-level end (p, headings, lists, quotes) is a blank line; the end of a table, row or plain block is only a line break, so the small fields of a flight card stay together
+  // ("Depart / Sat, May 1 / 6:35 PM / New York") instead of being spread over a blank line each. Private-use characters stand in until the tags are gone.
+  s = s.replace(/<\/(p|h[1-6]|ul|ol|blockquote)\s*>/gi, "\uE001");
+  s = s.replace(/<\/(div|tr|table|section)\s*>/gi, "\uE000");
+  s = s.replace(/<\/(td|th)\s*>/gi, "  ");
+  s = s.replace(/<[^>]*>/g, "");
+  s = s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code: string) => {
+    if (code[0] === "#") {
+      const n = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "";
+    }
+    return NAMED_ENTITIES[code.toLowerCase()] ?? m;
+  });
+  s = s.replace(/ *[\uE000\uE001]+ */g, (run) => (run.includes("\uE001") ? "\n\n" : "\n"));
+  const lines = s.split("\n").map((line) => line.replace(/[ \t ]+/g, " ").trim());
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }

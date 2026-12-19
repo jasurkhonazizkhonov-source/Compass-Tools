@@ -263,3 +263,43 @@ function floodFillBackgroundMask(data: Buffer, width: number, height: number, bg
 
   return mask;
 }
+
+/**
+ * A light version of a logo for a dark (navy) e-mail header: every DARK pixel becomes white, every other colour (a gold accent, say) and the transparency are kept as they are.
+ * Only done when it is clearly right - the logo already has a transparent background and most of what is visible is dark; a logo with a solid backdrop, or one that is mostly light or
+ * colourful, returns null and the caller shows the ordinary logo on a light plate instead. Never fails: any problem is a null.
+ */
+export async function makeLogoOnDark(buffer: Buffer): Promise<Buffer | null> {
+  try {
+    const sharp = await loadSharp();
+    const { data, info } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { width, height, channels } = info;
+    if (channels !== 4 || width < MIN_DIMENSION || height < MIN_DIMENSION) return null;
+    const pixels = width * height;
+    let transparent = 0;
+    let visible = 0;
+    let dark = 0;
+    for (let i = 0; i < pixels; i++) {
+      const a = data[i * 4 + 3];
+      if (a < 16) {
+        transparent++;
+        continue;
+      }
+      visible++;
+      if ((0.2126 * data[i * 4] + 0.7152 * data[i * 4 + 1] + 0.0722 * data[i * 4 + 2]) / 255 < 0.45) dark++;
+    }
+    if (visible === 0 || transparent / pixels < 0.2 || dark / visible < 0.3) return null;
+    const out = Buffer.from(data);
+    for (let i = 0; i < pixels; i++) {
+      if (out[i * 4 + 3] < 16) continue;
+      if ((0.2126 * out[i * 4] + 0.7152 * out[i * 4 + 1] + 0.0722 * out[i * 4 + 2]) / 255 < 0.5) {
+        out[i * 4] = 255;
+        out[i * 4 + 1] = 255;
+        out[i * 4 + 2] = 255;
+      }
+    }
+    return await sharp(out, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  } catch {
+    return null;
+  }
+}

@@ -735,7 +735,7 @@ describe("Pass 12 — shared premium shell (§2-§7/§36)", () => {
     expect(html).toContain(TEST_COMPANY.phone!);
   });
 
-  it("marketing campaigns render through the SAME shared card shell as transactional email (branded logo, accent bar) — not an independent copy", () => {
+  it("marketing campaigns render through the SAME shared page as the itinerary and one-to-one e-mails (navy header with the logo, navy footer) — not an independent copy", () => {
     const { html } = buildMarketingCampaignEmail({
       subject: "Summer Sale",
       htmlContent: "<p>Book now and save.</p>",
@@ -743,7 +743,9 @@ describe("Pass 12 — shared premium shell (§2-§7/§36)", () => {
       company: TEST_COMPANY,
     });
     expect(html).toContain(TEST_COMPANY.logoEmailUrl!);
-    expect(html).toContain(TEST_COMPANY.brandColor);
+    // the approved page: navy header and footer on the light blue-grey page (a company's own brand colour is used only for the author's buttons and links)
+    expect(html.match(/bgcolor="#0f2a4a"/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(html).toContain('bgcolor="#e6ebf3"');
     expect(html).toContain("Unsubscribe");
   });
 

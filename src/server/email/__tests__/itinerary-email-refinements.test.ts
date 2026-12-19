@@ -18,6 +18,7 @@ const company: ResolvedCompanyBranding = {
   phone: "+1 555 000 0000",
   brandColor: "#1c3a5e",
   logoEmailUrl: "https://test.example.com/logo.png",
+  logoEmailOnDarkUrl: "https://test.example.com/logo-light.png",
   logoWebUrl: "https://test.example.com/logo.png",
   logoIconUrl: "https://test.example.com/icon.png",
   signatureTemplate: "Regards,\n{{first_name}}",
@@ -85,7 +86,9 @@ describe("cabin words in bold", () => {
     ["Premium_Economy", bold("Premium_Economy")],
   ])("bolds only the cabin words of %s, keeping the text as written", (cabin, expected) => {
     const html = quote({ segments: [segment(cabin)] });
-    expect(html).toContain(`${expected} · Business Jet 900`);
+    // the cabin word is bold inside the cabin chip; the aircraft is shown, unbolded, under the flight duration (the approved screenshot's layout)
+    expect(html).toContain(expected);
+    expect(html).toContain(">Business Jet 900</div>");
     // the airline name and aircraft stay unbolded
     expect(html).not.toContain(bold("First") + " Choice");
     expect(html.split('<strong style="font-weight:700;">')).toHaveLength(2);
@@ -108,12 +111,16 @@ describe("cabin words in bold", () => {
 });
 
 describe("header logo", () => {
-  it("is shown a little smaller with the same proportions; the signature logo is unchanged", () => {
-    const html = quote();
-    expect(html).toContain('width="161" height="68"');
-    expect(html).not.toContain('width="180" height="76"');
-    expect(html).toContain('width="110" height="46"'); // signature
-    expect(Math.abs(161 / 68 - 180 / 76)).toBeLessThan(0.01);
+  // The approved screenshot shows the white header logo at 161x68 and the (smaller) signature logo at 110x46, both with the company logo's proportions (object-fit:contain, never stretched).
+  it("is 161x68 in the header and 110x46 in the signature of every customer e-mail that carries an itinerary", () => {
+    for (const html of [quote(), confirmation()]) {
+      expect(html).toContain('width="161" height="68"');
+      expect(html).toContain('width="110" height="46"'); // signature
+      expect(html.match(/object-fit:contain/g)?.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("keeps the staff notification's own small logo placement (it keeps the internal page)", () => {
     expect(signed()).toContain('width="98" height="41"');
   });
 });

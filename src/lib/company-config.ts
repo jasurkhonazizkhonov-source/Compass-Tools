@@ -34,6 +34,8 @@ export type ResolvedCompanyBranding = {
    * entirely," never a broken-image URL. See resolveBranding's doc
    * comment for the exact fallback chain. */
   logoEmailUrl: string | null;
+  /** The same logo made light (dark pixels white) for the dark header of an e-mail, as a data: URI. null/undefined when it is not possible or not suitable: callers then show logoEmailUrl on a light plate. */
+  logoEmailOnDarkUrl?: string | null;
   logoWebUrl: string;
   logoIconUrl: string;
   signatureTemplate: string;

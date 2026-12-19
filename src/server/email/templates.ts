@@ -20,20 +20,37 @@ import { sanitizeCampaignHtml } from "@/server/email/sanitize-campaign-html";
 import { PRODUCT_NAME, type ResolvedCompanyBranding } from "@/lib/company-config";
 import { LEAD_STATUS_META, leadSourceLabel } from "@/lib/status-meta";
 import type { LeadSource, LeadStatus } from "@/generated/prisma/client";
-import { formatAirportDate, formatAirportTime } from "@/lib/airport-datetime";
 import { CURRENCY_SYMBOLS, type SupportedCurrency } from "@/lib/currency";
 import { resolveSignature, splitFullName } from "@/lib/email-signature";
-import { calculateJourneyDuration, type JourneyLegInput } from "@/lib/flight-duration";
 import { customerGreeting, firstNameGreeting } from "@/lib/customer-name";
 import {
   EMAIL_TOKENS,
-  escapeAttr,
   escapeHtml,
+  PREMIUM_STYLE,
   promoteLoneLinksToButtons,
-  renderContactLine,
-  renderPremiumShell,
   summarizeForPreheader,
 } from "@/server/email/design-system";
+
+import {
+  cBadge,
+  cBox,
+  cButton,
+  cFooterLink,
+  cFooterNotice,
+  cHeadline,
+  cGreeting,
+  cKicker,
+  cNote,
+  cParagraph,
+  cPricingBox,
+  CORPORATE,
+  renderCorporatePricing,
+  cSectionLabel,
+  cTripSummary,
+  renderCorporateEmail,
+  renderCorporateSignature,
+  renderItineraryBlocks,
+} from "@/server/email/itinerary-design";
 
 // Timezone used to render internal-notification date/times (e.g. task due
 // dates) consistently regardless of what timezone the server process
@@ -51,7 +68,7 @@ export type EmailSegment = {
   /** FlightSegment.id — optional only because a few older/synthetic call
    * sites never had a reason to carry it; every real DB-backed segment
    * (via toEmailSegments) always sets it. Used to mark specific segments
-   * as cancelled (see renderItineraryHtml's cancelledSegmentIds param). */
+   * as cancelled (see renderItineraryBlocks's cancelledSegmentIds option). */
   id?: string;
   airlineName: string;
   airlineCode: string;
@@ -67,6 +84,10 @@ export type EmailSegment = {
   departureCity: string;
   arrivalAirportCode: string;
   arrivalCity: string;
+  /** The airports' own names ("John F. Kennedy International Airport"), from the Airport table (segment-select.ts selects them). Optional: older/synthetic call sites carry none, and the
+   * itinerary then shows the city and code only. */
+  departureAirportName?: string | null;
+  arrivalAirportName?: string | null;
   departureAt: Date;
   arrivalAt: Date;
   durationMinutes: number | null;
@@ -168,87 +189,21 @@ function withCompanySuffix(subject: string, company: ResolvedCompanyBranding): s
   return `${subject} | ${company.name}`;
 }
 
-function fmtDuration(minutes: number | null): string {
-  if (minutes == null || minutes < 0) return "";
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}h ${m}m`;
-}
-
-// fmtDate/fmtTime are thin local aliases for the shared airport-datetime
-// formatters — kept so the many call sites below don't need renaming, but
-// there is only one implementation (src/lib/airport-datetime.ts), shared
-// with the CRM/View Deal/booking-page renderer, so the two can never drift
-// apart again.
-const fmtDate = formatAirportDate;
-const fmtTime = formatAirportTime;
-
-// Resolves the admin-configured Company.signatureTemplate against the
-// ACTUAL sending person's own name/phone at render time — never a stored
-// per-user copy, so an admin editing the template in Company settings
-// immediately changes every future email's signature. A system-generated
-// email with no personal sender (agent undefined) falls back to the
-// company's own name/phone in place of a person's, per the spec's explicit
-// "fall back to company/system branding for system-generated notifications
-// with no personal sender" requirement.
-function renderSignatureHtml(company: ResolvedCompanyBranding, agent?: EmailAgent): string {
+/** The signature section every customer-facing e-mail ends with: the resolved Company.signatureTemplate text for the sending person (or the company when there is no personal sender), their address, the company, its website and phone, and the logo. */
+function corporateSignature(company: ResolvedCompanyBranding, agent?: EmailAgent): string {
   const { firstName, lastName } = agent ? splitFullName(agent.fullName) : { firstName: company.name, lastName: "" };
   const phone = (agent?.phone || company.phone) ?? "";
   const resolvedText = resolveSignature(company.signatureTemplate, { firstName, lastName, phone });
-  const signatureLines = escapeHtml(resolvedText).replace(/\n/g, "<br/>");
-
-  // Part 4 — signature text sized slightly larger than the surrounding
-  // 12px email body copy for readability, without becoming disproportionate
-  // (13px company name/contact line, 14px for the agent's own signature
-  // block, which is the part a customer is most likely to actually read).
-  const personalLines = agent
-    ? `<p style="margin:0 0 8px; font-size:14px; color:#374151; line-height:1.7;">${signatureLines}</p>
-       <p style="margin:0 0 14px; font-size:13px; color:#4b5563; line-height:1.8;">
-         <a href="mailto:${agent.email}" style="color:#4b5563; text-decoration:none; word-break:break-all; overflow-wrap:anywhere;">${agent.email}</a>
-       </p>`
-    : `<p style="margin:0 0 14px; font-size:14px; color:#374151; line-height:1.7;">${signatureLines}</p>`;
-
-  return `
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:28px; border-top:1px solid #e5e7eb; padding-top:18px; table-layout:fixed;">
-    <tr>
-      <td>
-        ${company.logoEmailUrl ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="110" height="46" style="display:block; width:110px; height:46px; object-fit:contain; object-position:left; border:0; margin:0 0 12px;" />` : ""}
-        ${personalLines}
-        <p style="margin:0 0 3px; font-size:13px; font-weight:700; color:#111827;">${escapeHtml(company.name)}</p>
-        <p style="margin:0 0 10px; font-size:13px; color:#6b7280; line-height:1.7;">
-          ${company.website ? `<a href="${company.website}" style="color:${company.brandColor}; text-decoration:none; word-break:break-all; overflow-wrap:anywhere;">${company.website.replace(/^https?:\/\//, "")}</a>` : ""}
-          ${company.phone ? `<br/>${company.phone}` : ""}
-        </p>
-      </td>
-    </tr>
-  </table>`;
+  return renderCorporateSignature({ company, signatureLinesHtml: escapeHtml(resolvedText).replace(/\n/g, "<br/>"), agentEmail: agent?.email });
 }
 
 /**
- * The signature for the personal (one-to-one) and sequence variants: the same
- * resolved Company.signatureTemplate text as renderSignatureHtml (so an admin
- * edit still changes every future email), set as a refined block — a
- * brand-coloured rule on the left, the agent's lines, their e-mail, then the
- * company and its contact line. No logo here: those variants already carry it
- * in their header.
+ * The wrapper of every customer-facing e-mail that carries a flight itinerary (new quote, exchange proposal, cancellation notice, cancellation confirmation, booking / airline confirmation):
+ * the approved corporate design (itinerary-design.ts), with the signature as its own white section. The internal notifications do not use it. The ordinary one-to-one, sequence and
+ * marketing e-mails use the same page (buildSequenceEmail, buildMarketingCampaignEmail) with the message where the itinerary would be.
  */
-function renderRefinedSignatureHtml(company: ResolvedCompanyBranding, agent?: EmailAgent): string {
-  const { firstName, lastName } = agent ? splitFullName(agent.fullName) : { firstName: company.name, lastName: "" };
-  const phone = (agent?.phone || company.phone) ?? "";
-  const resolvedText = resolveSignature(company.signatureTemplate, { firstName, lastName, phone });
-  const signatureLines = escapeHtml(resolvedText).replace(/\n/g, "<br/>");
-  const rule =/^#[0-9a-f]{3,6}$/i.test(company.brandColor) ? company.brandColor : EMAIL_TOKENS.ink;
-  const contactLine = renderContactLine(company);
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;">
-    <tr>
-      <td style="border-left:3px solid ${rule}; padding:2px 0 2px 16px; font-family:${EMAIL_TOKENS.fontFamily};">
-        <p style="margin:0 0 6px; font-size:15px; line-height:1.65; color:${EMAIL_TOKENS.bodyText};">${signatureLines}</p>
-        ${agent ? `<p style="margin:0 0 10px; font-size:13px; line-height:1.6;"><a href="mailto:${escapeAttr(agent.email)}" style="color:${EMAIL_TOKENS.textMuted}; text-decoration:none; word-break:break-all; overflow-wrap:anywhere;">${escapeHtml(agent.email)}</a></p>` : ""}
-        <p style="margin:0 0 2px; font-size:13px; font-weight:700; color:${EMAIL_TOKENS.ink};">${escapeHtml(company.name)}</p>
-        ${contactLine ? `<p style="margin:0; font-size:13px; line-height:1.6; color:${EMAIL_TOKENS.textSubtle};">${contactLine}</p>` : ""}
-      </td>
-    </tr>
-  </table>`;
+function corporateWrapper(bodyHtml: string, company: ResolvedCompanyBranding, agent: EmailAgent | undefined, opts: { preheader?: string; headerLabel?: { line1: string; line2?: string } }): string {
+  return renderCorporateEmail({ company, bodyHtml, signatureHtml: corporateSignature(company, agent), preheader: opts.preheader, headerLabel: opts.headerLabel });
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -457,39 +412,6 @@ function renderDefaultFooter(company: ResolvedCompanyBranding, variant: "transac
     ${contactLine ? `<p style="margin:0; font-size:12px; color:${EMAIL_TOKENS.textSubtle};">${contactLine}</p>` : ""}`;
 }
 
-function customerWrapper(
-  bodyHtml: string,
-  company: ResolvedCompanyBranding,
-  agent?: EmailAgent,
-  opts?: {
-    preheader?: string;
-    /** Pass 16 — set only by buildSequenceEmail's automated (drip) send
-     * path, appended below the ordinary footer as its own small line, same
-     * one-click-GET-link pattern as buildMarketingCampaignEmail's
-     * unsubscribeUrl (see /api/public/unsubscribe's own doc comment).
-     * Every other customerWrapper caller (quote/booking/cancellation
-     * emails, and the Lead/Contact one-off composer's own use of
-     * buildSequenceEmail via sendCrmEmail) omits this and renders exactly
-     * as before — a deliberate human-to-human email has no "unsubscribe"
-     * concept and must not carry one. */
-    unsubscribeUrl?: string;
-  }
-): string {
-  const footerHtml = opts?.unsubscribeUrl
-    ? `${renderDefaultFooter(company, "transactional")}
-       <p style="margin:8px 0 0; font-size:11px; color:${EMAIL_TOKENS.textFaint};">
-         Don't want these updates? <a href="${opts.unsubscribeUrl}" style="color:${EMAIL_TOKENS.textFaint}; text-decoration:underline;">Unsubscribe</a>
-       </p>`
-    : undefined;
-  return renderEmailCard({
-    bodyHtml: `${bodyHtml}${renderSignatureHtml(company, agent)}`,
-    company,
-    variant: "transactional",
-    preheader: opts?.preheader,
-    footerHtml,
-  });
-}
-
 function internalWrapper(bodyHtml: string, company?: ResolvedCompanyBranding): string {
   return renderEmailCard({
     bodyHtml,
@@ -512,160 +434,6 @@ function ctaButton(url: string, label: string, brandColor: string): string {
         </td>
       </tr>
     </table>`;
-}
-
-// Part 11 — "scheduled" (pre-confirmation, item 11's exact required
-// wording: never claim the flight has already been cancelled) vs
-// "cancelled" (the true final state, once a Ticketing-area action has
-// actually confirmed it — see sendCancellationConfirmationEmail). Kept as
-// one shared rendering function with a mode flag rather than two near-
-// duplicate copies, matching this module's existing bonus-flight-banner
-// pattern.
-type CancellationBannerState = "scheduled" | "cancelled";
-
-/** The four cabin names inside an already-escaped cabin label, made bold. Only the word itself: same size, font and colour, and the text is never changed. */
-function emphasizeCabinWords(escapedCabin: string): string {
-  return escapedCabin.replace(/\b(premium[ _]economy|economy|business|first)\b/gi, '<strong style="font-weight:700;">$1</strong>');
-}
-
-function renderSegmentRow(seg: EmailSegment, cancellationState?: CancellationBannerState | false, isNonstop?: boolean, boldCabin?: boolean): string {
-  const isCancelled = !!cancellationState;
-  // Airline name/code, aircraft, operating-carrier name, and city names can
-  // all trace back to raw pasted GDS text (airlineCodeRaw/aircraftRaw/
-  // operatingCarrierName fallbacks, or agent-entered reference data) —
-  // treated as untrusted input and escaped before going into this HTML
-  // email, the same as any other user-influenced string this module emits.
-  const airlineName = escapeHtml(seg.airlineName);
-  const airlineCode = escapeHtml(seg.airlineCode);
-  const aircraft = seg.aircraft ? escapeHtml(seg.aircraft) : null;
-  const operatingCarrierLabel = seg.operatingCarrierLabel ? escapeHtml(seg.operatingCarrierLabel) : null;
-  const departureCity = escapeHtml(seg.departureCity);
-  const arrivalCity = escapeHtml(seg.arrivalCity);
-  const cabin = boldCabin ? emphasizeCabinWords(escapeHtml(seg.cabin)) : escapeHtml(seg.cabin);
-
-  const logo = seg.airlineLogoUrl
-    ? `<img src="${seg.airlineLogoUrl}" width="28" height="28" alt="${airlineName}" style="display:block; border-radius:4px; border:1px solid #e5e7eb;" />`
-    : `<div style="width:28px; height:28px; border-radius:4px; background:#f3f4f6; text-align:center; line-height:28px; font-size:10px; font-weight:700; color:#6b7280;">${airlineCode}</div>`;
-  const sameDay = fmtDate(seg.departureAt) === fmtDate(seg.arrivalAt);
-
-  const bonusBanner = seg.isExtraLeg
-    ? `<tr>
-      <td colspan="3" style="padding:10px 14px; background:#ecfdf3; border-bottom:1px solid #bbf7d0; border-radius:10px 10px 0 0;">
-        <p style="margin:0; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#15803d; text-transform:uppercase;">Bonus Flight — Included at no additional charge</p>
-        <p style="margin:2px 0 0; font-size:11px; color:#4b5563;">This bonus flight is part of your package at no extra cost. It does not replace or change your main flight itinerary.</p>
-      </td>
-    </tr>`
-    : "";
-
-  // Part 11 — must never say "cancelled"/"confirmed" for the pre-
-  // confirmation "scheduled" stage (a real, distinct customer-facing
-  // claim about what's actually happened) — only the true final stage,
-  // reached via sendCancellationConfirmationEmail once a Ticketing-area
-  // action has actually confirmed it, uses that wording.
-  const cancelledBanner = cancellationState
-    ? cancellationState === "scheduled"
-      ? `<tr>
-      <td colspan="3" style="padding:10px 14px; background:#fef2f2; border-bottom:1px solid #fecaca; border-radius:10px 10px 0 0;">
-        <p style="margin:0; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#b91c1c; text-transform:uppercase;">&#9888; Scheduled for Cancellation</p>
-        <p style="margin:2px 0 0; font-size:11px; color:#7f1d1d;">This flight segment is scheduled to be cancelled, pending your confirmation. It has not been cancelled yet.</p>
-      </td>
-    </tr>`
-      : `<tr>
-      <td colspan="3" style="padding:10px 14px; background:#fef2f2; border-bottom:1px solid #fecaca; border-radius:10px 10px 0 0;">
-        <p style="margin:0; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#b91c1c; text-transform:uppercase;">&#9888; Cancellation Confirmed</p>
-        <p style="margin:2px 0 0; font-size:11px; color:#7f1d1d;">This flight segment has been cancelled and is no longer part of your active itinerary.</p>
-      </td>
-    </tr>`
-    : "";
-
-  return `
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${isCancelled ? "#fecaca" : "#e5e7eb"}; border-radius:10px; margin-bottom:4px; ${isCancelled ? "opacity:0.75;" : ""}">
-    ${bonusBanner}${cancelledBanner}
-    <tr>
-      <td colspan="3" style="padding:10px 14px; background:#f9fafb; border-bottom:${seg.isExtraLeg || isCancelled ? "none" : "1px solid #e5e7eb"}; border-radius:${seg.isExtraLeg || isCancelled ? "0" : "10px 10px 0 0"};">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-          <tr>
-            <td width="28">${logo}</td>
-            <td style="padding-left:8px; font-size:13px; color:#111827;">
-              <strong>${airlineName}</strong> <span style="color:#6b7280;">${airlineCode} ${escapeHtml(seg.flightNumber)}</span>
-              ${operatingCarrierLabel ? `<br/><span style="font-size:11px; color:#6b7280;">${operatingCarrierLabel}</span>` : ""}
-            </td>
-            <td align="right" style="font-size:11px; color:#6b7280;">
-              ${isNonstop ? `<span style="display:inline-block; white-space:nowrap; padding:1px 7px; margin-right:6px; border-radius:999px; background:#ecfdf5; color:#15803d; font-size:10px; font-weight:700; letter-spacing:0.03em; text-transform:uppercase;">Nonstop</span>` : ""}${cabin}${aircraft ? ` · ${aircraft}` : ""}
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-    <tr class="ct-seg-row">
-      <td width="42%" class="ct-seg-cell" style="padding:14px; vertical-align:top;">
-        <p style="margin:0; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Depart</p>
-        <p style="margin:2px 0 0; font-size:12px; color:#6b7280;">${fmtDate(seg.departureAt)}</p>
-        <p style="margin:1px 0 0; font-size:23px; font-weight:700; color:#111827;">${fmtTime(seg.departureAt)}</p>
-        <p style="margin:2px 0 0; font-size:13px; color:#111827;">${formatAirportLabel(departureCity, seg.departureAirportCode)}</p>
-      </td>
-      <td width="16%" class="ct-seg-cell-mid" style="padding:14px 0; vertical-align:middle; text-align:center;">
-        <p style="margin:0; font-size:9px; color:#6b7280; text-transform:uppercase; letter-spacing:0.04em;">Flight duration</p>
-        <p style="margin:1px 0 0; font-size:11px; color:#6b7280; font-weight:600;">${fmtDuration(seg.durationMinutes)}</p>
-        <p style="margin:2px 0 0; font-size:14px; color:#6b7280;">&#8594;</p>
-      </td>
-      <td width="42%" class="ct-seg-cell ct-seg-cell-right" style="padding:14px; vertical-align:top; text-align:right;">
-        <p style="margin:0; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Arrive</p>
-        <p style="margin:2px 0 0; font-size:12px; color:#6b7280;">${fmtDate(seg.arrivalAt)}${!sameDay ? " (+1 day)" : ""}</p>
-        <p style="margin:1px 0 0; font-size:23px; font-weight:700; color:#111827;">${fmtTime(seg.arrivalAt)}</p>
-        <p style="margin:2px 0 0; font-size:13px; color:#111827;">${formatAirportLabel(arrivalCity, seg.arrivalAirportCode)}</p>
-      </td>
-    </tr>
-  </table>`;
-}
-
-function renderLayoverRow(city: string, minutes: number): string {
-  return `
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 2px 0 4px;">
-    <tr><td style="padding-left:18px; font-size:12px; color:#6b7280;">&#8618; <strong style="color:#374151;">Connection</strong> — ${fmtDuration(minutes)} layover in <strong style="color:#374151;">${escapeHtml(city)}</strong></td></tr>
-  </table>`;
-}
-
-/** "Atlanta (ATL) → London (LHR) — 15h 30m total journey time — 1
- * connection · Copenhagen (CPH)" — the same prominent summary block shown
- * at the top of the CRM/View Deal component (flight-itinerary-display.tsx's
- * TotalJourneySummary), rendered here as email-safe table HTML. Computed
- * via the ONE centralized, timezone-aware calculateJourneyDuration helper
- * — never a naive sum of displayed duration strings, never hardcoded. */
-function renderTotalJourneySummary(group: EmailSegment[], brandColor: string): string {
-  const legs: JourneyLegInput[] = group.map((seg) => ({
-    departureAt: seg.departureAt,
-    arrivalAt: seg.arrivalAt,
-    departureTimezone: seg.departureTimezone,
-    arrivalTimezone: seg.arrivalTimezone,
-    durationMinutes: seg.durationMinutes,
-  }));
-  const journey = calculateJourneyDuration(legs);
-  if (!journey) return "";
-
-  const first = group[0];
-  const last = group[group.length - 1];
-  const connectionCities = group.slice(0, -1).map((seg) => escapeHtml(seg.arrivalCity));
-  const connectionLabel =
-    connectionCities.length > 0
-      ? ` &middot; ${connectionCities.length} connection${connectionCities.length > 1 ? "s" : ""} &middot; ${connectionCities.join(", ")}`
-      : ` &middot; Nonstop`;
-
-  // A plain, universally-supported neutral background rather than an
-  // alpha-blended tint of brandColor — 8-digit hex-with-alpha has poor
-  // support across email clients (notably older Outlook), and brandColor
-  // isn't guaranteed to be a 6-digit hex (a 3-digit value like "#000" is
-  // valid input too). brandColor is instead used only via a plain solid
-  // left accent bar, which every table-based email client renders fine.
-  return `
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb; border:1px solid #e5e7eb; border-left:3px solid ${brandColor}; border-radius:8px; margin-bottom:8px;">
-    <tr>
-      <td style="padding:10px 14px;">
-        <p style="margin:0; font-size:13px; font-weight:700; color:#111827;">${escapeHtml(formatAirportLabel(first.departureCity, first.departureAirportCode))} &rarr; ${escapeHtml(formatAirportLabel(last.arrivalCity, last.arrivalAirportCode))}</p>
-        <p style="margin:2px 0 0; font-size:12px; color:#4b5563;"><strong style="color:#111827;">${fmtDuration(journey.totalJourneyMinutes)}</strong> total journey time${connectionLabel}</p>
-      </td>
-    </tr>
-  </table>`;
 }
 
 /** "Los Angeles (LAX)" — factors out the one label format repeated
@@ -691,56 +459,6 @@ function groupSegmentsByLeg(segments: EmailSegment[]): EmailSegment[][] {
     else groups.push([seg]);
   }
   return groups;
-}
-
-/**
- * @param cancelledSegmentIds When provided, any segment whose `id` is in
- * this set renders with a red cancellation banner/dimmed styling instead
- * of the normal card — used by the Cancellation workflow's customer email/
- * View Deal/booking pages to show the COMPLETE itinerary with only the
- * specific cancelled segment(s) visually distinguished, per the "never
- * assume cancelling means cancelling everything" requirement. Omitted (or
- * empty) for every ordinary itinerary render — zero effect on any existing
- * caller.
- */
-export function renderItineraryHtml(segments: EmailSegment[], cancelledSegmentIds?: Set<string>, cancellationState: CancellationBannerState = "cancelled", brandColor = "#111827", options: { boldCabin?: boolean } = {}): string {
-  const groups = groupSegmentsByLeg(segments);
-  const isMultiLeg = groups.length > 1;
-
-  return groups
-    .map((group, gi) => {
-      const legLabel = isMultiLeg
-        ? `<p style="margin:${gi === 0 ? "0" : "16px"} 0 6px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Flight ${gi + 1} · ${group[0].departureAirportCode} → ${group[group.length - 1].arrivalAirportCode}</p>`
-        : "";
-      // Pass 11 Part 2 — ONE timezone-aware calculation for this whole
-      // group, reused for the Total Journey Summary block AND every
-      // Connection gap below it — replaces the previous naive
-      // `Date.getTime()` subtraction, which was wrong across a
-      // timezone-changing connection (see flight-duration.ts's header).
-      const journey = calculateJourneyDuration(
-        group.map((seg) => ({
-          departureAt: seg.departureAt,
-          arrivalAt: seg.arrivalAt,
-          departureTimezone: seg.departureTimezone,
-          arrivalTimezone: seg.arrivalTimezone,
-          durationMinutes: seg.durationMinutes,
-        }))
-      );
-      const summary = renderTotalJourneySummary(group, brandColor);
-      const rows = group
-        .map((seg, i) => {
-          const prev = i > 0 ? group[i - 1] : null;
-          const connectionMinutes = i > 0 ? (journey?.legs[i - 1].connectionMinutesAfter ?? null) : null;
-          const isCancelled = !!(seg.id && cancelledSegmentIds?.has(seg.id));
-          return (
-            (prev && connectionMinutes != null && connectionMinutes >= 0 ? renderLayoverRow(prev.arrivalCity, connectionMinutes) : "") +
-            renderSegmentRow(seg, isCancelled ? cancellationState : false, group.length === 1, options.boldCabin)
-          );
-        })
-        .join("");
-      return legLabel + summary + rows;
-    })
-    .join("");
 }
 
 export function renderPricingHtml(p: EmailPricing): string {
@@ -837,50 +555,23 @@ export function buildQuoteEmail(params: {
     : `Your personalized flight option from ${legFirst?.departureCity ?? "your departure city"} to ${legLast?.arrivalCity ?? "your destination"} is ready to review.`;
   const greetingName = customerGreeting(params.customerFirstName, params.customerLastName);
 
-  const html = customerWrapper(`
-    <p style="margin:0 0 4px; font-size:16px; color:#111827; font-weight:600;">${greetingName},</p>
-    <p style="margin:0 0 20px; font-size:14px; color:#4b5563; line-height:1.6;">
-      ${isExchange
-        ? `${escapeHtml(params.agentFullName)} has prepared a proposed itinerary exchange for your existing booking with ${escapeHtml(params.company.name)}. This is <strong>not a new booking</strong> — please review the proposed replacement below and click <strong>View Deal</strong> to compare it with your current itinerary.`
-        : `As discussed, the itinerary below is the best option based on your preferences. Please review it at your convenience, and if everything looks good, simply click <strong>View Deal</strong> to complete your booking through our secure link. Once your information is submitted, your reservation will be sent directly to our ticketing team for immediate processing. Let ${escapeHtml(params.agentFullName.split(" ")[0])} know if this works for you, or if you'd like to make any adjustments — happy to help!`}
-    </p>
+  const agentFirstName = escapeHtml(params.agentFullName.split(" ")[0]);
+  const intro = isExchange
+    ? `${escapeHtml(params.agentFullName)} has prepared a proposed itinerary exchange for your existing booking with ${escapeHtml(params.company.name)}. This is <strong>not a new booking</strong> — please review the proposed replacement below and click <strong>View Deal</strong> to compare it with your current itinerary.`
+    : `As discussed, the itinerary below is the best option based on your preferences. Please review it at your convenience, and if everything looks good, simply click <strong>View Deal</strong> to complete your booking through our secure link. Once your information is submitted, your reservation will be sent directly to our ticketing team for immediate processing. Let ${agentFirstName} know if this works for you, or if you'd like to make any adjustments — happy to help!`;
 
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb; border-radius:10px; margin-bottom:22px;">
-      <tr>
-        <td style="padding:16px 18px;">
-          <p style="margin:0 0 8px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Trip Summary</p>
-          <p style="margin:0; font-size:14px; color:#111827;"><strong>${route}</strong></p>
-          <p style="margin:4px 0 0; font-size:13px; color:#4b5563;">${quoteTripLabel(params.tripType)} · ${params.passengerCount} passenger${params.passengerCount === 1 ? "" : "s"}</p>
-        </td>
-      </tr>
-    </table>
-
-    ${
-      isExchange
-        ? `
-    <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:${params.company.brandColor}; text-transform:uppercase;">Proposed Exchange Itinerary</p>
-    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor, { boldCabin: true })}
-    `
-        : `
-    <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Flight Itinerary</p>
-    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor, { boldCabin: true })}
-    `
-    }
-
-    <p style="margin:22px 0 0; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Pricing</p>
-    ${renderPricingHtml(params.pricing)}
-
-    ${ctaButton(params.viewDealUrl, "View Deal", params.company.brandColor)}
-
-    ${
-      isExchange
-        ? `<p style="margin:16px 0 0; font-size:12px; color:#6b7280; line-height:1.6; text-align:center;">
-      This link is unique to you — please don't forward this email.<br />Questions? Just reply and ${escapeHtml(params.agentFullName.split(" ")[0])} will help.
-    </p>`
-        : ""
-    }
+  const html = corporateWrapper(`
+    ${cGreeting(greetingName)}
+    ${cParagraph(intro)}
+    ${cTripSummary(escapeHtml(route), `${quoteTripLabel(params.tripType)} · ${params.passengerCount} passenger${params.passengerCount === 1 ? "" : "s"}`)}
+    ${cSectionLabel(isExchange ? "Proposed Exchange Itinerary" : "Flight Itinerary")}
+    ${renderItineraryBlocks(groupSegmentsByLeg(params.segments), { boldCabin: true })}
+    <div style="height:20px; line-height:20px; font-size:0;">&nbsp;</div>
+    ${cPricingBox(params.pricing)}
+    ${cButton(params.viewDealUrl, "View Deal")}
+    ${isExchange ? cNote(`This link is unique to you — please don't forward this email.<br />Questions? Just reply and ${agentFirstName} will help.`) : ""}
     ${params.trackingPixelUrl ? `<img src="${params.trackingPixelUrl}" width="1" height="1" alt="" style="display:block; border:0; width:1px; height:1px;" />` : ""}
-  `, params.company, params.agent, { preheader });
+  `, params.company, params.agent, { preheader, headerLabel: { line1: isExchange ? "Proposed exchange" : "Flight quote", line2: "Prepared for you" } });
   return { subject, html };
 }
 
@@ -913,37 +604,16 @@ export function buildCancellationScheduledEmail(params: {
   const preheader = "Your cancellation request and itinerary details are ready for review.";
   const symbol = CURRENCY_SYMBOLS[params.currency ?? "USD"];
 
-  const html = customerWrapper(`
-    <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:14px;">
-      <tr>
-        <td style="background:${EMAIL_TOKENS.dangerBackground}; border-radius:6px; padding:5px 12px;">
-          <span style="font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.danger};">Cancellation Notice — Going to Be Cancelled</span>
-        </td>
-      </tr>
-    </table>
-    <p style="margin:0 0 4px; font-size:16px; color:#111827; font-weight:600;">${firstNameGreeting(params.customerFirstName)},</p>
-    <p style="margin:0 0 20px; font-size:14px; color:#4b5563; line-height:1.6;">
-      You've requested to cancel ${scheduledCount === 1 ? "the flight segment" : "the flight segments"} highlighted below on your itinerary with ${escapeHtml(params.company.name)}. ${scheduledCount === 1 ? "It has" : "They have"} <strong>not been cancelled yet</strong> — please review and confirm below. The rest of your itinerary is unaffected.
-    </p>
-
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${EMAIL_TOKENS.dangerBackground}; border:1px solid ${EMAIL_TOKENS.dangerBorder}; border-radius:10px; margin-bottom:22px;">
-      <tr>
-        <td style="padding:14px 18px;">
-          <p style="margin:0; font-size:13px; color:#991b1b;"><strong>&#9888; ${scheduledCount} of ${params.segments.length} flight segment${params.segments.length === 1 ? "" : "s"} scheduled for cancellation</strong> — not yet cancelled, pending your confirmation.</p>
-          ${params.cancellationFee != null ? `<p style="margin:6px 0 0; font-size:13px; color:#991b1b;">A cancellation fee of <strong>${symbol}${fmtMoney(params.cancellationFee)}</strong> may apply.</p>` : ""}
-        </td>
-      </tr>
-    </table>
-
-    <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Your Itinerary</p>
-    ${renderItineraryHtml(params.segments, params.cancelledSegmentIds, "scheduled", params.company.brandColor, { boldCabin: true })}
-
-    ${ctaButton(params.viewDealUrl, "Review & Confirm Cancellation", params.company.brandColor)}
-
-    <p style="margin:16px 0 0; font-size:12px; color:#6b7280; line-height:1.6; text-align:center;">
-      Questions? Just reply and ${escapeHtml(params.agentFullName.split(" ")[0])} will help.
-    </p>
-  `, params.company, params.agent, { preheader });
+  const html = corporateWrapper(`
+    ${cBadge("Cancellation Notice — Going to Be Cancelled", EMAIL_TOKENS.danger, EMAIL_TOKENS.dangerBackground)}
+    ${cGreeting(firstNameGreeting(params.customerFirstName))}
+    ${cParagraph(`You've requested to cancel ${scheduledCount === 1 ? "the flight segment" : "the flight segments"} highlighted below on your itinerary with ${escapeHtml(params.company.name)}. ${scheduledCount === 1 ? "It has" : "They have"} <strong>not been cancelled yet</strong> — please review and confirm below. The rest of your itinerary is unaffected.`)}
+    ${cBox(`<p style="margin:0; font-size:13.5px; line-height:1.6; color:#991b1b;"><strong>&#9888; ${scheduledCount} of ${params.segments.length} flight segment${params.segments.length === 1 ? "" : "s"} scheduled for cancellation</strong> — not yet cancelled, pending your confirmation.</p>${params.cancellationFee != null ? `<p style="margin:6px 0 0; font-size:13.5px; line-height:1.6; color:#991b1b;">A cancellation fee of <strong>${symbol}${fmtMoney(params.cancellationFee)}</strong> may apply.</p>` : ""}`, { borderColor: EMAIL_TOKENS.dangerBorder, background: EMAIL_TOKENS.dangerBackground, pad: "14px 18px", marginBottom: "22px" })}
+    ${cSectionLabel("Your Itinerary")}
+    ${renderItineraryBlocks(groupSegmentsByLeg(params.segments), { cancelledSegmentIds: params.cancelledSegmentIds, cancellationState: "scheduled", boldCabin: true })}
+    ${cButton(params.viewDealUrl, "Review & Confirm Cancellation")}
+    ${cNote(`Questions? Just reply and ${escapeHtml(params.agentFullName.split(" ")[0])} will help.`)}
+  `, params.company, params.agent, { preheader, headerLabel: { line1: "Cancellation notice" } });
   return { subject, html };
 }
 
@@ -954,7 +624,7 @@ export function buildCancellationScheduledEmail(params: {
  * cancelled (never for a merely-pending, disregarded, or customer-
  * submitted-but-not-yet-processed request). Shows the COMPLETE itinerary
  * with the specific cancelled segment(s) visually distinguished (a red
- * "Cancellation Confirmed" banner via renderItineraryHtml's
+ * "Cancellation Confirmed" banner via renderItineraryBlocks'
  * cancelledSegmentIds) — every unaffected segment renders exactly as
  * normal. Never includes internal notes, PNR, or approval information —
  * this function's params don't even accept those, by construction.
@@ -971,34 +641,15 @@ export function buildCancellationConfirmedEmail(params: {
   const subject = withCompanySuffix(`Cancellation Confirmed — ${cancelledCount} Flight Segment${cancelledCount === 1 ? "" : "s"}`, params.company);
   const preheader = "Your cancellation has been completed — see the updated itinerary details below.";
 
-  const html = customerWrapper(`
-    <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:14px;">
-      <tr>
-        <td style="background:${EMAIL_TOKENS.dangerBackground}; border-radius:6px; padding:5px 12px;">
-          <span style="font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.danger};">Cancellation Completed</span>
-        </td>
-      </tr>
-    </table>
-    <p style="margin:0 0 4px; font-size:16px; color:#111827; font-weight:600;">${firstNameGreeting(params.customerFirstName)},</p>
-    <p style="margin:0 0 20px; font-size:14px; color:#4b5563; line-height:1.6;">
-      This confirms that ${cancelledCount === 1 ? "the flight segment" : "the flight segments"} highlighted below on your itinerary with ${escapeHtml(params.company.name)} ${cancelledCount === 1 ? "has" : "have"} been cancelled. The rest of your itinerary remains active and unchanged.
-    </p>
-
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${EMAIL_TOKENS.dangerBackground}; border:1px solid ${EMAIL_TOKENS.dangerBorder}; border-radius:10px; margin-bottom:22px;">
-      <tr>
-        <td style="padding:14px 18px;">
-          <p style="margin:0; font-size:13px; color:#991b1b;"><strong>&#9888; ${cancelledCount} of ${params.segments.length} flight segment${params.segments.length === 1 ? "" : "s"} cancelled</strong> — see below for details.</p>
-        </td>
-      </tr>
-    </table>
-
-    <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Your Itinerary</p>
-    ${renderItineraryHtml(params.segments, params.cancelledSegmentIds, undefined, params.company.brandColor, { boldCabin: true })}
-
-    <p style="margin:16px 0 0; font-size:12px; color:#6b7280; line-height:1.6; text-align:center;">
-      Questions? Just reply and ${escapeHtml(params.agentFullName.split(" ")[0])} will help.
-    </p>
-  `, params.company, params.agent, { preheader });
+  const html = corporateWrapper(`
+    ${cBadge("Cancellation Completed", EMAIL_TOKENS.danger, EMAIL_TOKENS.dangerBackground)}
+    ${cGreeting(firstNameGreeting(params.customerFirstName))}
+    ${cParagraph(`This confirms that ${cancelledCount === 1 ? "the flight segment" : "the flight segments"} highlighted below on your itinerary with ${escapeHtml(params.company.name)} ${cancelledCount === 1 ? "has" : "have"} been cancelled. The rest of your itinerary remains active and unchanged.`)}
+    ${cBox(`<p style="margin:0; font-size:13.5px; line-height:1.6; color:#991b1b;"><strong>&#9888; ${cancelledCount} of ${params.segments.length} flight segment${params.segments.length === 1 ? "" : "s"} cancelled</strong> — see below for details.</p>`, { borderColor: EMAIL_TOKENS.dangerBorder, background: EMAIL_TOKENS.dangerBackground, pad: "14px 18px", marginBottom: "22px" })}
+    ${cSectionLabel("Your Itinerary")}
+    ${renderItineraryBlocks(groupSegmentsByLeg(params.segments), { cancelledSegmentIds: params.cancelledSegmentIds, boldCabin: true })}
+    ${cNote(`Questions? Just reply and ${escapeHtml(params.agentFullName.split(" ")[0])} will help.`)}
+  `, params.company, params.agent, { preheader, headerLabel: { line1: "Cancellation confirmed" } });
   return { subject, html };
 }
 
@@ -1133,6 +784,56 @@ function renderPassengerCards(passengers: EmailPassenger[]): string {
     .join("");
 }
 
+// The same passenger / contact / payment content as the classic cards below (the internal staff e-mails keep those), set as boxes in the approved design for the customer's booking confirmation.
+function renderCorporatePassengerCards(passengers: EmailPassenger[]): string {
+  const row = (label: string, value: string) =>
+    `<tr><td style="padding:2px 12px 2px 0; font-size:12.5px; color:${CORPORATE.muted}; white-space:nowrap; vertical-align:top;">${label}</td><td style="padding:2px 0; font-size:13.5px; font-weight:600; color:${CORPORATE.navy}; word-break:break-word; overflow-wrap:anywhere;">${escapeHtml(value)}</td></tr>`;
+  return passengers
+    .map(
+      (p, i) =>
+        cBox(
+          `${cKicker(`Passenger ${i + 1} · ${PASSENGER_TYPE_LABELS[p.type]}`)}
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 0;">
+            ${row("First name", p.firstName)}${p.middleName?.trim() ? row("Middle name", p.middleName) : ""}${row("Last name", p.lastName)}${row("Gender", genderAsProvided(p.gender))}${row("Date of birth", formatBirthDate(p.dateOfBirth) ?? NOT_PROVIDED)}
+          </table>`,
+          { pad: "14px 20px", marginBottom: "10px" }
+        )
+    )
+    .join("");
+}
+
+function renderCorporateContactCard(name: string, email: string, phone: string): string {
+  return cBox(
+    `<div style="font-size:14px; line-height:21px; font-weight:700; color:${CORPORATE.navy};">${name}</div>
+    <div style="margin:6px 0 0; font-size:13px; line-height:21px; color:${CORPORATE.muted};">Email · ${email}<br/>Phone · ${phone}</div>`,
+    { pad: "14px 20px", marginBottom: "0" }
+  );
+}
+
+function renderCorporatePaymentBox(params: { pricing: EmailPricing; paymentMethods: EmailPaymentMethod[]; paid: boolean }): string {
+  const symbol = CURRENCY_SYMBOLS[params.pricing.currency ?? "USD"];
+  const cardLines = params.paymentMethods.length
+    ? params.paymentMethods
+        .map((pm) => {
+          const label = pm.last4 && pm.cardBrand ? `${pm.cardBrand} •••• ${pm.last4}${pm.expiryMonth && pm.expiryYear ? ` · Expires ${String(pm.expiryMonth).padStart(2, "0")}/${String(pm.expiryYear).slice(-2)}` : ""}` : "On file";
+          const amountLabel = params.paymentMethods.length > 1 ? ` — ${symbol}${pm.amountAllocated.toFixed(2)}` : "";
+          return `<tr><td style="padding-top:10px; font-size:13px; color:${CORPORATE.muted};">Card on file</td><td align="right" style="padding-top:10px; font-size:13px; color:${CORPORATE.body};">${label}${amountLabel}</td></tr>`;
+        })
+        .join("")
+    : `<tr><td style="padding-top:10px; font-size:13px; color:${CORPORATE.muted};">Card on file</td><td align="right" style="padding-top:10px; font-size:13px; color:${CORPORATE.body};">On file</td></tr>`;
+  return cBox(
+    `${renderCorporatePricing(params.pricing)}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px; border-top:1px solid ${CORPORATE.line};">
+      ${cardLines}
+      <tr>
+        <td style="padding-top:8px; font-size:13px; color:${CORPORATE.muted};">Payment Status</td>
+        <td align="right" style="padding-top:8px;"><span style="display:inline-block; padding:2px 10px; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:0.02em; ${params.paid ? "background:#ecfdf5; color:#065f46;" : "background:#fffbeb; color:#92400e;"}">${params.paid ? "PAID" : "PENDING"}</span></td>
+      </tr>
+    </table>`,
+    { pad: "12px 22px 18px", marginBottom: "0" }
+  );
+}
+
 export type EmailPaymentMethod = { cardBrand: string | null; last4: string | null; expiryMonth: number | null; expiryYear: number | null; amountAllocated: number };
 
 function renderPaymentCard(params: {
@@ -1247,17 +948,16 @@ export function buildBookingConfirmationEmail(params: {
     })
     .join("");
   const confirmationBlock = hasConfirmation
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${EMAIL_TOKENS.successBackground}; border:1px solid ${EMAIL_TOKENS.successBorder}; border-radius:10px; margin:0 0 18px;">
-        <tr><td style="padding:14px 18px;">
-          <p style="margin:0 0 6px; font-size:10px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.success};">${params.confirmations.length > 1 ? "Airline Confirmation Numbers" : "Airline Confirmation"}</p>
-          ${confirmationRows}
-        </td></tr>
-      </table>`
-    : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${EMAIL_TOKENS.warningBackground}; border:1px solid ${EMAIL_TOKENS.warningBorder}; border-radius:10px; margin:0 0 18px;">
-        <tr><td style="padding:14px 18px; font-size:13px; color:${EMAIL_TOKENS.warning}; line-height:1.6;">
-          We are currently working on your ticket issuance. Your airline confirmation number will be sent to you as soon as it's available.
-        </td></tr>
-      </table>`;
+    ? cBox(
+        `<div style="margin:0 0 6px; font-size:10px; line-height:15px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.success};">${params.confirmations.length > 1 ? "Airline Confirmation Numbers" : "Airline Confirmation"}</div>
+          ${confirmationRows}`,
+        { borderColor: EMAIL_TOKENS.successBorder, background: EMAIL_TOKENS.successBackground, pad: "14px 18px" }
+      )
+    : cBox(`<div style="font-size:13px; line-height:1.6; color:${EMAIL_TOKENS.warning};">We are currently working on your ticket issuance. Your airline confirmation number will be sent to you as soon as it's available.</div>`, {
+        borderColor: EMAIL_TOKENS.warningBorder,
+        background: EMAIL_TOKENS.warningBackground,
+        pad: "14px 18px",
+      });
 
   // The intro line must match reality: once tickets are actually issued
   // (hasConfirmation), telling the customer their booking "is being
@@ -1282,52 +982,42 @@ export function buildBookingConfirmationEmail(params: {
   // this customer-facing exchange summary wasn't using it. Real bug, real
   // customer email, now fixed at every one of the three rows below.
   const exchangeBlock = params.exchange
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${EMAIL_TOKENS.border}; border-radius:10px; margin:0 0 18px;">
-        <tr><td style="padding:14px 18px;">
-          <p style="margin:0 0 8px; font-size:10px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.textFaint};">Exchange Summary</p>
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px; color:${EMAIL_TOKENS.textMuted};">
+    ? cBox(
+        `${cKicker("Exchange Summary")}
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 0; font-size:13.5px; line-height:1.6; color:${CORPORATE.muted};">
             <tr><td style="padding:2px 0;">Exchange Fee</td><td align="right">${fmtSignedMoney(CURRENCY_SYMBOLS[params.exchange.currency], params.exchange.exchangeFee)}</td></tr>
             <tr><td style="padding:2px 0;">Fare Difference</td><td align="right">${fmtSignedMoney(CURRENCY_SYMBOLS[params.exchange.currency], params.exchange.fareDifference)}</td></tr>
-            <tr><td style="padding:6px 0 0; border-top:1px solid ${EMAIL_TOKENS.border}; font-weight:700; color:${EMAIL_TOKENS.text};">Total Exchange Amount</td><td align="right" style="padding:6px 0 0; border-top:1px solid ${EMAIL_TOKENS.border}; font-weight:700; color:${EMAIL_TOKENS.text};">${fmtSignedMoney(CURRENCY_SYMBOLS[params.exchange.currency], params.exchange.exchangeFee + params.exchange.fareDifference)}</td></tr>
-          </table>
-        </td></tr>
-      </table>`
+            <tr><td style="padding:6px 0 0; border-top:1px solid ${CORPORATE.line}; font-weight:700; color:${CORPORATE.navy};">Total Exchange Amount</td><td align="right" style="padding:6px 0 0; border-top:1px solid ${CORPORATE.line}; font-weight:700; color:${CORPORATE.navy};">${fmtSignedMoney(CURRENCY_SYMBOLS[params.exchange.currency], params.exchange.exchangeFee + params.exchange.fareDifference)}</td></tr>
+          </table>`,
+        { pad: "14px 18px" }
+      )
     : "";
 
-  const html = customerWrapper(`
-    <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:14px;">
-      <tr>
-        <td style="background:${EMAIL_TOKENS.successBackground}; border-radius:6px; padding:5px 12px;">
-          <span style="font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.success};">${isExchange ? "Exchange Confirmed" : "Booking Confirmed"}</span>
-        </td>
-      </tr>
-    </table>
-    <p style="margin:0 0 4px; font-size:16px; color:#111827; font-weight:600;">${firstNameGreeting(params.customerFirstName)},</p>
-    <p style="margin:0 0 4px; font-size:14px; color:#4b5563; line-height:1.6;">
-      ${introText}
-    </p>
+  const html = corporateWrapper(`
+    ${cBadge(isExchange ? "Exchange Confirmed" : "Booking Confirmed", EMAIL_TOKENS.success, EMAIL_TOKENS.successBackground)}
+    ${cGreeting(firstNameGreeting(params.customerFirstName))}
+    ${cParagraph(introText)}
     ${confirmationBlock}
     ${exchangeBlock}
 
-    <p style="margin:22px 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Flight Itinerary</p>
-    <p style="margin:0 0 10px; font-size:13px; color:#4b5563;">${passengerCount} passenger${passengerCount === 1 ? "" : "s"}</p>
-    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor)}
+    ${cSectionLabel("Flight Itinerary")}
+    <p style="margin:0 0 10px; font-family:${CORPORATE.font}; font-size:13px; line-height:19px; color:${CORPORATE.muted};">${passengerCount} passenger${passengerCount === 1 ? "" : "s"}</p>
+    ${renderItineraryBlocks(groupSegmentsByLeg(params.segments))}
 
-    <p style="margin:22px 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Passengers</p>
-    ${renderPassengerCards(params.passengers)}
+    <div style="height:22px; line-height:22px; font-size:0;">&nbsp;</div>
+    ${cSectionLabel("Passengers")}
+    ${renderCorporatePassengerCards(params.passengers)}
 
-    <p style="margin:18px 0 6px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Contact</p>
-    ${renderContactCard(params.contactName, params.contactEmail, params.contactPhone)}
+    <div style="height:12px; line-height:12px; font-size:0;">&nbsp;</div>
+    ${cSectionLabel("Contact")}
+    ${renderCorporateContactCard(params.contactName, params.contactEmail, params.contactPhone)}
 
-    <p style="margin:22px 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Payment</p>
-    ${renderPaymentCard({
-      pricing: params.pricing,
-      paymentMethods: params.paymentMethods,
-      paid: params.paymentPaid,
-    })}
+    <div style="height:22px; line-height:22px; font-size:0;">&nbsp;</div>
+    ${cSectionLabel("Payment")}
+    ${renderCorporatePaymentBox({ pricing: params.pricing, paymentMethods: params.paymentMethods, paid: params.paymentPaid })}
 
-    <p style="margin:22px 0 0; font-size:13px; color:#6b7280; line-height:1.6;">Thank you for choosing ${escapeHtml(params.company.name)}.</p>
-  `, params.company, params.agent, { preheader });
+    <p style="margin:6px 0 0; font-family:${CORPORATE.font}; font-size:13.5px; line-height:21px; color:${CORPORATE.muted};">Thank you for choosing ${escapeHtml(params.company.name)}.</p>
+  `, params.company, params.agent, { preheader, headerLabel: { line1: isExchange ? "Exchange confirmation" : "Booking confirmation" } });
   return { subject, html };
 }
 
@@ -1396,30 +1086,19 @@ export function buildSequenceEmail(params: {
     .map((para) => `<p style="margin:0 0 18px; font-size:15px; color:${EMAIL_TOKENS.bodyText}; line-height:1.75;">${linkify(escapeHtml(para), params.company.brandColor).replace(/\n/g, "<br/>")}</p>`)
     .join("");
 
-  const contactLine = renderContactLine(params.company);
-  // A one-to-one message already carries the company and its contact line in
-  // the signature, so its footer stays a single quiet line rather than repeat it.
-  const footerBase =
-    variant === "personal"
-      ? `<p style="margin:0; font-size:12px; line-height:1.6; color:${EMAIL_TOKENS.textFaint};">${escapeHtml(params.company.name)}</p>`
-      : `
-    <p style="margin:0 0 4px; font-size:12px; font-weight:600; color:${EMAIL_TOKENS.text};">${escapeHtml(params.company.name)}</p>
-    ${contactLine ? `<p style="margin:0; font-size:12px; line-height:1.6; color:${EMAIL_TOKENS.textSubtle};">${contactLine}</p>` : ""}`;
-  const footerHtml =
+  // A sequence step is automated correspondence: the same page plus the notice and one-click unsubscribe an unattended send must carry (a one-to-one message has neither).
+  const footerNoticeHtml =
     variant === "sequence" && params.unsubscribeUrl
-      ? `${footerBase}
-    <p style="margin:12px 0 0; font-size:11px; line-height:1.6; color:${EMAIL_TOKENS.textFaint};">
-      You are receiving this message following your travel enquiry with ${escapeHtml(params.company.name)}.
-      Don't want these updates? <a href="${escapeAttr(params.unsubscribeUrl)}" style="color:${EMAIL_TOKENS.textFaint}; text-decoration:underline;">Unsubscribe</a>
-    </p>`
-      : footerBase;
+      ? cFooterNotice(`You are receiving this message following your travel enquiry with ${escapeHtml(params.company.name)}. Don't want these updates? ${cFooterLink(params.unsubscribeUrl, "Unsubscribe")}`)
+      : undefined;
 
-  const html = renderPremiumShell({
-    variant,
+  const html = renderCorporateEmail({
     company: params.company,
     bodyHtml: paragraphs,
-    signatureHtml: renderRefinedSignatureHtml(params.company, params.agent),
-    footerHtml,
+    prose: { fontSize: 15, lineHeight: "1.75" },
+    signatureHtml: corporateSignature(params.company, params.agent),
+    footerNoticeHtml,
+    extraHead: PREMIUM_STYLE,
   });
   return { subject: params.subject, html };
 }
@@ -1477,7 +1156,7 @@ export function buildBookingSignedNotificationEmail(params: {
     ${renderContactCard(escapeHtml(params.customerFullName), escapeHtml(params.contactEmailHidden ? HIDDEN_CUSTOMER_EMAIL_NOTE : params.contactEmail), escapeHtml(params.contactPhone))}
 
     <p style="margin:18px 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Flight Itinerary</p>
-    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor)}
+    ${renderItineraryBlocks(groupSegmentsByLeg(params.segments))}
 
     <p style="margin:18px 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Passengers</p>
     ${renderPassengerCards(params.passengers)}
@@ -2146,7 +1825,7 @@ export function buildBookingProfitNotificationEmail(params: {
     </table>
 
     <p style="margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Flight Itinerary</p>
-    ${renderItineraryHtml(params.segments, undefined, undefined, params.company.brandColor)}
+    ${renderItineraryBlocks(groupSegmentsByLeg(params.segments))}
   `);
   return { subject, html };
 }
@@ -2177,23 +1856,16 @@ export function buildMarketingCampaignEmail(params: {
   preheader?: string;
 }) {
   const safeContent = sanitizeCampaignHtml(params.htmlContent);
-  const contactLine = renderContactLine(params.company);
-  const footerHtml = `
-    <p style="margin:0 0 4px; font-size:13px; font-weight:700; color:${EMAIL_TOKENS.ink};">${escapeHtml(params.company.name)}</p>
-    ${contactLine ? `<p style="margin:0 0 14px; font-size:12px; line-height:1.6; color:${EMAIL_TOKENS.textSubtle};">${contactLine}</p>` : '<p style="margin:0 0 14px; font-size:0; line-height:0;">&nbsp;</p>'}
-    <p style="margin:0; font-size:11px; line-height:1.7; color:${EMAIL_TOKENS.textFaint};">
-      You're receiving this because you subscribed to updates from ${escapeHtml(params.company.name)}.
-      <a href="${escapeAttr(params.unsubscribeUrl)}" style="color:${EMAIL_TOKENS.textFaint}; text-decoration:underline;">Unsubscribe</a>
-    </p>`;
-  const html = renderPremiumShell({
-    variant: "marketing",
+  // The subject is the campaign's headline; the "[TEST]" marker added to a test send's subject line is not part of the design.
+  const headline = params.subject.replace(/^\[TEST\]\s*/, "");
+  const html = renderCorporateEmail({
     company: params.company,
-    // The subject is the campaign's headline; the "[TEST]" marker added to a
-    // test send's subject line is not part of the design.
-    title: params.subject.replace(/^\[TEST\]\s*/, ""),
-    bodyHtml: promoteLoneLinksToButtons(safeContent, params.company.brandColor),
+    bodyHtml: `${cHeadline(escapeHtml(headline))}${promoteLoneLinksToButtons(safeContent, params.company.brandColor)}`,
+    prose: { fontSize: 16, lineHeight: "1.7" },
+    // a campaign has no sending agent, so no signature section; the company and the unsubscribe notice are in the footer
+    footerNoticeHtml: cFooterNotice(`You're receiving this because you subscribed to updates from ${escapeHtml(params.company.name)}. ${cFooterLink(params.unsubscribeUrl, "Unsubscribe")}`),
     preheader: params.preheader ?? (summarizeForPreheader(safeContent) || undefined),
-    footerHtml,
+    extraHead: PREMIUM_STYLE,
   });
   return { subject: params.subject, html };
 }

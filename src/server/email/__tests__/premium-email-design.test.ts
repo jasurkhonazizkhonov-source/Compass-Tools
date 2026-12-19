@@ -34,15 +34,15 @@ const personal = (over: Partial<Parameters<typeof buildSequenceEmail>[0]> = {}) 
 const sequence = (over: Partial<Parameters<typeof buildSequenceEmail>[0]> = {}) => personal({ unsubscribeUrl: SEQ_UNSUB, ...over });
 
 describe("marketing email — branded editorial layout", () => {
-  it("renders a complete HTML5 document with a viewport meta, logo header, brand accent and a dark hero carrying the subject as the title", () => {
+  it("renders a complete HTML5 document with a viewport meta, the navy header with the logo, and the subject as the headline", () => {
     const { html, subject } = marketing();
     expect(subject).toBe("A quieter way to reach Lisbon");
     expect(html).toContain("<!DOCTYPE html>");
     expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1" />');
     expect(html).toContain(COMPANY.logoEmailUrl!);
-    expect(html).toContain(COMPANY.brandColor);
     expect(html).toMatch(/<h1 class="ct-hero-title"[^>]*>A quieter way to reach Lisbon<\/h1>/);
-    expect(html).toContain("#0f1b2d"); // hero ink band
+    expect(html).toContain('bgcolor="#0f2a4a"'); // the approved navy header and footer
+    expect(html).toContain('bgcolor="#f3f6fb"'); // the light blue band the message sits on
   });
 
   it("is bounded (640px, table-layout fixed) and ships the mobile rules (stacking buttons, smaller hero title)", () => {
@@ -63,7 +63,7 @@ describe("marketing email — branded editorial layout", () => {
     expect(html).not.toMatch(/registered in|company number|VAT/i);
   });
 
-  it("the author's HTML is inserted as written; the [TEST] marker stays in the subject but not in the hero title", () => {
+  it("the author's HTML is inserted as written; the [TEST] marker stays in the subject but not in the headline", () => {
     const { html, subject } = marketing({ subject: "[TEST] Winter schedule", htmlContent: "<h2>Heading</h2><p>Body <strong>text</strong> and a <a href=\"https://x.example.com/a\">link</a>.</p>" });
     expect(subject).toBe("[TEST] Winter schedule");
     expect(html).toContain("<h2>Heading</h2>");
@@ -71,7 +71,7 @@ describe("marketing email — branded editorial layout", () => {
     expect(html).toMatch(/<h1 class="ct-hero-title"[^>]*>Winter schedule<\/h1>/);
   });
 
-  it("escapes the subject in the hero (a hostile subject cannot inject markup)", () => {
+  it("escapes the subject in the headline (a hostile subject cannot inject markup)", () => {
     const { html } = marketing({ subject: `<script>alert(1)</script> "Offer"` });
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
@@ -103,7 +103,7 @@ describe("marketing email — branded editorial layout", () => {
 });
 
 describe("one-to-one email (Lead / Contact composer, Get in Touch) — quiet correspondence", () => {
-  it("has the subtle branded header, the agent's own words and a refined signature, and NO hero and NO unsubscribe", () => {
+  it("has the navy header, the agent's own words and the separate signature section, and NO headline and NO unsubscribe", () => {
     const { html } = personal();
     expect(html).toContain(COMPANY.logoEmailUrl!);
     expect(html).toContain("Hello Jordan,");
@@ -112,7 +112,7 @@ describe("one-to-one email (Lead / Contact composer, Get in Touch) — quiet cor
     expect(html).not.toContain("<h1");
     expect(html).not.toContain("Unsubscribe");
     expect(html).not.toContain("You are receiving this message");
-    expect(html).toContain("max-width:620px");
+    expect(html).toContain("max-width:640px");
   });
 
   it("resolves the signature template against the sending agent and shows their e-mail, the company and its contact line", () => {
@@ -122,7 +122,7 @@ describe("one-to-one email (Lead / Contact composer, Get in Touch) — quiet cor
     expect(html).toContain("555-1212");
     expect(html).toContain('href="mailto:jane@meridian.example.com"');
     expect(html).toContain("Meridian Air Charter");
-    expect(html).toContain("border-left:3px solid #1c3a5e");
+    expect(html).toContain("border-top:1px solid #d9e0ea"); // the signature is its own white section, set off from the message
   });
 
   it("preserves plain-text structure: paragraphs, single line breaks, escaping and linkified URLs", () => {

@@ -27,6 +27,7 @@ vi.mock("@/lib/logo-processing", () => ({
     icon: Buffer.from("fake-icon-bytes"),
     transparencyApplied: false,
   })),
+  makeLogoOnDark: vi.fn(async () => Buffer.from("fake-light-logo")),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -70,6 +71,35 @@ describe("getCompanyById — company's own uploaded logo takes priority", () => 
 
     expect(branding.logoEmailUrl).toBe(`data:image/png;base64,${Buffer.from("uploaded-bytes").toString("base64")}`);
     expect(fs.readFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("getCompanyById — the light logo for a dark e-mail header", () => {
+  it("is made once from the company's own logo bytes and returned as a data: URI beside the ordinary logo", async () => {
+    seedCompany({ logoEmailData: Buffer.from("uploaded-bytes") });
+    const logoProcessing = await import("@/lib/logo-processing");
+    const { getCompanyById } = await import("../company");
+
+    const branding = await getCompanyById("c1");
+
+    expect(branding.logoEmailOnDarkUrl).toBe(`data:image/png;base64,${Buffer.from("fake-light-logo").toString("base64")}`);
+    expect(branding.logoEmailUrl).toBe(`data:image/png;base64,${Buffer.from("uploaded-bytes").toString("base64")}`); // the ordinary logo is untouched
+    await getCompanyById("c1");
+    expect(logoProcessing.makeLogoOnDark).toHaveBeenCalledTimes(1); // the same logo is not processed again
+  });
+
+  it("is null when the logo cannot be made light (the e-mail then shows the ordinary logo on a white plate)", async () => {
+    seedCompany({ logoEmailData: Buffer.from("uploaded-bytes-2") });
+    const logoProcessing = await import("@/lib/logo-processing");
+    vi.mocked(logoProcessing.makeLogoOnDark).mockResolvedValueOnce(null);
+    const { getCompanyById } = await import("../company");
+    expect((await getCompanyById("c1")).logoEmailOnDarkUrl).toBeNull();
+  });
+
+  it("is null for a legacy logo that exists only as a URL (no bytes to work from)", async () => {
+    seedCompany({ logoEmailUrl: "/uploads/logo.png" });
+    const { getCompanyById } = await import("../company");
+    expect((await getCompanyById("c1")).logoEmailOnDarkUrl).toBeNull();
   });
 });
 

@@ -15,8 +15,8 @@ type SegmentWithRelations = {
   aircraftType: AircraftRef;
   aircraftRaw: string | null;
   operatingCarrierName?: string | null;
-  departureAirport: { iata: string; city: string; timezone?: string | null };
-  arrivalAirport: { iata: string; city: string; timezone?: string | null };
+  departureAirport: { iata: string; city: string; name?: string | null; timezone?: string | null };
+  arrivalAirport: { iata: string; city: string; name?: string | null; timezone?: string | null };
   isExtraLeg?: boolean;
 };
 
@@ -48,6 +48,8 @@ export function toEmailSegments(segments: SegmentWithRelations[]): EmailSegment[
       departureCity: s.departureAirport.city,
       arrivalAirportCode: s.arrivalAirport.iata,
       arrivalCity: s.arrivalAirport.city,
+      departureAirportName: s.departureAirport.name ?? null,
+      arrivalAirportName: s.arrivalAirport.name ?? null,
       departureAt: s.departureAt,
       arrivalAt: s.arrivalAt,
       // Pass 11 Part 2 — for calculateJourneyDuration's timezone-aware

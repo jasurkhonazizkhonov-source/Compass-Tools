@@ -2239,8 +2239,8 @@ enum SubscriberStatus {
   SUPPRESSED
 }
 
-// How an address came to be on the subscribers list (evidence, not a legal conclusion). Only CUSTOMER_OPT_IN and STAFF_ATTESTED (and, until the owner decides otherwise,
-// LEGACY_UNVERIFIED) are sent marketing e-mail; STAFF_ENTERED never is. See migration 20261218000100_subscriber_consent_evidence.
+// How an address came to be on the subscribers list (evidence, not a legal conclusion). Only CUSTOMER_OPT_IN and STAFF_ATTESTED are sent marketing e-mail by default; LEGACY_UNVERIFIED
+// is excluded unless the owner explicitly sets MARKETING_EXCLUDE_UNVERIFIED_SUBSCRIBERS=false (src/lib/subscriber-opt-in.ts); STAFF_ENTERED never is. See migration 20261218000100_subscriber_consent_evidence.
 enum SubscriberConsentBasis {
   CUSTOMER_OPT_IN
   STAFF_ATTESTED

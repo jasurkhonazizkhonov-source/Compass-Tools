@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { prisma } from "@/lib/prisma";
 import { absoluteUrl, type ResolvedCompanyBranding } from "@/lib/company-config";
-import { processLogo } from "@/lib/logo-processing";
+import { createHash } from "node:crypto";
+import { makeLogoOnDark, processLogo } from "@/lib/logo-processing";
 
 const FALLBACK_LOGO_PATH = "/logo.png";
 const FALLBACK_NAME = "Compass Tools";
@@ -93,6 +94,22 @@ function getFallbackLogoEmailDataUri(): Promise<string | null> {
   return cachedFallbackLogoEmailDataUri;
 }
 
+// The light version of a logo for a dark e-mail header, made once per distinct logo (keyed by the image bytes, so an upload or a replaced logo gets its own) and kept in a small
+// bounded map. Resolves to null when the logo is not suitable (see makeLogoOnDark) or is not available as bytes: the e-mail then shows the ordinary logo on a light plate.
+const onDarkLogoCache = new Map<string, string | null>();
+async function getLogoOnDarkDataUri(logoEmailUrl: string | null): Promise<string | null> {
+  const match = logoEmailUrl ? /^data:image\/png;base64,(.+)$/.exec(logoEmailUrl) : null;
+  if (!match) return null;
+  const bytes = Buffer.from(match[1], "base64");
+  const key = createHash("sha1").update(bytes).digest("hex");
+  if (onDarkLogoCache.has(key)) return onDarkLogoCache.get(key) ?? null;
+  const light = await makeLogoOnDark(bytes);
+  const uri = light ? `data:image/png;base64,${light.toString("base64")}` : null;
+  if (onDarkLogoCache.size >= 20) onDarkLogoCache.delete(onDarkLogoCache.keys().next().value as string);
+  onDarkLogoCache.set(key, uri);
+  return uri;
+}
+
 /** Every field always has a usable value EXCEPT logoEmailUrl (see its own
  * doc comment on ResolvedCompanyBranding) — customer pages/emails never
  * need to null-check anything else before rendering. The all-null fallback
@@ -131,6 +148,7 @@ async function resolveBranding(company: CompanyRow): Promise<ResolvedCompanyBran
     phone: company?.phone ?? null,
     brandColor: company?.brandColor || FALLBACK_BRAND_COLOR,
     logoEmailUrl,
+    logoEmailOnDarkUrl: await getLogoOnDarkDataUri(logoEmailUrl),
     logoWebUrl: absoluteUrl(company?.logoWebUrl || FALLBACK_LOGO_PATH) || fallbackLogo,
     logoIconUrl: absoluteUrl(company?.logoIconUrl || FALLBACK_LOGO_PATH) || fallbackLogo,
     signatureTemplate: company?.signatureTemplate || FALLBACK_SIGNATURE,

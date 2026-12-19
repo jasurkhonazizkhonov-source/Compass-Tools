@@ -228,6 +228,13 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Keyboard focus indicator for everything that does not draw its own ring (links, plain buttons, summary...). The 50% ring colour above measured 1.6:1 on light
+     surfaces and 2.4-2.8:1 on dark ones; WCAG 2.2 (1.4.11) asks 3:1 for a focus indicator. The solid ring colour measures 3.8-4.6:1 in both themes. Components that use
+     `outline-none` plus their own focus ring (inputs, buttons, checkboxes) are untouched because utilities win over this base layer. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
   body {
     @apply bg-background text-foreground;
   }
