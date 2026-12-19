@@ -6,7 +6,7 @@ import { Reveal } from "@/components/marketing/reveal";
 
 export const metadata: Metadata = marketingMetadata({
   title: `Security — ${PRODUCT_NAME}`,
-  description: "How Compass Tools protects account access and customer data: Google sign-in verified on the server, encrypted credentials, role-based access and encrypted card data.",
+  description: "How Compass Tools protects account access and customer data: server-verified Google sign-in, encrypted credentials, role-based access and encrypted card data.",
   path: "/security",
 });
 

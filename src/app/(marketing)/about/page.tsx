@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Reveal } from "@/components/marketing/reveal";
 
 const ABOUT_DESCRIPTION =
-  "Who Compass Tools is for and what it does: a travel-agency CRM that follows the real path from lead to quote to booking, with one place for agents and a clear team view for managers.";
+  "Compass Tools is a travel-agency CRM that follows the real path from lead to quote to booking, with one workspace for agents and a clear team view for managers.";
 
 export const metadata: Metadata = marketingMetadata({ title: `About — ${PRODUCT_NAME}`, description: ABOUT_DESCRIPTION, path: "/about" });
 

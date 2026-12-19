@@ -4,7 +4,7 @@ import { PRODUCT_NAME } from "@/lib/company-config";
 
 export const metadata: Metadata = marketingMetadata({
   title: `Terms of Service — ${PRODUCT_NAME}`,
-  description: `Terms for using this website and the ${PRODUCT_NAME} CRM.`,
+  description: `The terms for using this website and the ${PRODUCT_NAME} CRM: acceptable use, customer-data responsibility, third-party integrations and liability.`,
   path: "/terms",
 });
 

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "fs";
 import path from "path";
-import { MARKETING_FEATURES } from "@/lib/marketing/features-data";
+import { FEATURE_FLOW, MARKETING_FEATURES } from "@/lib/marketing/features-data";
 import { PRODUCT_NAME } from "@/lib/company-config";
 
 // The feature pages are the public pages Search Console reported as "discovered, not crawled". They must carry real, distinct, accurate content, be linked from
@@ -70,6 +70,47 @@ describe("feature content", () => {
   it("says plainly that the CRM records payments and does not charge customers", () => {
     const bookings = MARKETING_FEATURES.find((f) => f.slug === "bookings")!;
     expect(bookings.inControl.join(" ")).toMatch(/not a payment processor and does not itself charge customers/);
+  });
+});
+
+describe("meta descriptions and the overview's workflow", () => {
+  it("every feature page has its own meta description of 110 to 160 characters, different from its card summary and from every other page's", () => {
+    for (const f of MARKETING_FEATURES) {
+      expect(f.metaDescription.length, f.slug).toBeGreaterThanOrEqual(110);
+      expect(f.metaDescription.length, f.slug).toBeLessThanOrEqual(160);
+      expect(f.metaDescription, f.slug).not.toBe(f.summary);
+    }
+    const all = MARKETING_FEATURES.map((f) => f.metaDescription);
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("the detail page puts that description in its metadata", () => {
+    expect(code("app", "(marketing)", "features", "[slug]", "page.tsx")).toMatch(/description: feature\.metaDescription/);
+  });
+
+  it("the workflow on the overview has five steps, each pointing at an existing feature page, in an order that follows a customer", () => {
+    expect(FEATURE_FLOW).toHaveLength(5);
+    expect(new Set(FEATURE_FLOW.map((x) => x.slug)).size).toBe(5);
+    for (const item of FEATURE_FLOW) {
+      expect(MARKETING_FEATURES.map((f) => f.slug), item.slug).toContain(item.slug);
+      expect(item.body.length, item.slug).toBeGreaterThan(60);
+    }
+    expect(FEATURE_FLOW.map((x) => x.slug)).toEqual(["leads", "quotes", "bookings", "sequences", "analytics"]);
+  });
+
+  it("the workflow text makes no claim the product cannot substantiate", () => {
+    const text = FEATURE_FLOW.map((x) => x.body).join(" ") + " " + MARKETING_FEATURES.map((f) => f.metaDescription).join(" ");
+    expect(text).not.toMatch(/\b(guarantee[sd]?|award|certified|certification|testimonial|trusted by|rated|free trial|per month|money-back|best|leading|#1)\b/i);
+    expect(text).not.toMatch(/\b\d[\d,]*\+?\s+(customers|agencies|users|bookings|travel agents)\b/i);
+    expect(text).not.toMatch(/business\s*flights|\bBFT\b/i);
+  });
+
+  it("the overview page renders the workflow with a link to every step and keeps a single H1", () => {
+    const page = code("app", "(marketing)", "features", "page.tsx");
+    expect(page).toContain("From first inquiry to a confirmed booking");
+    expect(page).toMatch(/FEATURE_FLOW\.map\(/);
+    expect(page).toMatch(/href=\{`\/features\/\$\{item\.slug\}`\}/);
+    expect((page.match(/<h1[\s>]/g) ?? []).length).toBe(1);
   });
 });
 

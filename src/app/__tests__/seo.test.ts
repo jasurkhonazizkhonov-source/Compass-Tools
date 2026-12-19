@@ -4,7 +4,7 @@ import path from "path";
 import sitemap from "../sitemap";
 import robots from "../robots";
 import { PRIVATE_DISALLOW } from "@/lib/marketing/crawl-rules";
-import { marketingMetadata, noIndexMetadata, siteJsonLd, softwareJsonLd, pageJsonLd, breadcrumbJsonLd, serializeJsonLd } from "@/lib/marketing/seo";
+import { SITE_DESCRIPTION, marketingMetadata, noIndexMetadata, siteJsonLd, softwareJsonLd, pageJsonLd, breadcrumbJsonLd, serializeJsonLd } from "@/lib/marketing/seo";
 import { MARKETING_FEATURES } from "@/lib/marketing/features-data";
 
 // Regression coverage for the public SEO / GEO surface: every public page declares unique metadata through the one builder, the sign-in
@@ -109,6 +109,31 @@ describe("public titles and descriptions are unique and honest", () => {
       expect(d.length, key).toBeLessThanOrEqual(320);
     }
     for (const f of MARKETING_FEATURES) expect(f.summary.length, f.slug).toBeGreaterThan(40);
+  });
+});
+
+describe("snippet length of every public description", () => {
+  // A search result shows about 160 characters; much less wastes the space, much more is cut off mid-sentence. The about / contact pages keep theirs in a named constant,
+  // the privacy / terms pages interpolate the product name, the feature pages carry theirs in the data file.
+  const resolve = (text: string) => text.replace(/\$\{PRODUCT_NAME\}/g, "Compass Tools");
+  const fromFile = (...file: string[]) => {
+    const code = read(...file);
+    const named = /const \w+_DESCRIPTION =\s*"([^"]+)"/.exec(code);
+    if (named) return named[1];
+    const inline = /description:\s*(?:"([^"]+)"|`([^`]+)`)/.exec(code);
+    return resolve((inline?.[1] ?? inline?.[2]) as string);
+  };
+
+  it.each(["about", "contact", "security", "privacy", "terms", "features"])("the %s page description is 110 to 160 characters", (page) => {
+    const d = fromFile("app", "(marketing)", page, "page.tsx");
+    expect(d, page).toBeTruthy();
+    expect(d.length, page).toBeGreaterThanOrEqual(110);
+    expect(d.length, page).toBeLessThanOrEqual(160);
+  });
+
+  it("the home page description is 110 to 160 characters", () => {
+    expect(SITE_DESCRIPTION.length).toBeGreaterThanOrEqual(110);
+    expect(SITE_DESCRIPTION.length).toBeLessThanOrEqual(160);
   });
 });
 

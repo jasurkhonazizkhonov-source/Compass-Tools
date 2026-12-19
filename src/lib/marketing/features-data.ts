@@ -17,6 +17,8 @@ export type MarketingFeature = {
   seoTitle: string;
   headline: string;
   summary: string;
+  /** The page's <meta name="description">: one sentence of 110 to 160 characters, different from `summary` (which is the short card text used on other pages) and from every other page's. */
+  metaDescription: string;
   description: string;
   icon: LucideIcon;
   bullets: string[];
@@ -35,6 +37,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     seoTitle: "Lead Management for Travel Agencies",
     headline: "Every inquiry, tracked from first contact to first quote",
     summary: "Capture leads from your website or enter them manually, then route them to the right agent automatically.",
+    metaDescription: "Website flight requests are offered to agents in fair rotation, then tracked from New to Booked with notes, tasks and one activity timeline.",
     description:
       "New flight requests from your website arrive in the CRM automatically and enter a fair distribution queue, so the next available agent gets the next lead — no manual assignment, no leads sitting untouched. Agents can pause and resume accepting leads, and the queue remembers their place. Every lead keeps a full activity timeline: status changes, notes, tasks, and every quote built from it.",
     icon: Users2,
@@ -70,6 +73,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     seoTitle: "Quote and Itinerary Management",
     headline: "Build a professional fare quote in minutes",
     summary: "Paste a GDS itinerary or build one manually, then send a branded quote your customer can act on immediately.",
+    metaDescription: "Paste a GDS itinerary or build one by hand, send a private branded quote link, and follow it from Sent to Booked as the customer views it and signs.",
     description:
       "The itinerary builder understands real GDS output, so agents can paste a fare and have flights, aircraft, and airline details fill in automatically. Every quote sent to a customer includes your company's own branding and a secure link — no CRM login required on their end — where they can review the itinerary and continue straight to booking.",
     icon: FileText,
@@ -105,6 +109,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     seoTitle: "Customer Records and Contact Management",
     headline: "One record per customer, not one per trip",
     summary: "Contacts hold every phone number, email address, lead, quote, and booking a customer has ever had with you.",
+    metaDescription: "Every phone number, email address, lead, quote and booking sits on one contact record, and new inquiries are matched to existing customers automatically.",
     description:
       "Repeat customers are matched automatically by phone or email, so a returning traveler's new inquiry lands on their existing contact record instead of starting from scratch. Contact ownership is separate from any one lead, so reassigning a customer to a different agent carries their full history — and any open quotes — with them correctly.",
     icon: Contact2,
@@ -140,6 +145,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     seoTitle: "Booking and Ticketing Status Tracking",
     headline: "From signed quote to ticketed booking",
     summary: "Track a booking's status accurately from the moment a customer signs through ticketing and confirmation.",
+    metaDescription: "Customers sign a secure booking form, your team tracks ticketing from Pending to Confirmed, and airline confirmations go out only when you send them.",
     description:
       "Once a customer completes a secure booking form, the record moves through the same statuses your team already tracks manually — Signed, Booked, Charged — automatically as your team updates ticketing status. Airline confirmation numbers are sent to the customer only when your team explicitly does so, never automatically, keeping communication accurate and intentional.",
     icon: PlaneTakeoff,
@@ -175,6 +181,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     seoTitle: "Send Email from Your Own Gmail Account",
     headline: "Send from your own inbox, logged where your team can see it",
     summary: "Connect your Gmail account and send quotes, confirmations, and updates without leaving the CRM.",
+    metaDescription: "Agents connect their own Gmail account to send quotes, confirmations and replies from the CRM, with the company logo and signature and every message logged.",
     description:
       "Agents connect their own Gmail account once, then send quote emails, booking confirmations, and customer replies directly from the CRM — every email sent from the agent's own address, with your company's logo and signature applied automatically. Every send is logged against the relevant lead, contact, or booking.",
     icon: Mail,
@@ -210,6 +217,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     seoTitle: "Automated Email Follow-Up Sequences",
     headline: "Consistent follow-up, without a manual reminder for every lead",
     summary: "Enroll leads in a multi-step email sequence and let scheduled follow-ups send automatically.",
+    metaDescription: "Write timed, multi-step follow-up emails once, enroll leads or contacts, and let each sequence stop automatically when a customer replies or unsubscribes.",
     description:
       "Build a sequence of timed follow-up emails once, then enroll individual leads or apply it in bulk. Sequences respect unsubscribe requests automatically and stop cleanly once a lead responds or converts, so customers never receive follow-up messages that no longer make sense.",
     icon: Repeat2,
@@ -245,6 +253,7 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     seoTitle: "Sales Board, Commissions and Dashboard",
     headline: "See performance across the team, in your own currency",
     summary: "A sales board and commission view keep everyone aligned on what's actually closing.",
+    metaDescription: "A role-aware dashboard and team sales board, with commission figures limited to permitted roles and internal profit tracked in one reporting currency.",
     description:
       "A dashboard shows leads, quotes and bookings according to each person's role, and a sales board shows how the team is doing. Commission figures are limited to the roles allowed to see them. Internal profit and commission figures are always tracked in a single reporting currency, kept clearly separate from the original currency shown to customers.",
     icon: BarChart3,
@@ -274,6 +283,15 @@ export const MARKETING_FEATURES: MarketingFeature[] = [
     ],
     related: ["leads", "bookings", "quotes"],
   },
+];
+
+/** How the capabilities fit together, in the order a customer meets them. Shown on the features overview; every slug must be an existing feature page (a test checks it). Only what the product does today. */
+export const FEATURE_FLOW: { step: string; slug: string; body: string }[] = [
+  { step: "Capture", slug: "leads", body: "A flight request from your website, or a lead an agent enters by hand, is offered to the next available agent in fair rotation." },
+  { step: "Quote", slug: "quotes", body: "The agent builds the itinerary, sends a private branded quote link, and sees the quote move from Sent to Viewed as the customer acts on it." },
+  { step: "Book", slug: "bookings", body: "The customer signs a secure booking form, the team tracks ticketing, and airline confirmations are emailed when an agent chooses to send them." },
+  { step: "Follow up", slug: "sequences", body: "Timed follow-up emails go out from each agent's own Gmail account and stop when the customer replies or unsubscribes." },
+  { step: "Review", slug: "analytics", body: "A dashboard and a team sales board show the same records, with each role seeing what its permissions allow." },
 ];
 
 export function getFeatureBySlug(slug: string): MarketingFeature | undefined {

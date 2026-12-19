@@ -4,7 +4,7 @@ import { marketingMetadata, breadcrumbJsonLd } from "@/lib/marketing/seo";
 import { JsonLd } from "@/components/marketing/json-ld";
 import { ArrowRight } from "lucide-react";
 import { PRODUCT_NAME } from "@/lib/company-config";
-import { MARKETING_FEATURES } from "@/lib/marketing/features-data";
+import { FEATURE_FLOW, MARKETING_FEATURES, getFeatureBySlug } from "@/lib/marketing/features-data";
 import { Button } from "@/components/ui/button";
 import { Reveal } from "@/components/marketing/reveal";
 
@@ -43,6 +43,35 @@ export default function FeaturesPage() {
           </Reveal>
         ))}
       </div>
+
+      <section aria-labelledby="how-it-fits" className="mt-20">
+        <h2 id="how-it-fits" className="text-2xl font-semibold tracking-tight text-foreground">From first inquiry to a confirmed booking</h2>
+        <p className="mt-3 max-w-3xl text-pretty text-muted-foreground">
+          The features above are stages of one workflow. A lead becomes a quote, a signed quote becomes a booking, and every step is recorded on the same customer
+          record, so the next agent who opens it sees the whole history.
+        </p>
+        <ol className="mt-8 grid gap-4 md:grid-cols-5">
+          {FEATURE_FLOW.map((item, index) => {
+            const feature = getFeatureBySlug(item.slug);
+            return (
+              <li key={item.slug} className="flex flex-col rounded-xl border bg-background p-5 shadow-sm">
+                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Step {index + 1}</span>
+                <h3 className="mt-1 text-base font-semibold text-foreground">{item.step}</h3>
+                <p className="mt-2 flex-1 text-sm text-muted-foreground">{item.body}</p>
+                <Link href={`/features/${item.slug}`} className="mt-3 text-sm font-medium text-foreground underline underline-offset-4">
+                  {feature?.navLabel ?? item.step}
+                </Link>
+              </li>
+            );
+          })}
+        </ol>
+        <p className="mt-6 max-w-3xl text-sm text-muted-foreground">
+          Behind every stage, <Link href="/features/customer-management" className="font-medium text-foreground underline underline-offset-4">customer management</Link> keeps one
+          record per person, and <Link href="/features/email" className="font-medium text-foreground underline underline-offset-4">email</Link> sends each message from the
+          agent&apos;s own Gmail account and logs it. How access and customer data are protected is described on the{" "}
+          <Link href="/security" className="font-medium text-foreground underline underline-offset-4">Security</Link> page.
+        </p>
+      </section>
 
       <Reveal className="mt-16 flex flex-col items-center gap-4 rounded-2xl border bg-muted/20 px-6 py-10 text-center">
         <h2 className="text-2xl font-semibold tracking-tight text-foreground">Have a question about a specific workflow?</h2>

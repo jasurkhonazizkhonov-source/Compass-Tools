@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { slug } = await params;
   const feature = getFeatureBySlug(slug);
   if (!feature) return {};
-  return marketingMetadata({ title: `${feature.seoTitle} — ${PRODUCT_NAME}`, description: feature.summary, path: `/features/${feature.slug}` });
+  return marketingMetadata({ title: `${feature.seoTitle} — ${PRODUCT_NAME}`, description: feature.metaDescription, path: `/features/${feature.slug}` });
 }
 
 const MOCK_PANEL_BY_SLUG: Record<string, React.ComponentType> = {
