@@ -73,9 +73,9 @@ export function FailedSignInsView({ data, filters }: { data: Data; filters: Fail
         </label>
         {/* Keyed by the applied filter, so Clear / a new search resets the pickers (they hold their own state). */}
         <DateRangeFilterFields key={`${filters.from ?? ""}|${filters.to ?? ""}`} initialFrom={filters.from ?? ""} initialTo={filters.to ?? ""} testIdPrefix="failed-signins-date" />
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+        <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs font-medium text-muted-foreground">
           Reason
-          <select name="reason" defaultValue={filters.reason ?? ""} className="h-9 rounded-lg border border-input bg-transparent px-2 text-sm text-foreground dark:bg-input/30">
+          <select name="reason" defaultValue={filters.reason ?? ""} className="h-9 w-full min-w-0 max-w-full rounded-lg border border-input bg-transparent px-2 text-sm text-foreground dark:bg-input/30">
             <option value="">All reasons</option>
             {Object.entries(FAILED_SIGNIN_REASONS).map(([code, m]) => (
               <option key={code} value={code}>
@@ -84,9 +84,9 @@ export function FailedSignInsView({ data, filters }: { data: Data; filters: Fail
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+        <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs font-medium text-muted-foreground">
           Method
-          <select name="method" defaultValue={filters.method ?? ""} className="h-9 rounded-lg border border-input bg-transparent px-2 text-sm text-foreground dark:bg-input/30">
+          <select name="method" defaultValue={filters.method ?? ""} className="h-9 w-full min-w-0 max-w-full rounded-lg border border-input bg-transparent px-2 text-sm text-foreground dark:bg-input/30">
             <option value="">All methods</option>
             {Object.entries(FAILED_SIGNIN_METHODS).map(([code, label]) => (
               <option key={code} value={code}>
@@ -95,7 +95,7 @@ export function FailedSignInsView({ data, filters }: { data: Data; filters: Fail
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+        <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs font-medium text-muted-foreground">
           IP address
           <Input name="ip" defaultValue={filters.ip ?? ""} placeholder="Exact address" maxLength={45} />
         </label>

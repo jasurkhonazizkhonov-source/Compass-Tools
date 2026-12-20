@@ -48,7 +48,7 @@ export function LeadQueueToggle({
       size="sm"
       onClick={handleClick}
       disabled={isPending}
-      className={cn("gap-1.5", isActive && "bg-success text-success-foreground hover:bg-success/90")}
+      className={cn("gap-1.5 max-md:min-h-10 max-md:min-w-10", isActive && "bg-success text-success-foreground hover:bg-success/90")}
       title={
         isActive
           ? "You're accepting leads — click to pause (your queue position is kept)"

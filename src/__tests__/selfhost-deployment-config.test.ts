@@ -397,3 +397,14 @@ describe("daily maintenance (stale upload sweep) is an opt-in timer, not somethi
     expect(ci).toMatch(/shellcheck -x -S warning deploy\/\*\.sh/);
   });
 });
+
+describe("backups say plainly when they are not encrypted", () => {
+  it("backup-db.sh warns, in its own words, when BACKUP_AGE_RECIPIENT is not set (and still refuses to write plaintext when one is set but `age` is missing)", () => {
+    const script = read("deploy", "backup-db.sh");
+    expect(script).toMatch(/if \[ -z "\$\{BACKUP_AGE_RECIPIENT:-\}" \]; then\s*\n\s*yellow "WARNING: this backup is NOT encrypted/);
+    expect(script).toContain("Refusing to write an unencrypted backup.");
+    // a warning only: it must not turn an unencrypted run into a failure (the owner decides about encryption)
+    const warning = script.slice(script.indexOf('if [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then'), script.indexOf("Reminder: this file holds"));
+    expect(warning).not.toMatch(/\bdie\b|exit 1/);
+  });
+});

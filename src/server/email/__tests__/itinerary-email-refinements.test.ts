@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { CORPORATE_LOGO } from "../itinerary-design";
 import {
   buildQuoteEmail,
   buildBookingConfirmationEmail,
@@ -111,17 +114,30 @@ describe("cabin words in bold", () => {
 });
 
 describe("header logo", () => {
-  // The approved screenshot shows the white header logo at 161x68 and the (smaller) signature logo at 110x46, both with the company logo's proportions (object-fit:contain, never stretched).
-  it("is 161x68 in the header and 110x46 in the signature of every customer e-mail that carries an itinerary", () => {
+  // 20 Dec 2026: the owner found the logo still too large, so every size came down by about 20% (it was 161x68 / 110x46 / 98x41 in the approved screenshot). The numbers are written out
+  // here on purpose, so a later change of size has to be a visible decision; the proportions (aspect ratio) of the original sizes are kept, and the image is never stretched (object-fit:contain).
+  it("is 128x54 in the header and 92x39 in the signature of every customer e-mail that carries an itinerary", () => {
     for (const html of [quote(), confirmation()]) {
-      expect(html).toContain('width="161" height="68"');
-      expect(html).toContain('width="110" height="46"'); // signature
+      expect(html).toContain('width="128" height="54"');
+      expect(html).toContain('width="92" height="39"'); // signature
       expect(html.match(/object-fit:contain/g)?.length).toBeGreaterThanOrEqual(2);
     }
   });
 
-  it("keeps the staff notification's own small logo placement (it keeps the internal page)", () => {
-    expect(signed()).toContain('width="98" height="41"');
+  it("has the same size from one source: the shared constants are what the other templates use, and the proportions of the old sizes are kept", () => {
+    expect(CORPORATE_LOGO.header).toEqual({ width: 128, height: 54 });
+    expect(CORPORATE_LOGO.signature).toEqual({ width: 92, height: 39 });
+    expect(CORPORATE_LOGO.compact).toEqual({ width: 82, height: 35 });
+    const ratio = (s: { width: number; height: number }) => s.width / s.height;
+    expect(Math.abs(ratio(CORPORATE_LOGO.header) - 161 / 68)).toBeLessThan(0.03);
+    expect(Math.abs(ratio(CORPORATE_LOGO.signature) - 110 / 46)).toBeLessThan(0.05);
+    expect(Math.abs(ratio(CORPORATE_LOGO.compact) - 98 / 41)).toBeLessThan(0.15);
+  });
+
+  it("the staff notification's own small logo uses the compact size, and no template still hard-codes an old size", () => {
+    expect(signed()).toContain(`width="${CORPORATE_LOGO.compact.width}" height="${CORPORATE_LOGO.compact.height}"`);
+    const src = readFileSync(path.resolve(__dirname, "..", "templates.ts"), "utf8") + readFileSync(path.resolve(__dirname, "..", "itinerary-design.ts"), "utf8");
+    for (const old of ['width="161"', 'width="98"', 'width="86"', "width:161px", "width:98px", "width:86px", "width:110px"]) expect(src, old).not.toContain(old);
   });
 });
 
@@ -141,5 +157,57 @@ describe.each([
     const html = build();
     expect(html).toContain("Nuñez &lt;b&gt;");
     expect(html).not.toMatch(/Known Traveler|Global Entry|Frequent/i);
+  });
+});
+
+// 20 Dec 2026: the itinerary e-mails were too tall on a phone. Each flight leg stacked three full-width blocks, the staff-notification page had no phone rules for a leg at all (so its
+// three columns were squeezed side by side), and the arrival date kept an inline right alignment on a phone. The layout and the content are unchanged; these pin the sizes and the rules.
+describe("flight leg on a phone and on a desktop", () => {
+  const legCells = (html: string) => [...html.matchAll(/<td width="34%" class="ct-seg-cell[^"]*"[\s\S]*?<\/td>/g)].map((m) => m[0]);
+
+  it("departure and arrival use the same sizes: a 32px code, a 13px date and a 18px time, in both cells of every leg", () => {
+    for (const html of [quote(), signed()]) {
+      const cells = legCells(html);
+      expect(cells.length).toBeGreaterThanOrEqual(2);
+      for (const cell of cells) {
+        expect(cell).toContain('class="ct-code" style="font-size:32px; line-height:36px;');
+        expect(cell).toContain('class="ct-date" style="margin-top:6px; font-size:13px; line-height:19px;');
+        expect(cell).toContain('class="ct-time" style="font-size:18px; line-height:24px;');
+      }
+      // the very same markup for both ends of a leg: strip what differs (the place's own text) and compare the style attributes
+      const styles = (c: string) => [...c.matchAll(/style="([^"]*)"/g)].map((m) => m[1].replace(/text-align:\s*(left|right);?/g, "").replace(/\s+/g, " ").trim());
+      expect(styles(cells[0])).toEqual(styles(cells[1]));
+    }
+  });
+
+  it("both pages that carry an itinerary (the customer page and the staff-notification page) get the phone rules for a leg", () => {
+    for (const html of [quote(), signed()]) {
+      const css = html.match(/@media only screen and \(max-width: 480px\) \{[\s\S]*?\n\s*\}\n<\/style>/g)?.join("\n") ?? "";
+      expect(css).toContain(".ct-seg-row .ct-seg-cell");
+      expect(css).toContain("display:block !important");
+      // the arrival side is left aligned like the departure side, including the blocks inside its cell (an inline right alignment would otherwise survive)
+      expect(css).toContain(".ct-seg-row .ct-seg-cell-right div { text-align:left !important; }");
+      // date and time on one line, duration label and value on one line: what keeps a leg short
+      expect(css).toContain(".ct-date, .ct-time { display:inline-block !important;");
+      expect(css).toContain(".ct-dur-label, .ct-dur-value { display:inline-block !important;");
+    }
+  });
+
+  it("the phone rules use nothing the e-mail clients drop: no flexbox, grid, float or positioning", () => {
+    for (const html of [quote(), signed()]) {
+      const styleBlocks = (html.match(/<style>[\s\S]*?<\/style>/g) ?? []).join("\n");
+      expect(styleBlocks).not.toMatch(/display\s*:\s*(flex|grid)|float\s*:|position\s*:|order\s*:|flex\s*:/i);
+    }
+  });
+
+  it("every inline size in the typography is at least what stays comfortable to read (no text below 10px, body at least 14px)", () => {
+    for (const html of [quote(), signed()]) {
+      // (the 1px size is the hidden preheader line, which is invisible by design)
+      const sizes = [...html.matchAll(/font-size:\s*([0-9.]+)px/g)].map((m) => Number(m[1])).filter((n) => n > 1);
+      expect(Math.min(...sizes)).toBeGreaterThanOrEqual(10);
+    }
+    const paragraph = quote().match(/<p style="margin:0 0 18px; font-family:[^"]*font-size:(\d+(?:\.\d+)?)px/);
+    expect(paragraph).not.toBeNull();
+    expect(Number(paragraph![1])).toBeGreaterThanOrEqual(14);
   });
 });

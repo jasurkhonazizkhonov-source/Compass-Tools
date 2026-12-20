@@ -59,7 +59,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
   return (
     <div className="space-y-5">
       <div>
-        <Link href="/contacts" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2">
+        <Link href="/contacts" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Contacts
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">

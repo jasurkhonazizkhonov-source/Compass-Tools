@@ -30,7 +30,7 @@ export default async function CampaignBuilderPage({ searchParams }: { searchPara
 
   return (
     <div className="space-y-4">
-      <Link href="/subscriptions" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <Link href="/subscriptions" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground max-md:min-h-10">
         <ArrowLeft className="h-3.5 w-3.5" /> Back to Subscriptions
       </Link>
       <h1 className="text-2xl font-semibold tracking-tight">{initial.campaignId ? "Edit campaign" : "New campaign (builder)"}</h1>

@@ -21,6 +21,7 @@ import { formatPhoneInternational } from "@/lib/phone";
 import { redirectToValidPageIfNeeded } from "@/lib/pagination";
 import { formatCrmDateTime } from "@/lib/relative-time";
 import { leadRouteLabel } from "@/lib/lead-itinerary";
+import { cabinClassLabel, tripTypeLabel } from "@/lib/flight-labels";
 import { cleanSearchParams, pickOne, resolvePage } from "@/lib/query-params";
 import { LeadStatus, CabinClass, TripType, LeadSource } from "@/generated/prisma/enums";
 
@@ -101,6 +102,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                   )}
                   <TableHead>Customer</TableHead>
                   <TableHead>Route</TableHead>
+                  <TableHead>Trip type</TableHead>
+                  <TableHead>Cabin class</TableHead>
                   <TableHead>Travel Date</TableHead>
                   <TableHead>Agent</TableHead>
                   <TableHead>Priority</TableHead>
@@ -134,6 +137,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                       <TableCell className="max-w-[176px] truncate text-sm whitespace-nowrap" title={leadRouteLabel(lead)}>
                         {leadRouteLabel(lead)}
                       </TableCell>
+                      <TableCell className="text-sm whitespace-nowrap">{tripTypeLabel(lead.tripType)}</TableCell>
+                      <TableCell className="text-sm whitespace-nowrap">{cabinClassLabel(lead.cabinClass)}</TableCell>
                       <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
                         {lead.departureDate ? format(lead.departureDate, "MMM d, yyyy") : "—"}
                       </TableCell>
@@ -200,6 +205,14 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                       <dd className="break-words">{leadRouteLabel(lead)}</dd>
                     </div>
                     <div>
+                      <dt className="text-xs text-muted-foreground">Trip type</dt>
+                      <dd>{tripTypeLabel(lead.tripType)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">Cabin class</dt>
+                      <dd>{cabinClassLabel(lead.cabinClass)}</dd>
+                    </div>
+                    <div>
                       <dt className="text-xs text-muted-foreground">Travel date</dt>
                       <dd>{lead.departureDate ? format(lead.departureDate, "MMM d, yyyy") : "—"}</dd>
                     </div>
@@ -210,10 +223,6 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                     <div>
                       <dt className="text-xs text-muted-foreground">Updated</dt>
                       <dd>{formatCrmDateTime(lead.updatedAt)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">Created</dt>
-                      <dd>{formatCrmDateTime(lead.createdAt)}</dd>
                     </div>
                   </dl>
                   <div className="flex flex-wrap items-end justify-between gap-3 border-t pt-3">

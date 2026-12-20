@@ -44,6 +44,8 @@ import {
   cParagraph,
   cPricingBox,
   CORPORATE,
+  CORPORATE_LOGO,
+  ITINERARY_RESPONSIVE_STYLE,
   renderCorporatePricing,
   cSectionLabel,
   cTripSummary,
@@ -318,7 +320,7 @@ function renderEmailCard(params: {
         <span style="color:#6b7280; font-size:12px; margin-left:8px;">Internal CRM Notification</span>
       </td>`
     : `<td style="background:${EMAIL_TOKENS.cardBackground}; padding:24px 32px 22px; border-bottom:3px solid ${company.brandColor};">
-        ${company.logoEmailUrl ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="161" height="68" style="display:block; width:161px; height:68px; object-fit:contain; object-position:left; border:0;" />` : `<span style="font-size:19px; font-weight:700; color:${EMAIL_TOKENS.text}; letter-spacing:-0.01em;">${escapeHtml(company.name)}</span>`}
+        ${company.logoEmailUrl ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="${CORPORATE_LOGO.header.width}" height="${CORPORATE_LOGO.header.height}" style="display:block; width:${CORPORATE_LOGO.header.width}px; height:${CORPORATE_LOGO.header.height}px; object-fit:contain; object-position:left; border:0;" />` : `<span style="font-size:19px; font-weight:700; color:${EMAIL_TOKENS.text}; letter-spacing:-0.01em;">${escapeHtml(company.name)}</span>`}
       </td>`;
 
   // Pass 15 §18/§19 — every email this app sends was previously a bare
@@ -350,6 +352,7 @@ function renderEmailCard(params: {
 <noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>
 <![endif]-->
 ${EMAIL_RESPONSIVE_STYLE}
+${ITINERARY_RESPONSIVE_STYLE}
 </head>
 <body style="margin:0; padding:0; background:${EMAIL_TOKENS.pageBackground};">
 ${preheader ? renderPreheader(preheader) : ""}
@@ -689,7 +692,7 @@ export function buildTaskReminderEmail(params: {
     : null;
 
   const html = internalWrapper(`
-    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="86" height="36" style="display:block; width:86px; height:36px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />` : ""}
+    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="${CORPORATE_LOGO.compact.width}" height="${CORPORATE_LOGO.compact.height}" style="display:block; width:${CORPORATE_LOGO.compact.width}px; height:${CORPORATE_LOGO.compact.height}px; object-fit:contain; object-position:left; border:0; margin:0 0 16px;" />` : ""}
 
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:18px;">
       <tr>
@@ -1138,7 +1141,7 @@ export function buildBookingSignedNotificationEmail(params: {
   const subject = `Booking Form Signed — ${params.bookingReference}`;
 
   const html = internalWrapper(`
-    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="98" height="41" style="display:block; width:98px; height:41px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />` : ""}
+    ${params.company.logoEmailUrl ? `<img src="${params.company.logoEmailUrl}" alt="${escapeHtml(params.company.name)}" width="${CORPORATE_LOGO.compact.width}" height="${CORPORATE_LOGO.compact.height}" style="display:block; width:${CORPORATE_LOGO.compact.width}px; height:${CORPORATE_LOGO.compact.height}px; object-fit:contain; object-position:left; border:0; margin:0 0 16px;" />` : ""}
 
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:14px;">
       <tr>
@@ -1433,7 +1436,7 @@ function newRequestBadge(label: string, background: string, color: string): stri
  */
 function internalCompanyMark(company: ResolvedCompanyBranding): string {
   return company.logoEmailUrl
-    ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="98" height="41" style="display:block; width:98px; height:41px; object-fit:contain; object-position:left; border:0; margin:0 0 18px;" />`
+    ? `<img src="${company.logoEmailUrl}" alt="${escapeHtml(company.name)}" width="${CORPORATE_LOGO.compact.width}" height="${CORPORATE_LOGO.compact.height}" style="display:block; width:${CORPORATE_LOGO.compact.width}px; height:${CORPORATE_LOGO.compact.height}px; object-fit:contain; object-position:left; border:0; margin:0 0 16px;" />`
     : `<p style="margin:0 0 18px; font-size:16px; font-weight:700; color:${EMAIL_TOKENS.text}; letter-spacing:-0.01em;">${escapeHtml(company.name)}</p>`;
 }
 

@@ -482,7 +482,7 @@ export function QuoteBuilder({
 
             <div className="space-y-1.5">
               <Label className="text-xs">{currency === "USD" ? "Gratuity" : "Gratuity (entered in USD)"}</Label>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {GRATUITY_PRESETS.map((g) => (
                   <Button
                     key={g}
@@ -490,7 +490,7 @@ export function QuoteBuilder({
                     size="sm"
                     variant={Number(gratuity) === g ? "default" : "outline"}
                     onClick={() => setGratuity(String(g))}
-                    className="flex-1"
+                    className="min-w-16 flex-1"
                   >
                     ${g}
                   </Button>

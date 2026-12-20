@@ -87,7 +87,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   return (
     <div className="space-y-5">
       <div>
-        <Link href="/bookings" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2">
+        <Link href="/bookings" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Bookings
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-3">

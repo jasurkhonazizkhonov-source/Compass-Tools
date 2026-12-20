@@ -105,7 +105,7 @@ describe.each([...CUSTOMER, ...INTERNAL])("the %s uses the shared itinerary comp
     const html = build().html;
     expect(html).toContain(`bgcolor="${CORPORATE.navy}"`);
     expect(html).toContain(`border-left:3px solid ${CORPORATE.accent}`);
-    expect(html).toContain("font-size:36px"); // the large airport code
+    expect(html).toContain("font-size:32px"); // the large airport code (was 36px before the 20 Dec 2026 compaction)
     expect(html).toContain("ct-seg-row");
     expect(html).toContain("Flight duration");
     expect(html).toContain("border-top:1px dashed");

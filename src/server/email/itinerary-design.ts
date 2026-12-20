@@ -38,7 +38,12 @@ export const CORPORATE = {
 const C = CORPORATE;
 
 /** Logo sizes shown in the approved design: the header logo, and the (smaller) one in the signature. Both keep the proportions of the company logo (object-fit:contain, never stretched). */
-export const CORPORATE_LOGO = { header: { width: 161, height: 68 }, signature: { width: 110, height: 46 } } as const;
+export const CORPORATE_LOGO = {
+  header: { width: 128, height: 54 },
+  signature: { width: 92, height: 39 },
+  /** The small mark above the staff-only notifications. */
+  compact: { width: 82, height: 35 },
+} as const;
 
 export type JourneyBannerState = "scheduled" | "cancelled";
 
@@ -66,16 +71,16 @@ export function cKicker(text: string, extraStyle = ""): string {
 }
 
 export function cGreeting(greetingName: string): string {
-  return `<p style="margin:0 0 12px; font-family:${C.font}; font-size:24px; line-height:30px; font-weight:700; color:${C.navy};" class="ct-greeting">${greetingName},</p>`;
+  return `<p style="margin:0 0 10px; font-family:${C.font}; font-size:21px; line-height:27px; font-weight:700; color:${C.navy};" class="ct-greeting">${greetingName},</p>`;
 }
 
 export function cParagraph(innerHtml: string, extraStyle = ""): string {
-  return `<p style="margin:0 0 22px; font-family:${C.font}; font-size:15px; line-height:24px; color:${C.body}; ${extraStyle}">${innerHtml}</p>`;
+  return `<p style="margin:0 0 18px; font-family:${C.font}; font-size:14.5px; line-height:23px; color:${C.body}; ${extraStyle}">${innerHtml}</p>`;
 }
 
 /** A white box with a fine border and rounded corners: the unit every group of information is presented in. */
 export function cBox(innerHtml: string, opts: { borderColor?: string; background?: string; pad?: string; marginBottom?: string } = {}): string {
-  const { borderColor = C.line, background = C.panel, pad = "18px 22px", marginBottom = "18px" } = opts;
+  const { borderColor = C.line, background = C.panel, pad = "16px 20px", marginBottom = "16px" } = opts;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${background}" style="background:${background}; border:1px solid ${borderColor}; border-radius:6px; margin:0 0 ${marginBottom};">
     <tr><td style="padding:${pad}; font-family:${C.font};">${innerHtml}</td></tr>
   </table>`;
@@ -85,7 +90,7 @@ export function cBox(innerHtml: string, opts: { borderColor?: string; background
 export function cTripSummary(routeHtml: string, detail: string): string {
   return cBox(
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-      <td class="ct-stack" valign="bottom" style="font-family:${C.font};">${cKicker("Trip Summary")}<div style="margin:4px 0 0; font-size:17px; line-height:26px; font-weight:700; color:${C.navy}; ${WRAP}">${routeHtml}</div></td>
+      <td class="ct-stack" valign="bottom" style="font-family:${C.font};">${cKicker("Trip Summary")}<div style="margin:4px 0 0; font-size:16px; line-height:24px; font-weight:700; color:${C.navy}; ${WRAP}">${routeHtml}</div></td>
       <td class="ct-stack ct-stack-left" valign="bottom" align="right" style="padding-left:12px; font-family:${C.font}; font-size:13.5px; line-height:20px; color:${C.muted};">${detail}</td>
     </tr></table>`,
     { pad: "16px 20px" }
@@ -99,10 +104,10 @@ export function cBadge(text: string, color: string, background: string): string 
 
 /** A navy call-to-action button ("View Deal", "Review & Confirm Cancellation"), centred. */
 export function cButton(url: string, label: string): string {
-  return `<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:26px auto 8px;">
+  return `<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:22px auto 6px;">
     <tr>
       <td bgcolor="${C.navy}" style="background:${C.navy}; border-radius:3px;">
-        <a href="${escapeAttr(url)}" style="display:inline-block; padding:15px 34px; font-family:${C.font}; font-size:15.5px; font-weight:600; line-height:20px; letter-spacing:0.02em; color:#ffffff; text-decoration:none; border-radius:3px;">${label}</a>
+        <a href="${escapeAttr(url)}" style="display:inline-block; padding:13px 30px; font-family:${C.font}; font-size:15px; font-weight:600; line-height:20px; letter-spacing:0.02em; color:#ffffff; text-decoration:none; border-radius:3px;">${label}</a>
       </td>
     </tr>
   </table>`;
@@ -110,7 +115,7 @@ export function cButton(url: string, label: string): string {
 
 /** The headline of a marketing e-mail: its subject, on the light band (the `ct-hero-title` class carries the smaller size on a phone). */
 export function cHeadline(textHtml: string): string {
-  return `<h1 class="ct-hero-title" style="margin:0 0 16px; font-family:${C.font}; font-size:26px; line-height:32px; font-weight:700; color:${C.navy}; word-wrap:break-word; overflow-wrap:anywhere;">${textHtml}</h1>`;
+  return `<h1 class="ct-hero-title" style="margin:0 0 14px; font-family:${C.font}; font-size:23px; line-height:29px; font-weight:700; color:${C.navy}; word-wrap:break-word; overflow-wrap:anywhere;">${textHtml}</h1>`;
 }
 
 /** The unsubscribe notice of a sequence or marketing e-mail, set in the navy footer: light text, the link underlined, the wording supplied by the caller. */
@@ -175,11 +180,11 @@ function segmentBlock(seg: EmailSegment, state: JourneyBannerState | false, bold
   const banner = state ? cancellationBanner(state) : seg.isExtraLeg ? bonusBanner() : "";
 
   const place = (align: "left" | "right", code: string, city: string, airportName: string | null | undefined, date: string, time: string) => `
-      <div class="ct-code" style="font-size:36px; line-height:40px; font-weight:700; letter-spacing:0.02em; color:${C.navy};">${escapeHtml(code)}</div>
+      <div class="ct-code" style="font-size:32px; line-height:36px; font-weight:700; letter-spacing:0.02em; color:${C.navy};">${escapeHtml(code)}</div>
       <div style="font-size:13px; line-height:19px; font-weight:600; color:${C.navy}; ${WRAP}">${escapeHtml(city)}</div>
       ${airportName ? `<div style="font-size:12px; line-height:17px; color:${C.faint}; ${WRAP}">${escapeHtml(airportName)}</div>` : ""}
-      <div style="margin-top:8px; font-size:13px; line-height:19px; color:${C.muted}; text-align:${align};">${date}</div>
-      <div style="font-size:20px; line-height:26px; font-weight:700; color:${C.navy}; white-space:nowrap;">${time}</div>`;
+      <div class="ct-date" style="margin-top:6px; font-size:13px; line-height:19px; color:${C.muted}; text-align:${align};">${date}</div>
+      <div class="ct-time" style="font-size:18px; line-height:24px; font-weight:700; color:${C.navy}; white-space:nowrap; text-align:${align};">${time}</div>`;
 
   return `
   ${banner}
@@ -187,21 +192,21 @@ function segmentBlock(seg: EmailSegment, state: JourneyBannerState | false, bold
     <tr><td style="border-left:3px solid ${bar}; padding:2px 0 2px 16px; font-family:${C.font};">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
-          <td valign="middle" style="padding:0 0 12px;">
+          <td valign="middle" style="padding:0 0 10px;">
             <table role="presentation" cellpadding="0" cellspacing="0"><tr>
               <td width="36" valign="top">${airlineLogo(seg, airlineCode)}</td>
               <td valign="middle" style="font-size:14px; line-height:20px; color:${C.navy}; ${WRAP}"><strong style="font-weight:600;">${airlineName}</strong> <span style="color:${C.muted};">${airlineCode} ${escapeHtml(seg.flightNumber)}</span></td>
             </tr></table>
           </td>
-          <td valign="middle" align="right" style="padding:0 0 12px 8px;"><span style="display:inline-block; background:${C.chipBg}; color:${C.chipFg}; border:1px solid ${C.chipBorder}; border-radius:3px; padding:2px 8px; font-size:10.5px; line-height:15px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase;">${cabin}</span></td>
+          <td valign="middle" align="right" style="padding:0 0 10px 8px;"><span style="display:inline-block; background:${C.chipBg}; color:${C.chipFg}; border:1px solid ${C.chipBorder}; border-radius:3px; padding:2px 8px; font-size:10.5px; line-height:15px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase;">${cabin}</span></td>
         </tr>
       </table>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr class="ct-seg-row">
           <td width="34%" class="ct-seg-cell" valign="top" style="font-family:${C.font};">${place("left", seg.departureAirportCode, seg.departureCity, seg.departureAirportName, formatAirportDate(seg.departureAt), formatAirportTime(seg.departureAt))}</td>
           <td width="32%" class="ct-seg-cell-mid" valign="middle" align="center" style="padding:0 8px; font-family:${C.font};">
-            <div style="font-size:10px; line-height:14px; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:${C.accent};">Flight duration</div>
-            <div style="font-size:14px; line-height:22px; font-weight:600; color:${C.navy}; white-space:nowrap;">${formatMinutes(seg.durationMinutes)}</div>
+            <div class="ct-dur-label" style="font-size:10px; line-height:14px; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:${C.accent};">Flight duration</div>
+            <div class="ct-dur-value" style="font-size:14px; line-height:22px; font-weight:600; color:${C.navy}; white-space:nowrap;">${formatMinutes(seg.durationMinutes)}</div>
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="border-top:2px solid ${isCancelled ? EMAIL_TOKENS.danger : C.accent}; font-size:0; line-height:0;">&nbsp;</td></tr></table>
             ${aircraft ? `<div style="margin-top:4px; font-size:12px; line-height:17px; color:${C.muted}; ${WRAP}">${aircraft}</div>` : ""}
             ${operatingCarrierLabel ? `<div style="font-size:12px; line-height:17px; color:${C.muted}; ${WRAP}">${operatingCarrierLabel}</div>` : ""}
@@ -322,24 +327,47 @@ export function renderCorporateSignature(params: { company: ResolvedCompanyBrand
   ]
     .filter(Boolean)
     .join(" &middot; ");
-  return `${company.logoEmailUrl ? `<img src="${escapeAttr(company.logoEmailUrl)}" alt="${escapeAttr(company.name)}" width="${width}" height="${height}" style="display:block; width:${width}px; height:${height}px; object-fit:contain; object-position:left; border:0; margin:0 0 12px;" />` : ""}
+  return `${company.logoEmailUrl ? `<img src="${escapeAttr(company.logoEmailUrl)}" alt="${escapeAttr(company.name)}" width="${width}" height="${height}" style="display:block; width:${width}px; height:${height}px; object-fit:contain; object-position:left; border:0; margin:0 0 10px;" />` : ""}
     <p style="margin:0; font-size:14px; line-height:22px; color:${C.navy};">${signatureLinesHtml}</p>
     ${agentEmail ? `<p style="margin:6px 0 0; font-size:13px; line-height:21px;"><a href="mailto:${escapeAttr(agentEmail)}" style="color:${C.muted}; text-decoration:none; ${WRAP}">${escapeHtml(agentEmail)}</a></p>` : ""}
     <p style="margin:10px 0 0; font-size:13px; line-height:20px; font-weight:700; color:${C.navy};">${escapeHtml(company.name)}</p>
     ${contact ? `<p style="margin:0; font-size:13px; line-height:20px; color:${C.muted};">${contact}</p>` : ""}`;
 }
 
+/**
+ * The phone rules for ONE FLIGHT LEG (the itinerary blocks). They live in their own constant because every page that carries an itinerary needs them: the customer page below and the
+ * staff-notification page (templates.ts, renderEmailCard). Without them the three columns of a leg stay side by side at 34% / 32% / 34% of a 375 px screen and the departure cell wraps
+ * more than the arrival cell.
+ *
+ * On a phone, departure, duration strip and arrival stack as full-width blocks (plain table cells made blocks: it works wherever media queries do, with no flexbox, float or positioning,
+ * which this project's e-mail rules forbid). Departure and arrival get exactly the same rules, the date and the time share a line, and so do the duration label and value.
+ */
+export const ITINERARY_PHONE_RULES = `
+    .ct-leg-pad { padding:14px 12px !important; }
+    .ct-seg-row .ct-seg-cell, .ct-seg-row .ct-seg-cell-mid { display:block !important; width:100% !important; box-sizing:border-box; text-align:left !important; padding:5px 0 !important; }
+    .ct-seg-row .ct-seg-cell-right { text-align:left !important; }
+    .ct-seg-row .ct-seg-cell-right div { text-align:left !important; }
+    .ct-seg-row .ct-seg-cell-mid { padding:6px 0 4px !important; }
+    .ct-date, .ct-time { display:inline-block !important; vertical-align:baseline; }
+    .ct-date { margin:4px 10px 0 0 !important; }
+    .ct-dur-label, .ct-dur-value { display:inline-block !important; vertical-align:baseline; margin-right:8px; }
+    .ct-code { font-size:28px !important; line-height:32px !important; }
+    .ct-time { font-size:17px !important; line-height:22px !important; }`;
+
+/** The same rules as a stand-alone style element, for a page that has its own stylesheet (the staff-notification page). */
+export const ITINERARY_RESPONSIVE_STYLE = `<style>
+  @media only screen and (max-width: 480px) {${ITINERARY_PHONE_RULES}
+  }
+</style>`;
+
 const RESPONSIVE = `<style>
   img { max-width: 100%; height: auto; }
   @media only screen and (max-width: 480px) {
-    .ct-px { padding-left: 20px !important; padding-right: 20px !important; }
+    .ct-outer { padding:12px 6px 20px !important; }
+    .ct-px { padding-left: 18px !important; padding-right: 18px !important; }
     .ct-stack { display:block !important; width:100% !important; box-sizing:border-box; }
-    .ct-stack-left { text-align:left !important; padding-left:22px !important; padding-top:0 !important; padding-bottom:13px !important; }
-    .ct-leg-pad { padding:16px 14px !important; }
-    .ct-seg-row .ct-seg-cell, .ct-seg-row .ct-seg-cell-mid { display:block !important; width:100% !important; box-sizing:border-box; text-align:left !important; padding:8px 0 !important; }
-    .ct-seg-row .ct-seg-cell-right { text-align:left !important; }
-    .ct-code { font-size:32px !important; line-height:36px !important; }
-    .ct-greeting, .ct-hero-title { font-size:22px !important; line-height:28px !important; }
+    .ct-stack-left { text-align:left !important; padding-left:22px !important; padding-top:0 !important; padding-bottom:10px !important; }${ITINERARY_PHONE_RULES}
+    .ct-greeting, .ct-hero-title { font-size:20px !important; line-height:26px !important; }
   }
 </style>`;
 
@@ -390,21 +418,21 @@ ${extraHead ?? ""}
 ${preheader ? renderPreheader(preheader).replace(EMAIL_TOKENS.pageBackground, C.page) : ""}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${C.page}" style="background:${C.page};">
   <tr>
-    <td align="center" style="padding:24px 12px 32px; font-family:${C.font};">
+    <td class="ct-outer" align="center" style="padding:20px 12px 28px; font-family:${C.font};">
       <!--[if mso]><table role="presentation" width="${maxWidth}" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${maxWidth}px; margin:0 auto; table-layout:fixed;">
         <tr>
-          <td class="ct-px" bgcolor="${C.navy}" style="background:${C.navy}; padding:26px 36px;">
+          <td class="ct-px" bgcolor="${C.navy}" style="background:${C.navy}; padding:20px 32px;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
               <td valign="middle">${headerLogo(company)}</td>
               ${headerLabel ? `<td valign="middle" align="right" style="padding-left:12px; font-family:${C.font}; font-size:11px; line-height:16px; font-weight:600; letter-spacing:0.18em; text-transform:uppercase; color:${C.onNavyMuted};">${escapeHtml(headerLabel.line1)}${headerLabel.line2 ? `<br /><span style="font-weight:500; letter-spacing:0.08em; color:${C.onNavyLight};">${escapeHtml(headerLabel.line2)}</span>` : ""}</td>` : ""}
             </tr></table>
           </td>
         </tr>
-        <tr><td class="ct-px" bgcolor="${C.band}" style="background:${C.band}; padding:${prose ? "32px 36px 14px" : "30px 36px 28px"}; text-align:left;">${content}</td></tr>
-        ${signatureHtml ? `<tr><td class="ct-px" bgcolor="${C.panel}" style="background:${C.panel}; padding:26px 36px; border-top:1px solid ${C.line}; text-align:left; font-family:${C.font};">${signatureHtml}</td></tr>` : ""}
+        <tr><td class="ct-px" bgcolor="${C.band}" style="background:${C.band}; padding:${prose ? "28px 32px 12px" : "26px 32px 24px"}; text-align:left;">${content}</td></tr>
+        ${signatureHtml ? `<tr><td class="ct-px" bgcolor="${C.panel}" style="background:${C.panel}; padding:22px 32px; border-top:1px solid ${C.line}; text-align:left; font-family:${C.font};">${signatureHtml}</td></tr>` : ""}
         <tr>
-          <td class="ct-px" bgcolor="${C.navy}" style="background:${C.navy}; padding:20px 36px; font-family:${C.font};">
+          <td class="ct-px" bgcolor="${C.navy}" style="background:${C.navy}; padding:18px 32px; font-family:${C.font};">
             <p style="margin:0; font-size:12px; line-height:18px; font-weight:700; color:#ffffff;">${escapeHtml(company.name)}</p>
             ${contact ? `<p style="margin:0; font-size:12px; line-height:18px;">${contact}</p>` : ""}
             ${footerNoticeHtml ?? ""}

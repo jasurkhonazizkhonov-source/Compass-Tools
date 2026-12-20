@@ -32,7 +32,7 @@ export async function InquiryDetailView({ source, id }: { source: InquirySource;
 
   return (
     <div className="max-w-3xl space-y-4">
-      <Link href={meta.basePath} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <Link href={meta.basePath} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground max-md:min-h-10">
         <ArrowLeft className="h-3.5 w-3.5" /> Back to {meta.label}
       </Link>
 

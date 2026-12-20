@@ -90,4 +90,7 @@ else
   prune_backups "$BACKUP_DIR" "$KEEP_DAYS" 'compass-*.dump' 'compass-*.dump.age' || yellow "Old backups could not be pruned; the new backup is safe."
 fi
 echo "Remaining backups: $(find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'compass-*.dump' -o -name 'compass-*.dump.age' \) | wc -l)"
+if [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
+  yellow "WARNING: this backup is NOT encrypted (BACKUP_AGE_RECIPIENT is not set). Anyone who can read $BACKUP_DIR can read every customer record in it. Set BACKUP_AGE_RECIPIENT to an age public key (and keep the private key off this server) to encrypt backups."
+fi
 yellow "Reminder: this file holds encrypted card numbers and personal data. Copy it OFF this server only in encrypted form, and keep the card/IP/Gmail encryption keys somewhere else - without them the backup cannot be used."
