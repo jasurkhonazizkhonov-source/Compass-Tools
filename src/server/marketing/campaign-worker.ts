@@ -19,6 +19,7 @@
 //   * A sender whose Gmail is disconnected pauses the campaign (nothing is lost, nothing is marked failed); fixing the connection and resuming continues it.
 import { prisma } from "@/lib/prisma";
 import { doNotEmail } from "@/server/sequence-recipients";
+import { duplicateAddressSubscriberIds } from "@/server/marketing/duplicate-addresses";
 import { safeErrorTag } from "@/lib/safe-error-log";
 import { sendEmail } from "@/server/email/service";
 import { buildMarketingCampaignEmail } from "@/server/email/templates";
@@ -242,8 +243,10 @@ export async function snapshotAudienceChunk(campaignId: string, companyId: strin
     select: { id: true },
   });
   let created = 0;
-  if (subs.length > 0) {
-    const res = await prisma.marketingCampaignSend.createMany({ data: subs.map((s) => ({ campaignId, subscriberId: s.id, status: "PENDING" as const })), skipDuplicates: true });
+  const repeats = new Set(subs.length > 0 ? await duplicateAddressSubscriberIds(companyId) : []);
+  const audience = subs.filter((s) => !repeats.has(s.id));
+  if (audience.length > 0) {
+    const res = await prisma.marketingCampaignSend.createMany({ data: audience.map((s) => ({ campaignId, subscriberId: s.id, status: "PENDING" as const })), skipDuplicates: true });
     created = res.count;
   }
   const complete = subs.length < chunk;

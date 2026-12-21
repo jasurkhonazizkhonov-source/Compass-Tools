@@ -127,7 +127,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                         </TableCell>
                       )}
                       <TableCell className="max-w-[200px]">
-                        <Link href={`/leads/${lead.id}`} className="block truncate font-medium hover:underline hover:text-primary" title={customerName}>
+                        <Link href={`/leads/${lead.id}`} className="block w-fit max-w-full truncate font-medium hover:underline hover:text-primary" title={customerName}>
                           {customerName}
                         </Link>
                         <p className="truncate text-xs text-muted-foreground">
@@ -190,9 +190,12 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <Link href={`/leads/${lead.id}`} className="block break-words font-medium hover:underline hover:text-primary">
-                        {customerName}
-                      </Link>
+                      {/* Inline inside a block: only the words are clickable, also when a long name wraps. */}
+                      <div>
+                        <Link href={`/leads/${lead.id}`} className="break-words font-medium hover:underline hover:text-primary">
+                          {customerName}
+                        </Link>
+                      </div>
                       <p className="break-all text-xs text-muted-foreground">
                         {lead.contact.primaryEmail || (lead.contact.primaryPhone ? formatPhoneInternational(lead.contact.primaryPhone) : null)}
                       </p>

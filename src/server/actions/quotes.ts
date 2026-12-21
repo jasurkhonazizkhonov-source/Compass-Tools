@@ -462,6 +462,15 @@ export async function sendQuote(quoteId: string, recipientEmail?: string, recipi
     } catch (err) {
       console.error(`Failed to record the quote link expiry (quote ${quote.id}) (${safeErrorTag(err)})`);
     }
+    // Who gets the sale (Salesboard / commissions) is whoever's quote actually reached the customer first. The value frozen with the price above was written before delivery,
+    // so a first send that failed, followed by a reassignment, would still name an agent who never sent anything. Never allowed to undo a send that went out.
+    if (!alreadySent && quote.agentId) {
+      try {
+        await prisma.quote.updateMany({ where: { id: quoteId, status: { in: ["DRAFT", "EXCHANGE_APPROVED"] } }, data: { sentByAgentId: quote.agentId } });
+      } catch (err) {
+        console.error(`Failed to record the sending agent (quote ${quote.id}) (${safeErrorTag(err)})`);
+      }
+    }
     await transitionQuoteStatus(quoteId, "SENT");
 
     // A deliberate resend (the quote had already gone out, so the status above did not move) is its own entry in the history: the status history cannot show it.

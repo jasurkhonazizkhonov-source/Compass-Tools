@@ -165,14 +165,14 @@ describe.each([
 describe("flight leg on a phone and on a desktop", () => {
   const legCells = (html: string) => [...html.matchAll(/<td width="34%" class="ct-seg-cell[^"]*"[\s\S]*?<\/td>/g)].map((m) => m[0]);
 
-  it("departure and arrival use the same sizes: a 32px code, a 13px date and a 18px time, in both cells of every leg", () => {
+  it("departure and arrival use the same sizes: a 24px code, a 13px date and a 16px time, in both cells of every leg", () => {
     for (const html of [quote(), signed()]) {
       const cells = legCells(html);
       expect(cells.length).toBeGreaterThanOrEqual(2);
       for (const cell of cells) {
-        expect(cell).toContain('class="ct-code" style="font-size:32px; line-height:36px;');
+        expect(cell).toContain('class="ct-code" style="font-size:24px; line-height:28px;');
         expect(cell).toContain('class="ct-date" style="margin-top:6px; font-size:13px; line-height:19px;');
-        expect(cell).toContain('class="ct-time" style="font-size:18px; line-height:24px;');
+        expect(cell).toContain('class="ct-time" style="font-size:16px; line-height:22px;');
       }
       // the very same markup for both ends of a leg: strip what differs (the place's own text) and compare the style attributes
       const styles = (c: string) => [...c.matchAll(/style="([^"]*)"/g)].map((m) => m[1].replace(/text-align:\s*(left|right);?/g, "").replace(/\s+/g, " ").trim());
@@ -209,5 +209,19 @@ describe("flight leg on a phone and on a desktop", () => {
     const paragraph = quote().match(/<p style="margin:0 0 18px; font-family:[^"]*font-size:(\d+(?:\.\d+)?)px/);
     expect(paragraph).not.toBeNull();
     expect(Number(paragraph![1])).toBeGreaterThanOrEqual(14);
+  });
+});
+
+// The staff-notification page is internal: the customer-facing Privacy Policy sentence does not belong on it, even for Business Flights Travel.
+describe("staff notifications", () => {
+  it("do not carry the customer-facing Privacy Policy sentence", () => {
+    const original = { name: company.name, website: company.website };
+    Object.assign(company, { name: "Business Flights Travel", website: "https://www.businessflights.travel" });
+    try {
+      expect(signed()).not.toContain("privacy-policy");
+      expect(quote()).toContain("https://www.businessflights.travel/privacy-policy");
+    } finally {
+      Object.assign(company, original);
+    }
   });
 });

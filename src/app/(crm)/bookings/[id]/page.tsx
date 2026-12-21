@@ -1,8 +1,8 @@
 import Link from "next/link";
+import { BackLink } from "@/components/crm/back-link";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
 import { formatCrmDateTime } from "@/lib/relative-time";
-import { ArrowLeft } from "lucide-react";
 import { getBookingDetail, bookingRecordExists } from "@/server/queries/bookings";
 import { AccessRestricted } from "@/components/crm/access-restricted";
 import { FlightItineraryDisplay } from "@/components/quotes/flight-itinerary-display";
@@ -87,9 +87,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
   return (
     <div className="space-y-5">
       <div>
-        <Link href="/bookings" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Bookings
-        </Link>
+        <BackLink href="/bookings" className="mb-2">Back to Bookings</BackLink>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight">{booking.bookingReference}</h1>

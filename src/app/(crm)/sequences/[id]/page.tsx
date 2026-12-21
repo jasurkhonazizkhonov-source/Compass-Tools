@@ -1,6 +1,6 @@
-import Link from "next/link";
+import { BackLink } from "@/components/crm/back-link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Users } from "lucide-react";
+import { Users } from "lucide-react";
 import { getSequenceDetail, getSequenceEnrollments } from "@/server/queries/sequences";
 import { listLeadsForEnrollment } from "@/server/queries/leads";
 import { getCurrentAccount } from "@/lib/dev-session";
@@ -53,9 +53,7 @@ export default async function SequenceDetailPage({ params, searchParams }: { par
   return (
     <div className="space-y-5">
       <div>
-        <Link href="/sequences" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Sequences
-        </Link>
+        <BackLink href="/sequences" className="mb-2">Back to Sequences</BackLink>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{sequence.name}</h1>

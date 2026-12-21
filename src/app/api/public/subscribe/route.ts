@@ -13,7 +13,7 @@ import { checkPublicRateLimit, RATE_LIMITS } from "@/server/security/rate-limit"
 // must be explicit in a multi-tenant app with no other trustworthy signal).
 const subscribeSchema = z.object({
   companyId: z.string().min(1),
-  email: z.string().email(),
+  email: z.string().trim().email(),
   source: z.string().max(100).optional(),
 });
 
@@ -59,61 +59,32 @@ export async function POST(req: Request) {
   // lead-capture's, so an unexpected database exception would propagate
   // as Next's own generic, unstructured error rather than this endpoint's
   // own clean `{ok:false,error}` shape.
-  let isNewSubscriber: boolean;
+  let isNewSubscriber = false;
+  let alreadyRegistered = false;
   try {
-    // Idempotent — a returning subscriber who previously unsubscribed and
-    // signs up again on the website has asked to hear from the company again:
-    // they are re-subscribed, and the opt-out being lifted is written to the
-    // audit log first (when it was made, how, and the stated reason category), so
-    // it is never overwritten without trace. A SUPPRESSED address (bounce,
-    // complaint, manual block) is NOT re-activated by this public form; the
-    // caller is answered the same way, so the list cannot be probed. Existence is
-    // checked (any letter case) first so the admin notification below only fires
-    // for a genuinely new subscriber.
-    const existing = await prisma.subscriber.findMany({
-      where: { companyId, email: sameText(email) },
-      select: { id: true, status: true, unsubscribedAt: true, unsubscribeSource: true, unsubscribeReasonCategory: true },
-    });
-    const suppressed = existing.find((s) => s.status === "SUPPRESSED");
-    if (suppressed) {
-      await prisma.auditLog.create({ data: { action: "SUBSCRIBER_RESUBSCRIBE_BLOCKED", entityType: "Subscriber", entityId: suppressed.id, metadata: { reason: "SUPPRESSED", formSource: source ?? null } } });
-      return NextResponse.json({ ok: true });
-    }
-    // Re-subscribing also retires the previous unsubscribe's reason/follow-up: they
-    // described a state that no longer exists, and must never read as the current one.
-    // The person's own sign-up is the evidence: nobody on staff vouched for it (consentRecordedById stays empty), and a staff-typed address that the person later signs up
-    // themselves becomes a customer opt-in.
-    const consent = { consentBasis: "CUSTOMER_OPT_IN" as const, consentRecordedAt: new Date(), consentRecordedById: null, consentWording: null };
-    const subscribed = {
-      ...consent,
-      status: "SUBSCRIBED" as const,
-      unsubscribedAt: null,
-      unsubscribeReasonCategory: null,
-      unsubscribeReason: null,
-      unsubscribeSource: null,
-      unsubscribeRespondedAt: null,
-      unsubscribeRespondedById: null,
-      ...(source ? { source } : {}),
-    };
+    // An address is on the list once, and signing up again changes NOTHING about it: not its status, not the basis of its consent, not an earlier unsubscribe or
+    // suppression (owner's rule, 21 Dec 2026 - without double opt-in this form cannot show that the person typing an address owns it, so it must not undo an
+    // opt-out). Only a new address is written. An opted-out address is answered exactly like a new one, so the form does not say which it was; the attempt is
+    // recorded so that staff can see it. Any letter case is the same address.
+    const find = () => prisma.subscriber.findMany({ where: { companyId, email: sameText(email) }, select: { id: true, status: true } });
+    let existing = await find();
     if (existing.length === 0) {
-      await prisma.subscriber.upsert({ where: { companyId_email: { companyId, email } }, create: { companyId, email, source, ...consent }, update: subscribed });
-    } else {
-      const lifted = existing.filter((s) => s.status === "UNSUBSCRIBED");
-      await prisma.$transaction([
-        ...lifted.map((s) =>
-          prisma.auditLog.create({
-            data: {
-              action: "SUBSCRIBER_RESUBSCRIBED",
-              entityType: "Subscriber",
-              entityId: s.id,
-              metadata: { via: "WEBSITE_FORM", formSource: source ?? null, previouslyUnsubscribedAt: s.unsubscribedAt?.toISOString() ?? null, previousUnsubscribeSource: s.unsubscribeSource, previousReasonCategory: s.unsubscribeReasonCategory },
-            },
-          })
-        ),
-        prisma.subscriber.updateMany({ where: { id: { in: existing.map((s) => s.id) }, status: { not: "SUPPRESSED" } }, data: subscribed }),
-      ]);
+      // skipDuplicates + the unique (companyId, email): two submissions at once add one row and notify once; the loser falls through and reads the winner's row.
+      const created = await prisma.subscriber.createMany({
+        data: [{ companyId, email, source, consentBasis: "CUSTOMER_OPT_IN", consentRecordedAt: new Date() }],
+        skipDuplicates: true,
+      });
+      isNewSubscriber = created.count === 1;
+      if (!isNewSubscriber) existing = await find();
     }
-    isNewSubscriber = existing.length === 0;
+    if (!isNewSubscriber) {
+      const optedOut = existing.find((s) => s.status === "SUPPRESSED") ?? existing.find((s) => s.status === "UNSUBSCRIBED");
+      if (optedOut) {
+        await prisma.auditLog.create({ data: { action: "SUBSCRIBER_RESUBSCRIBE_BLOCKED", entityType: "Subscriber", entityId: optedOut.id, metadata: { reason: optedOut.status, formSource: source ?? null } } });
+      } else {
+        alreadyRegistered = existing.length > 0;
+      }
+    }
   } catch {
     return NextResponse.json({ ok: false, error: "Could not complete your subscription. Please try again." }, { status: 500 });
   }
@@ -122,5 +93,6 @@ export async function POST(req: Request) {
     await notifyNewSubscriber(companyId, email).catch(() => undefined);
   }
 
-  return NextResponse.json({ ok: true });
+  // `alreadyRegistered` is additive: a caller that reads only `ok` behaves as before.
+  return NextResponse.json(alreadyRegistered ? { ok: true, alreadyRegistered: true } : { ok: true });
 }

@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { BackLink } from "@/components/crm/back-link";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { canViewSubscriptions } from "@/lib/permissions";
 import { getMarketingCampaignDetail } from "@/server/queries/marketing-campaigns";
@@ -30,9 +29,7 @@ export default async function CampaignBuilderPage({ searchParams }: { searchPara
 
   return (
     <div className="space-y-4">
-      <Link href="/subscriptions" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground max-md:min-h-10">
-        <ArrowLeft className="h-3.5 w-3.5" /> Back to Subscriptions
-      </Link>
+      <BackLink href="/subscriptions">Back to Subscriptions</BackLink>
       <h1 className="text-2xl font-semibold tracking-tight">{initial.campaignId ? "Edit campaign" : "New campaign (builder)"}</h1>
       <CampaignBuilder initial={initial} />
     </div>

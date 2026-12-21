@@ -78,18 +78,12 @@ export function BulkSelectionProvider({ kind, pageIds, children }: { kind: BulkR
 }
 
 /** The checkbox at the start of each row (table) or card (phones). */
-/** The checkbox itself is a 16px box. On a phone its label grows the tappable area to 40px (negative margin cancels the padding, so nothing moves); on a larger screen it is exactly the box. */
-function TapArea({ children }: { children: React.ReactNode }) {
-  return <label className="-m-3 flex cursor-pointer p-3 md:m-0 md:cursor-default md:p-0">{children}</label>;
-}
+// On a phone the box is drawn at 24px (the WCAG 2.2 minimum target size). What you see is what you can click: nothing invisible around it can toggle a row by accident.
+const PHONE_BOX = "max-md:size-6";
 
 export function BulkRowCheckbox({ id, label }: { id: string; label: string }) {
   const { selected, toggle } = useBulkSelection();
-  return (
-    <TapArea>
-      <Checkbox checked={selected.has(id)} onCheckedChange={() => toggle(id)} aria-label={`Select ${label}`} data-testid="bulk-row-checkbox" />
-    </TapArea>
-  );
+  return <Checkbox className={PHONE_BOX} checked={selected.has(id)} onCheckedChange={() => toggle(id)} aria-label={`Select ${label}`} data-testid="bulk-row-checkbox" />;
 }
 
 /** The header checkbox: selects / deselects only the rows on the current page; shows a dash when some, but not all, are selected. */
@@ -97,14 +91,13 @@ export function BulkSelectAllCheckbox() {
   const { selected, pageIds, toggleCurrentPage: toggleAll } = useBulkSelection();
   const state = pageSelectionState(selected, pageIds);
   return (
-    <TapArea>
-      <Checkbox
-        checked={state === "all" ? true : state === "some" ? "indeterminate" : false}
-        onCheckedChange={toggleAll}
-        aria-label="Select all rows on this page"
-        data-testid="bulk-select-all"
-      />
-    </TapArea>
+    <Checkbox
+      className={PHONE_BOX}
+      checked={state === "all" ? true : state === "some" ? "indeterminate" : false}
+      onCheckedChange={toggleAll}
+      aria-label="Select all rows on this page"
+      data-testid="bulk-select-all"
+    />
   );
 }
 

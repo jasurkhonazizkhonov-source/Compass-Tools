@@ -133,7 +133,7 @@ export default async function DashboardPage() {
                           {t.dueAt && formatCrmDateTime(t.dueAt)}
                         </span>
                         {t.lead && (
-                          <Link href={`/leads/${t.lead.id}`} aria-label={`Open the lead for task: ${t.title}`} className="-m-2 inline-flex p-2">
+                          <Link href={`/leads/${t.lead.id}`} aria-label={`Open the lead for task: ${t.title}`} className="inline-flex size-8 items-center justify-center rounded-md border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 max-md:size-10">
                             <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
                           </Link>
                         )}

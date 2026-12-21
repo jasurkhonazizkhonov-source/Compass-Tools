@@ -442,8 +442,9 @@ npx tsx prisma/bootstrap-company.ts \
   --phone "+1 555 000 0000"
 ```
 
-This creates exactly one `Company` row and one `ACTIVE` `Admin` `Account`
-row — nothing else. It refuses to run if the database already has any
+This leaves exactly one `Company` row (a freshly migrated database already has
+a placeholder one, which is filled in rather than added to) and one `ACTIVE`
+`Admin` `Account` row. It refuses to run if the database already has any
 accounts (so it can't be accidentally re-run against a live company's
 database). See the script's own header comment for why this bootstrap step
 is necessary (the two-layer auth model's chicken-and-egg problem).

@@ -34,9 +34,9 @@ vi.mock("@/lib/prisma", () => {
     },
     subscriber: {
       findMany: vi.fn(async () => []),
-      upsert: vi.fn(async ({ create }: { create: { email: string } }) => {
-        subscribed.push(create.email);
-        return { id: "sub-1", ...create };
+      createMany: vi.fn(async ({ data }: { data: { email: string }[] }) => {
+        subscribed.push(data[0].email);
+        return { count: 1 };
       }),
     },
     $executeRaw: vi.fn(async () => 0),

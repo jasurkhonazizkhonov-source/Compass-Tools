@@ -425,14 +425,17 @@ ${addr("paste-unsub")}`, true);
       expect(one?.consentRecordedAt).toBeInstanceOf(Date);
     });
 
-    it("a person's own sign-up is recorded as theirs, and it lifts a staff-typed record to a customer opt-in without touching an unsubscribe", async () => {
+    // 21 Dec 2026 (owner's rule): entering an address again preserves its consent basis. This test used to expect the sign-up to turn a staff-typed record into a customer opt-in.
+    it("a sign-up for an address staff had typed in changes nothing on it: it stays out of marketing until an Administrator attests it", async () => {
       const typed = await mk("self-signup", { source: "crm_new_lead", consentBasis: "STAFF_ENTERED" });
       const { POST } = await import("@/app/api/public/subscribe/route");
       const res = await POST(new Request("http://localhost/api/public/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: typed.email, companyId: COMPANY, source: "website_footer" }) }) as never);
       expect(res.status).toBeLessThan(500);
       const after = await subscriber(typed.email, COMPANY);
-      expect(after).toMatchObject({ status: "SUBSCRIBED", consentBasis: "CUSTOMER_OPT_IN", consentRecordedById: null });
-      expect(after?.consentRecordedAt).toBeInstanceOf(Date);
+      expect(await res.json()).toEqual({ ok: true, alreadyRegistered: true });
+      expect(after).toMatchObject({ status: "SUBSCRIBED", consentBasis: "STAFF_ENTERED", consentRecordedById: null, consentRecordedAt: null });
+      const { marketableSubscriberWhere } = await import("@/lib/subscriber-opt-in");
+      expect(await prisma.subscriber.count({ where: { ...marketableSubscriberWhere(COMPANY), email: typed.email } })).toBe(0);
     });
   });
 });

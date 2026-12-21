@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
+import { BackLink } from "@/components/crm/back-link";
 import Link from "next/link";
 import { format } from "date-fns";
-import { ArrowLeft } from "lucide-react";
 import { getContactInquiryDetail } from "@/server/queries/contact-inquiries";
 import { getInquirySubmissionInfo } from "@/server/queries/inquiry-submission-info";
 import { InquirySubmissionInformation } from "@/components/get-in-touch/inquiry-submission-information";
@@ -32,9 +32,7 @@ export async function InquiryDetailView({ source, id }: { source: InquirySource;
 
   return (
     <div className="max-w-3xl space-y-4">
-      <Link href={meta.basePath} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground max-md:min-h-10">
-        <ArrowLeft className="h-3.5 w-3.5" /> Back to {meta.label}
-      </Link>
+      <BackLink href={meta.basePath}>Back to {meta.label}</BackLink>
 
       <div>
         <div className="flex flex-wrap items-center gap-2">

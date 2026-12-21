@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { BackLink } from "@/components/crm/back-link";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
-import { ArrowLeft, Users, FileText, PlaneTakeoff } from "lucide-react";
+import { Users, FileText, PlaneTakeoff } from "lucide-react";
 import { getContactDetail, contactRecordExists } from "@/server/queries/contacts";
 import { AccessRestricted } from "@/components/crm/access-restricted";
 import { listTaskEligibleAgents, listLeadEligibleAgents } from "@/server/queries/reference-data";
@@ -59,9 +60,7 @@ export default async function ContactDetailPage({ params }: { params: Promise<{ 
   return (
     <div className="space-y-5">
       <div>
-        <Link href="/contacts" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Contacts
-        </Link>
+        <BackLink href="/contacts" className="mb-2">Back to Contacts</BackLink>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">{contact.firstName} {contact.lastName}</h1>

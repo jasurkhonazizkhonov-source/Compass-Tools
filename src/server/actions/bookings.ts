@@ -286,8 +286,8 @@ export async function updateBookingTicketing(input: z.infer<typeof ticketingSche
     // already uses elsewhere (see lead-queue.ts's FOR UPDATE SKIP LOCKED),
     // just blocking rather than skipping, since here we want the second
     // writer to wait and recompute correctly, not abandon its own save.
-    const locked = await tx.$queryRaw<{ fareAmount: string | null; taxAmount: string | null; serviceFeeAmount: string | null }[]>`
-      SELECT "fareAmount", "taxAmount", "serviceFeeAmount" FROM "Booking" WHERE "id" = ${bookingId} FOR UPDATE
+    const locked = await tx.$queryRaw<{ fareAmount: string | null; taxAmount: string | null; serviceFeeAmount: string | null; profitAmount: string | null; status: string }[]>`
+      SELECT "fareAmount", "taxAmount", "serviceFeeAmount", "profitAmount", "status" FROM "Booking" WHERE "id" = ${bookingId} FOR UPDATE
     `;
     const lockedRow = locked[0];
     const lockedFare = patch.fareAmount ?? (lockedRow?.fareAmount != null ? Number(lockedRow.fareAmount) : undefined);
@@ -316,6 +316,15 @@ export async function updateBookingTicketing(input: z.infer<typeof ticketingSche
         profitAmount: computedProfit,
       },
     });
+
+    // A confirmed sale's profit is what the Salesboard and commissions report, and editing it changes the period it was counted in. The old figure would otherwise be gone,
+    // so keep both (amounts only — no customer details), in the same transaction as the change.
+    const previousProfit = lockedRow?.profitAmount != null ? Number(lockedRow.profitAmount) : null;
+    if (lockedRow?.status === "CONFIRMED" && previousProfit !== null && computedProfit !== undefined && computedProfit !== previousProfit) {
+      await tx.auditLog.create({
+        data: { actorId: actor?.id, action: "BOOKING_PROFIT_CHANGED", entityType: "Booking", entityId: bookingId, metadata: { from: previousProfit, to: computedProfit } },
+      });
+    }
 
     if (statusChanged) {
       await tx.bookingStatusHistory.create({

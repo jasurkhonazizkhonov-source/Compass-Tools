@@ -347,14 +347,16 @@ describe.skipIf(!enabled)("IP/geo capture and unsubscribe — real PostgreSQL", 
       expect(after.unsubscribeRespondedById).toBe(accounts.Marketer.id);
     });
 
-    it("only the public subscribe endpoint opts someone back in, and that retires the old reason", async () => {
+    // 21 Dec 2026 (owner's rule): signing up again never re-activates an unsubscribed address. This test used to expect the public form to opt the person back in.
+    it("the public subscribe endpoint does not opt an unsubscribed address back in, and keeps the stored reason", async () => {
       const { POST } = await import("@/app/api/public/unsubscribe/route");
       const s = await makeSubscriber("u6");
       await POST(post(s.unsubscribeToken, { reason: "OTHER", comment: "going away" }));
       const sub = await import("@/app/api/public/subscribe/route");
       const res = await sub.POST(new Request("http://localhost/api/public/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ companyId: "default-company", email: s.email }) }));
       expect(res.status).toBe(200);
-      expect(await prisma.subscriber.findUniqueOrThrow({ where: { id: s.id } })).toMatchObject({ status: "SUBSCRIBED", unsubscribedAt: null, unsubscribeReason: null, unsubscribeReasonCategory: null, unsubscribeRespondedAt: null });
+      expect(await prisma.subscriber.findUniqueOrThrow({ where: { id: s.id } })).toMatchObject({ status: "UNSUBSCRIBED", unsubscribeReason: "going away", unsubscribeReasonCategory: "OTHER" });
+      expect((await prisma.subscriber.findUniqueOrThrow({ where: { id: s.id } })).unsubscribedAt).toBeInstanceOf(Date);
     });
   });
 });

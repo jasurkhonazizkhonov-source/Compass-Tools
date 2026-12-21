@@ -81,14 +81,8 @@ export function CardPaymentSection({
             size="icon-sm"
             variant="ghost"
             onClick={onRemove}
-            // Pass 22 fix — 28px visual size is fine for a staff/desktop
-            // CRM control but too small a touch target on this
-            // customer-facing, mobile-visible booking form; the invisible
-            // after:-inset-3 hit-area expansion (matching Checkbox's own
-            // established idiom, src/components/ui/checkbox.tsx) brings
-            // the effective tappable area to ~44px without changing how
-            // the button actually looks.
-            className="relative text-muted-foreground hover:text-destructive after:absolute after:-inset-3"
+            // A 28px control is enough with a mouse; on a touch screen (this is the customer's booking form) the button itself grows to 44px, so what you see is what you tap.
+            className="text-muted-foreground hover:text-destructive pointer-coarse:size-11"
             aria-label={`Remove ${label}`}
           >
             <X className="h-3.5 w-3.5" />

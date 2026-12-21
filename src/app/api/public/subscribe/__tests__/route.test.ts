@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Real bug found and fixed: same class as contact-inquiry's own route —
 // this route's database write path (subscriber lookup + upsert) was
 // unguarded, unlike its sibling lead-capture route. These tests prove the
-// happy path (both new-subscriber and re-subscribe) is unchanged, and
+// happy path (a new subscriber; a repeat sign-up changes nothing) behaves, and
 // that a database failure now returns a safe, structured error instead of
 // throwing uncaught out of the Route Handler.
 
@@ -44,12 +44,12 @@ vi.mock("@/lib/prisma", () => ({
         }
         return { count };
       }),
-      upsert: vi.fn(async ({ where }: { where: { companyId_email: { companyId: string; email: string } } }) => {
+      createMany: vi.fn(async ({ data }: { data: { companyId: string; email: string }[] }) => {
         if (upsertShouldThrow) throw new Error("connection terminated");
-        const key = `${where.companyId_email.companyId}|${where.companyId_email.email}`;
-        const row = { id: subscribers.get(key)?.id ?? `sub-${subscribers.size + 1}`, status: "SUBSCRIBED" };
-        subscribers.set(key, row);
-        return row;
+        const key = `${data[0].companyId}|${data[0].email}`;
+        if (subscribers.has(key)) return { count: 0 };
+        subscribers.set(key, { id: `sub-${subscribers.size + 1}`, status: "SUBSCRIBED" });
+        return { count: 1 };
       }),
     },
   },
@@ -86,31 +86,24 @@ describe("POST /api/public/subscribe", () => {
     expect(notifyNewSubscriber).toHaveBeenCalledWith("company-1", "jane@example.com");
   });
 
-  it("re-subscribing an existing email does not send a duplicate new-subscriber notification (unchanged behavior)", async () => {
-    subscribers.set("company-1|jane@example.com", { id: "sub-1", status: "UNSUBSCRIBED" });
+  // 21 Dec 2026 (owner's rule): signing up again never changes a stored subscriber - the earlier tests expected an unsubscribed address to be re-subscribed by this form.
+  it("an address that is already subscribed is reported as already registered, with nothing written and no second notification", async () => {
+    subscribers.set("company-1|Jane@Example.com", { id: "sub-1", status: "SUBSCRIBED" });
     const { POST } = await import("../route");
-    const res = await POST(makeRequest(BASE_BODY));
-
-    expect(res.status).toBe(200);
+    const res = await POST(makeRequest({ ...BASE_BODY, email: "  JANE@example.com " }));
+    expect(await res.json()).toEqual({ ok: true, alreadyRegistered: true });
+    expect(subscribers.size).toBe(1);
+    expect(audits).toEqual([]);
     expect(notifyNewSubscriber).not.toHaveBeenCalled();
   });
 
-  it("an intentional re-subscription is applied and the lifted opt-out is written to the audit log", async () => {
-    subscribers.set("company-1|Jane@Example.com", { id: "sub-1", status: "UNSUBSCRIBED" });
-    const { POST } = await import("../route");
-    expect((await POST(makeRequest(BASE_BODY))).status).toBe(200);
-    expect(subscribers.get("company-1|Jane@Example.com")!.status).toBe("SUBSCRIBED");
-    expect(subscribers.size).toBe(1); // no second row for another letter case
-    expect(audits).toEqual([expect.objectContaining({ action: "SUBSCRIBER_RESUBSCRIBED", entityId: "sub-1", metadata: expect.objectContaining({ previouslyUnsubscribedAt: "2026-01-01T00:00:00.000Z", previousUnsubscribeSource: "EMAIL_LINK" }) })]);
-  });
-
-  it("never re-activates a suppressed address, answers the same way, and records the attempt", async () => {
-    subscribers.set("company-1|jane@example.com", { id: "sub-1", status: "SUPPRESSED" });
+  it.each(["UNSUBSCRIBED", "SUPPRESSED"])("never re-activates a %s address, answers exactly as for a new one, and records the attempt", async (status) => {
+    subscribers.set("company-1|jane@example.com", { id: "sub-1", status });
     const { POST } = await import("../route");
     const res = await POST(makeRequest(BASE_BODY));
     expect(await res.json()).toEqual({ ok: true });
-    expect(subscribers.get("company-1|jane@example.com")!.status).toBe("SUPPRESSED");
-    expect(audits.map((a) => a.action)).toEqual(["SUBSCRIBER_RESUBSCRIBE_BLOCKED"]);
+    expect(subscribers.get("company-1|jane@example.com")!.status).toBe(status);
+    expect(audits).toEqual([expect.objectContaining({ action: "SUBSCRIBER_RESUBSCRIBE_BLOCKED", entityId: "sub-1", metadata: { reason: status, formSource: null } })]);
     expect(notifyNewSubscriber).not.toHaveBeenCalled();
   });
 
@@ -126,7 +119,7 @@ describe("POST /api/public/subscribe", () => {
     expect(notifyNewSubscriber).not.toHaveBeenCalled();
   });
 
-  it("a database failure during the upsert returns a clean, structured error instead of throwing", async () => {
+  it("a database failure during the insert returns a clean, structured error instead of throwing", async () => {
     upsertShouldThrow = true;
     const { POST } = await import("../route");
     const res = await POST(makeRequest(BASE_BODY));

@@ -10,6 +10,7 @@
 // is already a complete, working design in clients that ignore it). No JavaScript, no web fonts, no background images. Anything inside a template literal below is literal text in every outbound
 // e-mail, so engineering commentary stays up here.
 import type { ResolvedCompanyBranding } from "@/lib/company-config";
+import { companyPrivacyPolicyUrl } from "@/lib/privacy-policy";
 import { formatAirportDate, formatAirportTime } from "@/lib/airport-datetime";
 import { CURRENCY_SYMBOLS } from "@/lib/currency";
 import { calculateJourneyDuration } from "@/lib/flight-duration";
@@ -67,7 +68,7 @@ const WRAP = "word-break:break-word; overflow-wrap:anywhere;";
 
 /** A small spaced-capitals label in the blue accent. */
 export function cKicker(text: string, extraStyle = ""): string {
-  return `<div style="margin:0; font-family:${C.font}; font-size:11px; line-height:16px; font-weight:700; letter-spacing:0.16em; text-transform:uppercase; color:${C.accent}; ${extraStyle}">${text}</div>`;
+  return `<div style="margin:0; font-family:${C.font}; font-size:12px; line-height:17px; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:${C.accent}; ${extraStyle}">${text}</div>`;
 }
 
 export function cGreeting(greetingName: string): string {
@@ -135,13 +136,13 @@ export function cNote(innerHtml: string): string {
 
 /** The heading above a section that has no box of its own (the itinerary). */
 export function cSectionLabel(text: string): string {
-  return `<div style="margin:0 0 10px;">${cKicker(text)}</div>`;
+  return `<div style="margin:0 0 10px;">${cKicker(text, "font-size:13px; line-height:18px;")}</div>`;
 }
 
 function airlineLogo(seg: EmailSegment, airlineCode: string): string {
   return seg.airlineLogoUrl
     ? `<img src="${escapeAttr(seg.airlineLogoUrl)}" width="28" height="28" alt="${escapeAttr(seg.airlineName)}" style="display:block; width:28px; height:28px; border-radius:4px; border:1px solid ${C.line};" />`
-    : `<div style="width:28px; height:28px; border-radius:4px; background:${C.chipBg}; text-align:center; line-height:28px; font-size:10px; font-weight:700; color:${C.chipFg};">${airlineCode}</div>`;
+    : `<div style="width:28px; height:28px; border-radius:4px; background:${C.chipBg}; text-align:center; line-height:28px; font-size:11px; font-weight:700; color:${C.chipFg};">${airlineCode}</div>`;
 }
 
 function cancellationBanner(state: JourneyBannerState): string {
@@ -180,11 +181,11 @@ function segmentBlock(seg: EmailSegment, state: JourneyBannerState | false, bold
   const banner = state ? cancellationBanner(state) : seg.isExtraLeg ? bonusBanner() : "";
 
   const place = (align: "left" | "right", code: string, city: string, airportName: string | null | undefined, date: string, time: string) => `
-      <div class="ct-code" style="font-size:32px; line-height:36px; font-weight:700; letter-spacing:0.02em; color:${C.navy};">${escapeHtml(code)}</div>
+      <div class="ct-code" style="font-size:24px; line-height:28px; font-weight:700; letter-spacing:0.02em; color:${C.navy};">${escapeHtml(code)}</div>
       <div style="font-size:13px; line-height:19px; font-weight:600; color:${C.navy}; ${WRAP}">${escapeHtml(city)}</div>
       ${airportName ? `<div style="font-size:12px; line-height:17px; color:${C.faint}; ${WRAP}">${escapeHtml(airportName)}</div>` : ""}
       <div class="ct-date" style="margin-top:6px; font-size:13px; line-height:19px; color:${C.muted}; text-align:${align};">${date}</div>
-      <div class="ct-time" style="font-size:18px; line-height:24px; font-weight:700; color:${C.navy}; white-space:nowrap; text-align:${align};">${time}</div>`;
+      <div class="ct-time" style="font-size:16px; line-height:22px; font-weight:700; color:${C.navy}; white-space:nowrap; text-align:${align};">${time}</div>`;
 
   return `
   ${banner}
@@ -198,14 +199,14 @@ function segmentBlock(seg: EmailSegment, state: JourneyBannerState | false, bold
               <td valign="middle" style="font-size:14px; line-height:20px; color:${C.navy}; ${WRAP}"><strong style="font-weight:600;">${airlineName}</strong> <span style="color:${C.muted};">${airlineCode} ${escapeHtml(seg.flightNumber)}</span></td>
             </tr></table>
           </td>
-          <td valign="middle" align="right" style="padding:0 0 10px 8px;"><span style="display:inline-block; background:${C.chipBg}; color:${C.chipFg}; border:1px solid ${C.chipBorder}; border-radius:3px; padding:2px 8px; font-size:10.5px; line-height:15px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase;">${cabin}</span></td>
+          <td valign="middle" align="right" style="padding:0 0 10px 8px;"><span style="display:inline-block; background:${C.chipBg}; color:${C.chipFg}; border:1px solid ${C.chipBorder}; border-radius:3px; padding:2px 8px; font-size:11px; line-height:15px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase;">${cabin}</span></td>
         </tr>
       </table>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr class="ct-seg-row">
           <td width="34%" class="ct-seg-cell" valign="top" style="font-family:${C.font};">${place("left", seg.departureAirportCode, seg.departureCity, seg.departureAirportName, formatAirportDate(seg.departureAt), formatAirportTime(seg.departureAt))}</td>
           <td width="32%" class="ct-seg-cell-mid" valign="middle" align="center" style="padding:0 8px; font-family:${C.font};">
-            <div class="ct-dur-label" style="font-size:10px; line-height:14px; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:${C.accent};">Flight duration</div>
+            <div class="ct-dur-label" style="font-size:11px; line-height:15px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:${C.accent};">Flight duration</div>
             <div class="ct-dur-value" style="font-size:14px; line-height:22px; font-weight:600; color:${C.navy}; white-space:nowrap;">${formatMinutes(seg.durationMinutes)}</div>
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="border-top:2px solid ${isCancelled ? EMAIL_TOKENS.danger : C.accent}; font-size:0; line-height:0;">&nbsp;</td></tr></table>
             ${aircraft ? `<div style="margin-top:4px; font-size:12px; line-height:17px; color:${C.muted}; ${WRAP}">${aircraft}</div>` : ""}
@@ -293,7 +294,7 @@ export function renderCorporatePricing(p: EmailPricing): string {
     ${rows.join("")}
     <tr>
       <td style="padding:14px 0 0; font-family:${C.font}; font-size:15px; line-height:22px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${C.navy};">Total</td>
-      <td align="right" style="padding:14px 0 0; font-family:${C.font}; font-size:28px; line-height:34px; font-weight:700; color:${C.navy}; white-space:nowrap;">${symbol}${money(p.total)}</td>
+      <td align="right" style="padding:14px 0 0; font-family:${C.font}; font-size:21px; line-height:28px; font-weight:700; color:${C.navy}; white-space:nowrap;">${symbol}${money(p.total)}</td>
     </tr>
   </table>`;
 }
@@ -351,8 +352,8 @@ export const ITINERARY_PHONE_RULES = `
     .ct-date, .ct-time { display:inline-block !important; vertical-align:baseline; }
     .ct-date { margin:4px 10px 0 0 !important; }
     .ct-dur-label, .ct-dur-value { display:inline-block !important; vertical-align:baseline; margin-right:8px; }
-    .ct-code { font-size:28px !important; line-height:32px !important; }
-    .ct-time { font-size:17px !important; line-height:22px !important; }`;
+    .ct-code { font-size:22px !important; line-height:26px !important; }
+    .ct-time { font-size:16px !important; line-height:22px !important; }`;
 
 /** The same rules as a stand-alone style element, for a page that has its own stylesheet (the staff-notification page). */
 export const ITINERARY_RESPONSIVE_STYLE = `<style>
@@ -379,6 +380,17 @@ const RESPONSIVE = `<style>
  * e-mail (it has no sending agent); `footerNoticeHtml` is the unsubscribe notice a sequence or marketing e-mail must carry, set under the company line in the footer; `extraHead` adds the
  * author-content and button styles those messages need.
  */
+/**
+ * "For more information about how we handle your personal information, please see our Privacy Policy." under the company line of every customer-facing e-mail (quote, exchange,
+ * cancellation, booking and airline confirmation, manual, inquiry reply, sequence and marketing e-mails all use this page). Staff notifications use a different page and do not carry it.
+ * Left out for a company without a policy of its own, and when the message itself already links the same address (never twice).
+ */
+function privacySentence(company: ResolvedCompanyBranding, alreadyInMessage: string): string {
+  const url = companyPrivacyPolicyUrl(company);
+  if (!url || alreadyInMessage.includes(url)) return "";
+  return `<p style="margin:8px 0 0; font-size:11.5px; line-height:17px; color:${C.onNavyMuted};">For more information about how we handle your personal information, please see our ${cFooterLink(url, "Privacy Policy")}.</p>`;
+}
+
 export function renderCorporateEmail(params: {
   company: ResolvedCompanyBranding;
   bodyHtml: string;
@@ -435,6 +447,7 @@ ${preheader ? renderPreheader(preheader).replace(EMAIL_TOKENS.pageBackground, C.
           <td class="ct-px" bgcolor="${C.navy}" style="background:${C.navy}; padding:18px 32px; font-family:${C.font};">
             <p style="margin:0; font-size:12px; line-height:18px; font-weight:700; color:#ffffff;">${escapeHtml(company.name)}</p>
             ${contact ? `<p style="margin:0; font-size:12px; line-height:18px;">${contact}</p>` : ""}
+            ${privacySentence(company, `${bodyHtml}${signatureHtml ?? ""}${footerNoticeHtml ?? ""}`)}
             ${footerNoticeHtml ?? ""}
           </td>
         </tr>

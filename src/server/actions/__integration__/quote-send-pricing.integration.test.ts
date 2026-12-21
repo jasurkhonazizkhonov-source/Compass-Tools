@@ -214,6 +214,28 @@ describe.skipIf(!enabled)("quote pricing guard and send idempotency — real Pos
       expect(sendEmailMock).toHaveBeenCalledTimes(2);
     });
 
+    it("a send that failed does not decide who gets the sale: after the lead moves, the agent whose send reaches the customer is recorded, and it then stays", async () => {
+      // 21 Dec 2026: sentByAgentId (the Salesboard / commission anchor) was frozen before delivery, so a failed first send credited an agent who never sent anything.
+      const other = await prisma.account.create({ data: { fullName: "Second Agent", email: `second-${TAG}@example.test`, role: "ADMIN", companyId: "default-company" } });
+      const q = await makeQuote("DRAFT");
+      const sentBy = async () => (await prisma.quote.findUniqueOrThrow({ where: { id: q.id }, select: { sentByAgentId: true } })).sentByAgentId;
+      try {
+        sendEmailMock.mockResolvedValueOnce({ ok: false, error: "mailbox unavailable" });
+        expect((await actions.sendQuote(q.id)).ok).toBe(false);
+        await prisma.quote.update({ where: { id: q.id }, data: { agentId: other.id } }); // what reassigning the lead does
+        expect((await actions.sendQuote(q.id)).ok).toBe(true);
+        expect(await sentBy()).toBe(other.id);
+        // a later reassignment and resend never moves it again
+        await prisma.quote.update({ where: { id: q.id }, data: { agentId: agent.id } });
+        await prisma.quoteSendClaim.deleteMany({ where: { quoteId: q.id } });
+        expect((await actions.sendQuote(q.id)).ok).toBe(true);
+        expect(await sentBy()).toBe(other.id);
+      } finally {
+        await prisma.quote.updateMany({ where: { id: q.id }, data: { agentId: agent.id, sentByAgentId: agent.id } });
+        await prisma.account.deleteMany({ where: { id: other.id } }).catch(() => undefined);
+      }
+    });
+
     it("a thrown error while building/sending also releases the claim", async () => {
       const q = await makeQuote("DRAFT");
       sendEmailMock.mockImplementationOnce(async () => {

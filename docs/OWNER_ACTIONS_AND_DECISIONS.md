@@ -203,3 +203,32 @@ On 19 Dec 2026 the approved **Concept C (Enterprise Confidence)** design was app
 * **E-mail size.** The logo is now one shared set of sizes (`CORPORATE_LOGO` in `itinerary-design.ts`): header 128×54 (was 161×68), signature 92×39 (was 110×46), staff-notification mark 82×35 (was 98×41 or 86×36), the same proportions, about 20% smaller. Greeting, paragraph, headline and button sizes came down a little (body 14.5 px, nothing under 10 px). The flight leg uses the same sizes for departure and arrival. On a phone the new-quote e-mail is about 17% shorter (3,424 to 2,825 px), the staff new-sale e-mail about 19% shorter (2,770 to 2,230 px), and a flight leg is 101 px for both departure and arrival. The staff-notification page had **no phone rules for a leg at all** (its three columns were squeezed side by side, which is why the departure side looked taller than the arrival side); it now shares the same rules as the customer page. These are local renders only: nothing was sent and no real e-mail client was used. **You still need to look at one real e-mail in Gmail, Outlook and Apple Mail** (section 14).
 * **Phones, CRM.** Verified against the production build with a seeded test company at 320, 360, 375, 390, 414, 768, 1024 and 1440 px for Admin, Manager and Travel Agent. Fixed: the fare quick-pick chips on the new-quote page ran off the card, a filter select on Failed Sign-ins overflowed 22 px at 320, "Back to…" links and the header queue button and the status dropdown were 16 to 28 px tall (now at least 40 px on a phone), bulk-select checkboxes have a 40 px tap area, and the Leads card is shorter. Still smaller than 32 px on a phone, left as they were: the pencil (edit) icons beside contact fields (28 px), some small toolbar icons, and the user-management toggles; none overflow or hide anything.
 * **Backups.** `backup-db.sh` now prints a plain warning when `BACKUP_AGE_RECIPIENT` is not set ("this backup is NOT encrypted"). It is only a message: whether to encrypt is still your decision (D-5).
+
+## 22. Salesboard rules, newsletter duplicates, one company per installation (21 Dec 2026)
+
+### Salesboard: the current rules (checked against a real database; not changed)
+
+* A sale is a booking saved as **Confirmed** with a profit (price the customer pays minus ticket nett cost, taxes and issuing fee). **"Notify team of new sale" records nothing**: it only sends the e-mail, so a sale is counted whether or not it is pressed, and pressing it twice changes nothing.
+* One booking per quote (database rule), so nothing is counted twice. An exchange is its own booking and adds only its own profit; the original sale stays.
+* The sale counts on the day it was last set to Confirmed. Moving it away from Confirmed and back moves it to the later day.
+* Hidden accounts are left off the board and off its total.
+
+**Decisions for you** (nothing was changed here):
+
+1. **Who gets the sale.** It goes to the agent recorded on the quote when it first reached the customer: the agent who made the quote, or the lead's owner if the lead was reassigned before that first send. It is **not** re-assigned when the lead changes hands later. If an Administrator or Manager makes a quote for an agent's lead, the sale is credited to the Administrator or Manager. Should it go to the lead's owner instead? Changing this would also change commissions already shown.
+2. **Formal (customer-signed) cancellation** keeps the original profit on the board; the commissions page labels it "Cancellation". Setting a booking to **Canceled** by hand removes it. Should a formal cancellation reverse the profit, reverse part of it, or stay as it is?
+3. **Exchange bookings:** "Ticket Nett Cost" on the exchange booking must be the *extra* cost of the exchange, not the price of the whole new ticket, or its profit is wrong. Confirm that staff enter it that way.
+
+Fixed: a quote's first send that failed still recorded the sender, so after a reassignment the wrong agent could be credited. Changing the cost of an already confirmed sale now writes the old and new profit to the audit log (`BOOKING_PROFIT_CHANGED`).
+
+### Newsletter: one entry per address
+
+* Signing up again, on the website or through staff, never changes the stored entry: not its status, consent basis, unsubscribe or suppression. Campaigns send once even if older rows differ only in letter case.
+* **Behaviour change:** the website form no longer re-subscribes an address that had unsubscribed. There is now no way for that person to come back on their own; double opt-in (still undecided) would give one.
+* An address staff typed in (no recorded agreement) is **no longer** upgraded to "customer opted in" when its owner signs up on the website; it stays excluded from marketing until an Administrator attests it (Subscriptions > Add subscribers).
+* The database rule is on the address as stored; every writer stores it in lower case. A case-insensitive unique index was not added, because creating it would fail if production already holds two rows that differ only in case.
+* The website shows "already registered" only after **both** releases: the CRM, and the website commit "Say when a newsletter address is already registered". Either order is safe.
+
+### One company per installation (finding A-01)
+
+A new release is the same company, not a new one. Upgrades create no company. The one accidental route found was `prisma/bootstrap-company.ts` adding a second company to a fresh database (which already has the placeholder row); it now fills that row in. The wider decision (A-01: platform-wide pages behind a company-level role) is still yours.

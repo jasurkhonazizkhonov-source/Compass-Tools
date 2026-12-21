@@ -1,6 +1,5 @@
-import Link from "next/link";
+import { BackLink } from "@/components/crm/back-link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { getQuoteDetail } from "@/server/queries/quotes";
 import { getCurrentAccount } from "@/lib/dev-session";
 import { ExchangeBuilder } from "@/components/quotes/exchange-builder";
@@ -54,9 +53,7 @@ export default async function NewExchangePage({ searchParams }: { searchParams: 
             ? `${supersedes.quoteNumber} is currently ${supersedes.status.replace(/_/g, " ").toLowerCase()} — it may have already been superseded, reviewed, or signed.`
             : `Only a charged quote can be exchanged. ${original.quoteNumber} is currently ${original.status.replace(/_/g, " ").toLowerCase()}.`}
         </p>
-        <Link href={`/quotes/${supersedes?.id ?? original.id}`} className="text-sm text-primary hover:underline inline-flex items-center gap-1 max-md:min-h-10">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to quote
-        </Link>
+        <BackLink href={`/quotes/${supersedes?.id ?? original.id}`}>Back to quote</BackLink>
       </div>
     );
   }
@@ -72,9 +69,7 @@ export default async function NewExchangePage({ searchParams }: { searchParams: 
   return (
     <div className="space-y-5">
       <div>
-        <Link href={`/quotes/${referenceQuote.id}`} className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Quote
-        </Link>
+        <BackLink href={`/quotes/${referenceQuote.id}`} className="mb-2">Back to Quote</BackLink>
         <h1 className="text-2xl font-semibold tracking-tight">{supersedes ? "New Exchange Proposal" : "Propose Exchange"}</h1>
         <p className="text-sm text-muted-foreground mt-1">
           For {original.contact.firstName} {original.contact.lastName} · Original quote {original.quoteNumber}

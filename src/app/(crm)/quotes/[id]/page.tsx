@@ -1,8 +1,9 @@
 import Link from "next/link";
+import { BackLink } from "@/components/crm/back-link";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
 import { formatCrmDateTime } from "@/lib/relative-time";
-import { ArrowLeft, Mail, Repeat } from "lucide-react";
+import { Mail, Repeat } from "lucide-react";
 import { getQuoteDetail, quoteRecordExists } from "@/server/queries/quotes";
 import { AccessRestricted } from "@/components/crm/access-restricted";
 import { getCurrentAccount } from "@/lib/dev-session";
@@ -116,9 +117,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
   return (
     <div className="space-y-5">
       <div>
-        <Link href={`/leads/${quote.leadId}`} className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Lead
-        </Link>
+        <BackLink href={`/leads/${quote.leadId}`} className="mb-2">Back to Lead</BackLink>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">

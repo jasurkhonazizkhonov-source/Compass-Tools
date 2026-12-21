@@ -1,6 +1,5 @@
-import Link from "next/link";
+import { BackLink } from "@/components/crm/back-link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { QuoteBuilder } from "@/components/quotes/quote-builder";
 import { getCurrentAccount } from "@/lib/dev-session";
@@ -26,9 +25,7 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Sea
   return (
     <div className="space-y-5">
       <div>
-        <Link href={`/leads/${lead.id}`} className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 mb-2 max-md:min-h-10">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Lead
-        </Link>
+        <BackLink href={`/leads/${lead.id}`} className="mb-2">Back to Lead</BackLink>
         <h1 className="text-2xl font-semibold tracking-tight">New Fare Quote</h1>
         <p className="text-sm text-muted-foreground mt-1">
           For {lead.contact.firstName} {lead.contact.lastName} · {lead.departureAirport?.iata ?? "?"} → {lead.arrivalAirport?.iata ?? "?"}

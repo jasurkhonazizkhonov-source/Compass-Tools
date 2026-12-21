@@ -776,7 +776,7 @@ function renderPassengerCards(passengers: EmailPassenger[]): string {
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb; border-radius:10px; margin-bottom:8px;">
         <tr>
           <td style="padding:12px 16px;">
-            <p style="margin:0 0 4px; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Passenger ${i + 1} · ${PASSENGER_TYPE_LABELS[p.type]}</p>
+            <p style="margin:0 0 4px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Passenger ${i + 1} · ${PASSENGER_TYPE_LABELS[p.type]}</p>
             <table role="presentation" cellpadding="0" cellspacing="0">
               ${row("First name", p.firstName)}${p.middleName?.trim() ? row("Middle name", p.middleName) : ""}${row("Last name", p.lastName)}${row("Gender", genderAsProvided(p.gender))}${row("Date of birth", formatBirthDate(p.dateOfBirth) ?? NOT_PROVIDED)}
             </table>
@@ -952,7 +952,7 @@ export function buildBookingConfirmationEmail(params: {
     .join("");
   const confirmationBlock = hasConfirmation
     ? cBox(
-        `<div style="margin:0 0 6px; font-size:10px; line-height:15px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.success};">${params.confirmations.length > 1 ? "Airline Confirmation Numbers" : "Airline Confirmation"}</div>
+        `<div style="margin:0 0 6px; font-size:11px; line-height:15px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:${EMAIL_TOKENS.success};">${params.confirmations.length > 1 ? "Airline Confirmation Numbers" : "Airline Confirmation"}</div>
           ${confirmationRows}`,
         { borderColor: EMAIL_TOKENS.successBorder, background: EMAIL_TOKENS.successBackground, pad: "14px 18px" }
       )
@@ -1170,7 +1170,7 @@ export function buildBookingSignedNotificationEmail(params: {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb; border-radius:10px; margin-top:18px;">
       <tr>
         <td style="padding:14px 18px; font-size:12px; color:#374151; line-height:1.9;">
-          <p style="margin:0 0 4px; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Signature Audit</p>
+          <p style="margin:0 0 4px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Signature Audit</p>
           <strong>Signed name:</strong> ${escapeHtml(params.signedName)}<br/>
           <strong>Signed at:</strong> ${params.signedAt.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: DISPLAY_TIMEZONE })}<br/>
           <strong>IP address (masked):</strong> ${params.ipAddress ? escapeHtml(maskIp(params.ipAddress, params.ipAddress.includes(":") ? "v6" : "v4")) : "Not captured"}<br/>
@@ -1262,11 +1262,11 @@ function newRequestRows(rows: Array<[string, string]>): string {
 function newRequestLegCard(params: { label: string; from: NewFlightRequestAirport | null; to: NewFlightRequestAirport | null; date: Date | null; brandColor: string }): string {
   const airport = (a: NewFlightRequestAirport | null, role: string) =>
     a
-      ? `<p style="margin:0; font-size:10px; font-weight:700; letter-spacing:0.06em; color:${EMAIL_TOKENS.textFaint}; text-transform:uppercase;">${role}</p>
+      ? `<p style="margin:0; font-size:11px; font-weight:700; letter-spacing:0.06em; color:${EMAIL_TOKENS.textFaint}; text-transform:uppercase;">${role}</p>
          <p style="margin:2px 0 0; font-size:20px; font-weight:700; color:${EMAIL_TOKENS.text}; letter-spacing:-0.01em;">${escapeHtml(a.iata)}</p>
          <p style="margin:2px 0 0; font-size:13px; font-weight:600; color:${EMAIL_TOKENS.text};">${escapeHtml(a.city)}, ${escapeHtml(a.country)}</p>
          <p style="margin:2px 0 0; font-size:12px; color:${EMAIL_TOKENS.textSubtle}; word-break:break-word; overflow-wrap:anywhere;">${escapeHtml(a.name)}</p>`
-      : `<p style="margin:0; font-size:10px; font-weight:700; letter-spacing:0.06em; color:${EMAIL_TOKENS.textFaint}; text-transform:uppercase;">${role}</p>
+      : `<p style="margin:0; font-size:11px; font-weight:700; letter-spacing:0.06em; color:${EMAIL_TOKENS.textFaint}; text-transform:uppercase;">${role}</p>
          <p style="margin:2px 0 0; font-size:13px; color:${EMAIL_TOKENS.textSubtle};">Not specified</p>`;
   return `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${EMAIL_TOKENS.border}; border-left:4px solid ${params.brandColor}; border-radius:10px; margin-bottom:10px;">
@@ -1817,7 +1817,7 @@ export function buildBookingProfitNotificationEmail(params: {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb; border-radius:10px; margin-bottom:18px;">
       <tr>
         <td style="padding:14px 18px; font-size:13px; color:#374151; line-height:2.1;">
-          <p style="margin:0 0 6px; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Financial Summary</p>
+          <p style="margin:0 0 6px; font-size:11px; font-weight:700; letter-spacing:0.04em; color:#6b7280; text-transform:uppercase;">Financial Summary</p>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
             <tr><td>Ticket Booking Cost</td><td align="right">${symbol}${fmtMoney(params.ticketBookingCost)}</td></tr>
             <tr><td>Selling Cost</td><td align="right">${symbol}${fmtMoney(params.sellingCost)}</td></tr>
@@ -1864,7 +1864,7 @@ export function buildMarketingCampaignEmail(params: {
   const html = renderCorporateEmail({
     company: params.company,
     bodyHtml: `${cHeadline(escapeHtml(headline))}${promoteLoneLinksToButtons(safeContent, params.company.brandColor)}`,
-    prose: { fontSize: 16, lineHeight: "1.7" },
+    prose: { fontSize: 15, lineHeight: "1.7" },
     // a campaign has no sending agent, so no signature section; the company and the unsubscribe notice are in the footer
     footerNoticeHtml: cFooterNotice(`You're receiving this because you subscribed to updates from ${escapeHtml(params.company.name)}. ${cFooterLink(params.unsubscribeUrl, "Unsubscribe")}`),
     preheader: params.preheader ?? (summarizeForPreheader(safeContent) || undefined),

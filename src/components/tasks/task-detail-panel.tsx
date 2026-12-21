@@ -175,7 +175,7 @@ export function TaskDetailPanel({ task, agents }: { task: TaskDetail; agents: Ag
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Related to</Label>
             {relatedContact && relatedHref ? (
-              <Link href={relatedHref} className="text-sm font-medium text-primary hover:underline block">
+              <Link href={relatedHref} className="block w-fit max-w-full text-sm font-medium text-primary hover:underline">
                 {relatedContact.firstName} {relatedContact.lastName}
                 {task.lead?.departureAirport && task.lead?.arrivalAirport && (
                   <span className="text-muted-foreground font-normal"> · {task.lead.departureAirport.iata} → {task.lead.arrivalAirport.iata}</span>

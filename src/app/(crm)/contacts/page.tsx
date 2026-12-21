@@ -108,7 +108,7 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
                         </TableCell>
                       )}
                       <TableCell className="max-w-[200px]">
-                        <Link href={`/contacts/${c.id}`} className="block truncate font-medium hover:underline hover:text-primary" title={contactName}>
+                        <Link href={`/contacts/${c.id}`} className="block w-fit max-w-full truncate font-medium hover:underline hover:text-primary" title={contactName}>
                           {contactName}
                         </Link>
                       </TableCell>
@@ -166,9 +166,12 @@ export default async function ContactsPage({ searchParams }: { searchParams: Sea
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <Link href={`/contacts/${c.id}`} className="block break-words font-medium hover:underline hover:text-primary">
-                        {contactName}
-                      </Link>
+                      {/* Inline inside a block: only the words are clickable, also when a long name wraps. */}
+                      <div>
+                        <Link href={`/contacts/${c.id}`} className="break-words font-medium hover:underline hover:text-primary">
+                          {contactName}
+                        </Link>
+                      </div>
                       <p className="break-all text-xs text-muted-foreground">{c.primaryEmail ?? (c.primaryPhone ? formatPhoneInternational(c.primaryPhone) : "—")}</p>
                     </div>
                   </div>

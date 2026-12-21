@@ -105,7 +105,7 @@ describe.each([...CUSTOMER, ...INTERNAL])("the %s uses the shared itinerary comp
     const html = build().html;
     expect(html).toContain(`bgcolor="${CORPORATE.navy}"`);
     expect(html).toContain(`border-left:3px solid ${CORPORATE.accent}`);
-    expect(html).toContain("font-size:32px"); // the large airport code (was 36px before the 20 Dec 2026 compaction)
+    expect(html).toContain("font-size:24px"); // the airport code, the largest item of a leg (36px, then 32px; 24px since the 21 Dec 2026 type review)
     expect(html).toContain("ct-seg-row");
     expect(html).toContain("Flight duration");
     expect(html).toContain("border-top:1px dashed");
@@ -606,5 +606,63 @@ describe("sending the ordinary messages (mocked Gmail API, nothing is delivered)
     await sendViaGmail({ accountId: "acct-1", to: "c@example.test", subject, html, text: "the caller's own plain text" });
     const raw = Buffer.from(JSON.parse(fetchMock.mock.calls[0][1].body).raw, "base64url").toString("utf8");
     expect(raw).toContain("the caller's own plain text");
+  });
+});
+
+// 21 Dec 2026: every customer-facing e-mail links the company's Privacy Policy under the company line, in the HTML and in the plain-text part, once, and only for the company
+// that publishes one. The builders read the `company` fixture when called, so these set it to Business Flights Travel and put it back.
+describe("the Privacy Policy sentence", () => {
+  const POLICY = "https://www.businessflights.travel/privacy-policy";
+  const SENTENCE = "For more information about how we handle your personal information, please see our Privacy Policy";
+  const original = { name: company.name, website: company.website };
+  const asBusinessFlights = () => Object.assign(company, { name: "Business Flights Travel", website: "https://www.businessflights.travel" });
+  const restore = () => Object.assign(company, original);
+  const ALL: Array<[string, () => { html: string }]> = [...CUSTOMER.map(([name, build]): [string, () => { html: string }] => [name, build]), ["short manual e-mail", manualShort], ["long manual e-mail", manualLong], ["sequence e-mail", sequenceStep], ["marketing e-mail", marketingMail]];
+  const count = (s: string, needle: string) => s.split(needle).length - 1;
+
+  it.each(ALL)("is in the %s: one working link in the HTML, the sentence and the address once in the plain text", (_name, build) => {
+    asBusinessFlights();
+    try {
+      const html = build().html;
+      expect(count(html, `href="${POLICY}"`)).toBe(1);
+      expect(html).toContain(">Privacy Policy</a>");
+      const plain = htmlToPlainText(html).replace(/\s+/g, " ");
+      expect(plain).toContain(SENTENCE);
+      expect(count(plain, POLICY)).toBe(1);
+      // the existing footer facts and, where it belongs, the unsubscribe link are still there
+      expect(plain).toContain("Business Flights Travel");
+    } finally {
+      restore();
+    }
+  });
+
+  it("marketing and sequence e-mails keep their unsubscribe link beside it", () => {
+    asBusinessFlights();
+    try {
+      for (const build of [sequenceStep, marketingMail]) {
+        const html = build().html;
+        expect(html).toContain("Unsubscribe");
+        expect(html).toContain(`href="${POLICY}"`);
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  it.each(ALL)("is left out of the %s for a company with no policy of its own", (_name, build) => {
+    const html = build().html; // the fixture's own "Test Travel Co"
+    expect(html).not.toContain(POLICY);
+    expect(html).not.toContain(SENTENCE);
+  });
+
+  it("is not added twice when the message already links the policy", () => {
+    asBusinessFlights();
+    try {
+      const html = buildSequenceEmail({ subject: "s", bodyText: `Our policy is here: ${POLICY}`, agent, company }).html;
+      expect(count(html, `href="${POLICY}"`)).toBe(1);
+      expect(html).not.toContain(SENTENCE);
+    } finally {
+      restore();
+    }
   });
 });

@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { BackLink } from "@/components/crm/back-link";
 import { getTaskDetail } from "@/server/queries/tasks";
 import { listTaskEligibleAgents } from "@/server/queries/reference-data";
 import { getCurrentAccount } from "@/lib/dev-session";
@@ -18,9 +17,7 @@ export default async function TaskDetailPage({ params }: { params: Promise<{ id:
 
   return (
     <div className="max-w-3xl space-y-4">
-      <Link href="/tasks" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground max-md:min-h-10">
-        <ArrowLeft className="h-3.5 w-3.5" /> Back to Tasks
-      </Link>
+      <BackLink href="/tasks">Back to Tasks</BackLink>
       <TaskDetailPanel task={task} agents={agents} />
     </div>
   );

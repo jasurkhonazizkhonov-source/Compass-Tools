@@ -81,14 +81,20 @@ describe("other defects", () => {
   it("the dashboard task rows' icon-only link has an accessible name and a tap target larger than its 14 px icon", () => {
     const text = read("src/app/(crm)/dashboard/page.tsx");
     expect(text).toMatch(/aria-label=\{`Open the lead for task: \$\{t\.title\}`\}/);
-    expect(text).toMatch(/className="-m-2 inline-flex p-2"/);
+    // 21 Dec 2026 (owner's rule): the clickable area is the drawn frame - 32 px, 40 px on a phone - not invisible padding around the icon.
+    expect(text).toMatch(/className="inline-flex size-8 items-center justify-center rounded-md border [^"]*max-md:size-10"/);
+    expect(text).not.toMatch(/-m-2 inline-flex p-2/);
   });
 
   it("the search palette sits near the top on a phone (so results stay above the on-screen keyboard) and a third of the way down from sm up", () => {
     expect(read("src/components/ui/command.tsx")).toMatch(/"top-3 translate-y-0[^"]*sm:top-1\/3"/);
   });
 
-  it("the shared checkbox keeps its enlarged invisible hit area (row-selection checkboxes are 16 px)", () => {
-    expect(read("src/components/ui/checkbox.tsx")).toMatch(/after:absolute after:-inset-x-3 after:-inset-y-2/);
+  it("the shared checkbox and switch keep a larger hit area on touch screens only; with a mouse the clickable area is what is drawn", () => {
+    for (const file of ["src/components/ui/checkbox.tsx", "src/components/ui/switch.tsx"]) {
+      const text = read(file);
+      expect(text).toMatch(/pointer-coarse:after:absolute pointer-coarse:after:-inset-x-3 pointer-coarse:after:-inset-y-2/);
+      expect(text).not.toMatch(/(?<!pointer-coarse:)after:-inset/);
+    }
   });
 });

@@ -73,7 +73,7 @@ export function LeadStatusSelect({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={isPending}>
-        <button className="inline-flex items-center gap-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 max-md:min-h-10">
+        <button className="inline-flex items-center gap-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 max-md:min-h-10 max-md:rounded-md max-md:border max-md:border-input max-md:px-2">
           {isPending ? (
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Loader2 className="h-3 w-3 animate-spin" /> Updating...

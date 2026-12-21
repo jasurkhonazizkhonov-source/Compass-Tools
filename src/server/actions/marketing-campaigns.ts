@@ -16,6 +16,7 @@ import { requireIdArgs } from "@/server/action-args";
 import { checkAccountRateLimit, describeWait, RATE_LIMITS } from "@/server/security/rate-limit";
 import { claimManualRecipient, manualSendBlock, withManualBatchLease } from "@/server/marketing/manual-batch";
 import { marketableSubscriberWhere } from "@/lib/subscriber-opt-in";
+import { duplicateAddressSubscriberIds } from "@/server/marketing/duplicate-addresses";
 
 /** Admin or Marketing Agent — the two roles Part 11 grants Subscriptions
  * access to. Every action below re-asserts this independently of the page
@@ -165,7 +166,7 @@ export async function sendMarketingCampaign(campaignId: string) {
   }
 
   // A recipient skipped as unsubscribed or suppressed for THIS campaign is settled, like one already sent.
-  const stillNeedsAttempt = { ...marketableSubscriberWhere(admin.companyId), sends: { none: { campaignId, status: { in: ["SENT", "SKIPPED_UNSUBSCRIBED", "SKIPPED_SUPPRESSED"] satisfies Array<"SENT" | "SKIPPED_UNSUBSCRIBED" | "SKIPPED_SUPPRESSED"> } } } };
+  const stillNeedsAttempt = { ...marketableSubscriberWhere(admin.companyId), id: { notIn: await duplicateAddressSubscriberIds(admin.companyId) }, sends: { none: { campaignId, status: { in: ["SENT", "SKIPPED_UNSUBSCRIBED", "SKIPPED_SUPPRESSED"] satisfies Array<"SENT" | "SKIPPED_UNSUBSCRIBED" | "SKIPPED_SUPPRESSED"> } } } };
   const nothingSent = async (reason: { dailyLimitReached?: boolean; paceLimitReached?: boolean; busy?: boolean }) => ({
     sent: 0, failed: 0, skipped: 0, remaining: await prisma.subscriber.count({ where: stillNeedsAttempt }), done: false, dailyLimitReached: false, paceLimitReached: false, busy: false, ...reason,
   });

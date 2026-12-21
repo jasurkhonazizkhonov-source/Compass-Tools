@@ -82,15 +82,23 @@ async function main() {
     process.exit(1);
   }
 
-  const company = await prisma.company.create({
-    data: {
-      name: companyName,
-      website: website || null,
-      phone: phone || null,
-      brandColor: "#1c3a5e",
-      signatureTemplate: "Best regards,\n{{first_name}} {{last_name}}\n{{phone_number}}",
-    },
-  });
+  // One installation serves one company (a new release is the same company, never a new one). A freshly migrated database ALREADY holds one row, the `default-company`
+  // placeholder a migration inserts, so creating another here would leave two - and website leads go to the default one. Fill in that row instead.
+  const existingCompanies = await prisma.company.findMany({ select: { id: true }, take: 2 });
+  if (existingCompanies.length > 1) {
+    console.error("Refusing to run — this database already has more than one company. Ask which one is the real one before changing anything.");
+    process.exit(1);
+  }
+  const details = {
+    name: companyName,
+    website: website || null,
+    phone: phone || null,
+    brandColor: "#1c3a5e",
+    signatureTemplate: "Best regards,\n{{first_name}} {{last_name}}\n{{phone_number}}",
+  };
+  const company = existingCompanies[0]
+    ? await prisma.company.update({ where: { id: existingCompanies[0].id }, data: details })
+    : await prisma.company.create({ data: details });
 
   const admin = await prisma.account.create({
     data: {
@@ -103,7 +111,7 @@ async function main() {
     },
   });
 
-  console.log(`Created company "${company.name}" (id: ${company.id})`);
+  console.log(`${existingCompanies[0] ? "Set up" : "Created"} company "${company.name}" (id: ${company.id})`);
   console.log(`Created admin account "${admin.fullName}" <${admin.email}> (id: ${admin.id})`);
   console.log("This person can now sign in with Google using that exact email address.");
   console.log("After first login, configure logo/brand color/email signature via the /company page.");
