@@ -38,6 +38,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { buildContactEmailView } from "@/server/privacy/customer-email";
 import { maskEmailsInText } from "@/lib/customer-email-mask";
 import { LeadQuoteHistory } from "@/components/leads/lead-quote-history";
+import { PossibleDuplicateBanner } from "@/components/leads/possible-duplicate-banner";
+import { getLeadDuplicateLinks } from "@/server/queries/lead-duplicates";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +66,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
 
   // Metadata only (never file bytes or object keys); authorised by the same lead-visibility rule as this page.
   const attachments = await listLeadAttachments(lead.id, viewer);
+  const duplicateLinks = await getLeadDuplicateLinks(lead.id, lead.possibleDuplicateOfId, viewer);
 
   // Customer-email privacy: every address on this page (info card, composer, sequence recipients, timeline text, sequence table) derives from this one server-side decision.
   const emailView = await buildContactEmailView(viewer, lead.contact.id, lead.contact.emails, lead.contact.primaryEmail);
@@ -88,7 +91,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
     <div className="space-y-5">
       <div>
         <BackLink href="/leads" className="mb-2">Back to Leads</BackLink>
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <PossibleDuplicateBanner {...duplicateLinks} />
+        <div className={`flex flex-wrap items-start justify-between gap-3 ${duplicateLinks.original || duplicateLinks.originalNotVisible || duplicateLinks.repeats.length ? "mt-3" : ""}`}>
           <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
               {lead.contact.firstName} {lead.contact.lastName}

@@ -46,7 +46,7 @@ function sampleContext(): SequenceVariableContext {
 
 export type StepPreview = { ok: true; subject: string; html: string } | { ok: false; error: string };
 
-/** The whole email as the customer would receive it, filled with sample data (never a real customer's), including the signature and the unsubscribe footer. */
+/** The whole email as the customer would receive it, filled with sample data (never a real customer's), including the company footer with its unsubscribe link (a sequence step carries no personal signature). */
 export async function previewSequenceStepEmail(input: DraftInput): Promise<StepPreview> {
   const actor = await requireSequenceEditor();
   const draft = parseDraft(input);

@@ -40,7 +40,10 @@ describe("the overrides that make the advisories fixable are in place", () => {
   it("glob is raised only for the Cloudflare adapter, and ts-morph only for the shadcn CLI (scoped: nothing else is moved)", () => {
     expect(pkg.overrides?.["@opennextjs/cloudflare"]).toEqual({ glob: "14.0.6" });
     expect(pkg.overrides?.shadcn).toEqual({ "ts-morph": "28.0.0" });
-    expect(Object.keys(pkg.overrides ?? {}).sort()).toEqual(["@opennextjs/cloudflare", "effect", "shadcn", "terser"]);
+    expect(Object.keys(pkg.overrides ?? {}).sort()).toEqual(["@opennextjs/cloudflare", "effect", "mysql2", "shadcn", "terser"]);
+  });
+  it("mysql2 is pinned to a patched 3.x release (the Prisma command-line tool pins an exact old one; the app never connects to MySQL, but the audit must stay clean, and the only other fix is a major Prisma upgrade)", () => {
+    expect(pkg.overrides?.mysql2).toBe("3.27.0");
   });
   it("terser is pinned to a patched 5.x release (the Cloudflare adapter's minifier pins an exact old one, so only an override reaches the fix; same major, patch-level newer)", () => {
     expect(pkg.overrides?.terser).toBe("5.51.4");
@@ -48,6 +51,16 @@ describe("the overrides that make the advisories fixable are in place", () => {
 });
 
 describe("the lockfile resolves no copy inside a vulnerable range", () => {
+  it("mysql2: no copy up to and including 3.24.6 (GHSA-f763-mv98-7rv9)", () => {
+    const copies = copiesOf("mysql2").filter((c) => c.path.endsWith("node_modules/mysql2"));
+    expect(copies.length).toBeGreaterThan(0);
+    for (const c of copies) expect(inRange(c.version, [0, 0, 0], null, [3, 24, 7]), `${c.path}@${c.version}`).toBe(false);
+  });
+  it("sanitize-html (it cleans campaign HTML): no copy below 2.18.2 (GHSA-8g6g-w2rq)", () => {
+    const copies = copiesOf("sanitize-html").filter((c) => c.path.endsWith("node_modules/sanitize-html"));
+    expect(copies.length).toBeGreaterThan(0);
+    for (const c of copies) expect(inRange(c.version, [0, 0, 0], null, [2, 18, 2]), `${c.path}@${c.version}`).toBe(false);
+  });
   it("terser: no copy from 5.0.0 up to (not including) 5.51.3", () => {
     const copies = copiesOf("terser").filter((c) => !c.path.includes("@node-minify/terser/node_modules/@") && c.path.endsWith("node_modules/terser"));
     expect(copies.length).toBeGreaterThan(0);

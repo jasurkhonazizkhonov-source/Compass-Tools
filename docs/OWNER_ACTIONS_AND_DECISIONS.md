@@ -216,8 +216,8 @@ On 19 Dec 2026 the approved **Concept C (Enterprise Confidence)** design was app
 **Decisions for you** (nothing was changed here):
 
 1. **Who gets the sale.** It goes to the agent recorded on the quote when it first reached the customer: the agent who made the quote, or the lead's owner if the lead was reassigned before that first send. It is **not** re-assigned when the lead changes hands later. If an Administrator or Manager makes a quote for an agent's lead, the sale is credited to the Administrator or Manager. Should it go to the lead's owner instead? Changing this would also change commissions already shown.
-2. **Formal (customer-signed) cancellation** keeps the original profit on the board; the commissions page labels it "Cancellation". Setting a booking to **Canceled** by hand removes it. Should a formal cancellation reverse the profit, reverse part of it, or stay as it is?
-3. **Exchange bookings:** "Ticket Nett Cost" on the exchange booking must be the *extra* cost of the exchange, not the price of the whole new ticket, or its profit is wrong. Confirm that staff enter it that way.
+2. **Formal (customer-signed) cancellation** keeps the original profit on the board; the commissions page labels it "Cancellation". Since 24 Dec a ticketed or confirmed booking can no longer be set to Canceled by editing it (see section 23); an un-ticketed one still can. Should a formal cancellation reverse the profit, reverse part of it, or stay as it is?
+3. **Exchange bookings:** "Ticket Nett Cost" on the exchange booking must be the *extra* cost of the exchange, not the price of the whole new ticket, or its profit is wrong. Confirm that staff enter it that way. Since 24 Dec the exchange booking's form says so next to the field (section 23); the CRM cannot check it, and no existing booking was recalculated.
 
 Fixed: a quote's first send that failed still recorded the sender, so after a reassignment the wrong agent could be credited. Changing the cost of an already confirmed sale now writes the old and new profit to the audit log (`BOOKING_PROFIT_CHANGED`).
 
@@ -232,3 +232,28 @@ Fixed: a quote's first send that failed still recorded the sender, so after a re
 ### One company per installation (finding A-01)
 
 A new release is the same company, not a new one. Upgrades create no company. The one accidental route found was `prisma/bootstrap-company.ts` adding a second company to a fresh database (which already has the placeholder row); it now fills that row in. The wider decision (A-01: platform-wide pages behind a company-level role) is still yours.
+
+## 23. Duplicate flight requests, exchange cost, cancellation, marketing footer (24 Dec 2026)
+
+### Before you deploy this release (nothing here has been run on the server)
+
+1. **A new secret:** `LEAD_IDENTITY_KEY` in the VPS `.env` (`openssl rand -base64 32`; compose.yaml already forwards it). It is the key of the fingerprint that recognises a repeated flight request. **Without it the release still works, but duplicate detection is OFF** and System Health shows a warning. Recreate the app container after setting it (`docker compose up -d app`; a plain restart does not re-read `.env`). Keep it out of Git; changing it later only affects the 30-minute comparison window.
+2. **One additive migration:** `20261224000100_lead_possible_duplicate` (two nullable columns on `Lead`, a self-reference, two indexes). `deploy/deploy.sh` stops while migrations are pending, as always. Nothing is backfilled or rewritten. Rollback: the previous release simply ignores the columns.
+3. **Company record:** the marketing footer prints the company's phone and website from Settings > Company. Check that it says `+1 (415) 570-9267` and `https://www.businessflights.travel`. The street address (350 Sansome St, San Francisco, CA 94104, United States), the Privacy Policy (`/privacy-policy`) and Terms (`/terms-of-service`) links are built in for Business Flights Travel and were read from the website; another company gets none of them rather than a guess.
+
+### What changed
+
+* **Possible duplicates.** A flight request that repeats an earlier one's trip, passengers and contact details less than 30 minutes after it (notes, budget, airline and flexibility may differ) is saved as its own lead marked "Possible duplicate", linked to the original, and is not handed to another agent: it follows the original's agent. Details: `docs/WEBSITE_LEAD_API.md`, "Possible duplicates". Older leads are never matched.
+* **Exchange bookings:** the form now says, beside Ticket Nett Cost, to enter only the additional cost of the exchange. Historical bookings were not touched, and from this checkout I **cannot** tell whether staff have so far entered the additional cost or the full ticket. A read-only check you can ask your developer to run on the production database: list every booking on an exchange quote (`Quote.originalQuoteId` set) with its `fareAmount`, `profitAmount` and the original booking's `fareAmount`; a negative profit, or a cost close to the original's, points to a full ticket price.
+* **Cancellation:** a ticketed or confirmed booking cannot be set to Canceled by editing it, from the page or by a hand-made call; the message points to Request Cancellation on its quote. Moving it back (for example fixing a premature "Confirmed") is still allowed and recorded. What a formal cancellation does to profit is unchanged and is still your decision (section 22, point 2).
+* **Marketing e-mail footer** (automated sequence steps and newsletter campaigns): company name, address, website and phone, Privacy Policy and Terms of Use links, why the person received it with its own unsubscribe link, and "Fares vary by route, travel dates, and availability." No personal signature, name or direct line. A campaign's reason reads "because you subscribed to updates from…" instead of "following your travel enquiry…", because campaign readers subscribed and did not all make an enquiry; a sequence keeps your wording. A one-to-one message from an agent is unchanged (signature, no unsubscribe line). The legal pages are linked as "Terms of Use" as you asked; the page itself is titled "Terms of Service".
+* **Administrator consent** (Subscriptions > Add subscribers) is now also written to the audit log, counts only.
+* **Accessibility:** form labels on the quote and exchange builders, contrast of two small labels, a visible focus ring on tab panels and on the e-mail preview frames.
+
+### Decisions still yours (nothing was decided for you)
+
+1. Credit a sale to the quote's sender (today) or to the current lead owner (changes commissions).
+2. Whether a formal cancellation reverses profit.
+3. Whether existing exchange bookings hold the additional cost or the full ticket (the check above).
+4. Double opt-in, so an unsubscribed person can come back on their own; until then they cannot, and staff-typed addresses stay out of marketing until an Administrator attests them.
+5. Whether a staff member should be able to reactivate an unsubscribed address with the person's recorded consent. There is no such action today.

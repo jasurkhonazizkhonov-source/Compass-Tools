@@ -22,8 +22,9 @@ const { prismaContactFindUnique } = vi.hoisted(() => ({
   prismaContactFindUnique: vi.fn(async () => ({ ownerId: null as string | null })),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+// Lead intake runs in ONE transaction (identity locks, duplicate look-up, contact, lead): the fake hands the same object to the callback as the transaction client.
+vi.mock("@/lib/prisma", () => {
+  const prisma: Record<string, unknown> = {
     company: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => companies.get(where.id) ?? null),
     },
@@ -36,9 +37,14 @@ vi.mock("@/lib/prisma", () => ({
         leads.push(lead);
         return { id: lead.id };
       }),
+      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => null),
     },
-  },
-}));
+    $executeRaw: vi.fn(async () => 0),
+  };
+  prisma.$transaction = async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma);
+  return { prisma };
+});
 
 vi.mock("@/server/contact-resolution", () => ({
   resolveContactForNewLead: vi.fn(async () => ({ contactId: "contact-1", isNewContact: true })),
@@ -177,7 +183,8 @@ describe("POST /api/public/lead-capture — phone/email validation (Pass 6)", ()
       expect.anything(),
       "spaced@example.com",
       expect.anything(),
-      expect.anything()
+      expect.anything(),
+      expect.anything() // the transaction the look-up and the insert share
     );
   });
 

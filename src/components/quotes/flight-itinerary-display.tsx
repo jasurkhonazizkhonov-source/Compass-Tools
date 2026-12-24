@@ -172,7 +172,7 @@ function FlightSegmentCard({ segment, customerFacing, cancellationState, isNonst
           <div className="flex-1 sm:hidden h-px bg-border" />
           {duration && (
             <span className="text-[11px] font-medium text-muted-foreground whitespace-nowrap text-center">
-              <span className="block text-muted-foreground/70">Flight duration</span>
+              <span className="block text-muted-foreground">Flight duration</span>
               {duration}
             </span>
           )}

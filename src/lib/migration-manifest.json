@@ -89,6 +89,7 @@
     "20261129000200_payment_charge_idempotency",
     "20261129000300_quote_link_expiry",
     "20261129000400_lead_submission_revisions",
-    "20261218000100_subscriber_consent_evidence"
+    "20261218000100_subscriber_consent_evidence",
+    "20261224000100_lead_possible_duplicate"
   ]
 }

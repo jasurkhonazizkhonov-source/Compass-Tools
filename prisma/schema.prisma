@@ -482,6 +482,15 @@ model Lead {
   // Every version of a website flight request the customer sent (src/server/website-lead-update.ts).
   submissionRevisions LeadSubmissionRevision[]
 
+  // Possible-duplicate detection for website flight requests (src/server/lead-identity.ts, lead-intake.ts). coreRequestHash is a versioned HMAC-SHA-256 of the request's core
+  // identity (company, trip, legs, cabin, passengers, name, e-mail, phone) - never the identity itself. NULL on every older lead and whenever LEAD_IDENTITY_KEY is not set.
+  // possibleDuplicateOfId points at the ORIGINAL lead (one that was not itself marked) created less than 30 minutes earlier with the same identity. SetNull: deleting the
+  // original never deletes or hides the duplicate, it just stops being marked.
+  coreRequestHash       String?
+  possibleDuplicateOfId String?
+  possibleDuplicateOf   Lead?   @relation("LeadPossibleDuplicate", fields: [possibleDuplicateOfId], references: [id], onDelete: SetNull)
+  possibleDuplicates    Lead[]  @relation("LeadPossibleDuplicate")
+
   departureDate  DateTime?
   returnDate     DateTime?
   tripType       TripType   @default(ROUND_TRIP)
@@ -557,6 +566,8 @@ model Lead {
   @@index([updatedAt])
   @@index([referredByContactId])
   @@index([source, assignedAgentId, queueDistributedAt])
+  @@index([coreRequestHash, createdAt])
+  @@index([possibleDuplicateOfId])
   @@index([offeredToId])
 }
 

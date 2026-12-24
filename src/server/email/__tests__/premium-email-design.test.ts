@@ -57,7 +57,7 @@ describe("marketing email — branded editorial layout", () => {
     const { html } = marketing();
     expect(html).toContain(`href="${UNSUB}"`);
     expect(html).toContain("Unsubscribe");
-    expect(html).toContain("You're receiving this because you subscribed to updates from Meridian Air Charter.");
+    expect(html).toContain("You are receiving this message because you subscribed to updates from Meridian Air Charter.");
     expect(html).toContain("meridian.example.com");
     expect(html).toContain("+1 555 010 0100");
     expect(html).not.toMatch(/registered in|company number|VAT/i);

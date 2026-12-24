@@ -193,6 +193,7 @@ export function CampaignBuilder({ initial }: { initial: BuilderInitial }) {
         <CardContent className="overflow-x-auto">
           <iframe
             title="Campaign preview"
+            tabIndex={-1}
             data-testid="builder-preview"
             sandbox=""
             srcDoc={`<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">${previewHtml}`}

@@ -19,7 +19,13 @@ export async function resolveContactForNewLead(
   phone: string,
   email: string | undefined,
   newContactFields: { firstName: string; middleName?: string; lastName: string },
-  companyId: string
+  companyId: string,
+  /**
+   * The caller's own transaction. When given, the lookup and the create run INSIDE it (no nested transaction, no retry loop): the caller is then responsible for
+   * serialising concurrent requests for the same customer (website lead intake holds advisory locks on the phone and e-mail first), and the new contact is only
+   * committed together with whatever else the caller writes.
+   */
+  tx?: Prisma.TransactionClient
 ): Promise<{ contactId: string; isNewContact: boolean }> {
   // A brand-new Contact is always stored with its normalized (E.164) phone
   // — attempts the unambiguous Excel-mangled-NANP recovery (Part 10; e.g.
@@ -39,34 +45,34 @@ export async function resolveContactForNewLead(
   // Never changes casing — only insensitive matching does that, at query
   // time, not at rest.
   const trimmedEmail = email?.trim() || undefined;
+  const resolve = async (db: Prisma.TransactionClient) => {
+    const orConditions = duplicateContactWhere(phone, trimmedEmail);
+    // Scoped to the caller's own company — a phone/email match
+    // against another company's Contact must never be treated as the
+    // same customer (data isolation, not just a UX nicety).
+    const existing = orConditions.length > 0 ? await db.contact.findFirst({ where: { companyId, OR: orConditions } }) : null;
+    if (existing) return { contactId: existing.id, isNewContact: false };
+
+    const contact = await db.contact.create({
+      data: {
+        firstName: newContactFields.firstName,
+        middleName: newContactFields.middleName || undefined,
+        lastName: newContactFields.lastName,
+        primaryPhone: storedPhone,
+        primaryEmail: trimmedEmail,
+        companyId,
+        phones: { create: [{ number: storedPhone, type: "MOBILE", isPrimary: true }] },
+        emails: trimmedEmail ? { create: [{ email: trimmedEmail, type: "PERSONAL", isPrimary: true }] } : undefined,
+      },
+    });
+    return { contactId: contact.id, isNewContact: true };
+  };
+  if (tx) return resolve(tx);
+
   const MAX_ATTEMPTS = 3;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      return await prisma.$transaction(
-        async (tx) => {
-          const orConditions = duplicateContactWhere(phone, trimmedEmail);
-          // Scoped to the caller's own company — a phone/email match
-          // against another company's Contact must never be treated as the
-          // same customer (data isolation, not just a UX nicety).
-          const existing = orConditions.length > 0 ? await tx.contact.findFirst({ where: { companyId, OR: orConditions } }) : null;
-          if (existing) return { contactId: existing.id, isNewContact: false };
-
-          const contact = await tx.contact.create({
-            data: {
-              firstName: newContactFields.firstName,
-              middleName: newContactFields.middleName || undefined,
-              lastName: newContactFields.lastName,
-              primaryPhone: storedPhone,
-              primaryEmail: trimmedEmail,
-              companyId,
-              phones: { create: [{ number: storedPhone, type: "MOBILE", isPrimary: true }] },
-              emails: trimmedEmail ? { create: [{ email: trimmedEmail, type: "PERSONAL", isPrimary: true }] } : undefined,
-            },
-          });
-          return { contactId: contact.id, isNewContact: true };
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
-      );
+      return await prisma.$transaction(resolve, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (err) {
       if (isSerializationConflict(err) && attempt < MAX_ATTEMPTS) continue;
       throw err;

@@ -335,7 +335,7 @@ export function FlightSegmentEditor({
           {isOverridden ? (
             <span className="text-warning-foreground font-medium">(manually set)</span>
           ) : (
-            <span className="text-muted-foreground/70">(calculated)</span>
+            <span className="text-muted-foreground">(calculated)</span>
           )}
         </span>
         <div className="flex items-center gap-1.5">

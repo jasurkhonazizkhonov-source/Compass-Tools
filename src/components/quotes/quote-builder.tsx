@@ -404,7 +404,7 @@ export function QuoteBuilder({
             <CardTitle className="text-sm font-medium">Terms & Conditions</CardTitle>
           </CardHeader>
           <CardContent>
-            <Textarea value={terms} onChange={(e) => setTerms(e.target.value)} rows={3} />
+            <Textarea aria-label="Terms and conditions" value={terms} onChange={(e) => setTerms(e.target.value)} rows={3} />
           </CardContent>
         </Card>
 
@@ -444,16 +444,16 @@ export function QuoteBuilder({
           <CardContent className="space-y-4">
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1">
-                <Label className="text-xs">Adults</Label>
-                <Input type="number" min={1} value={adults} onChange={(e) => setAdults(Number(e.target.value))} className="h-8" />
+                <Label htmlFor="passengers-adults" className="text-xs">Adults</Label>
+                <Input id="passengers-adults" type="number" min={1} value={adults} onChange={(e) => setAdults(Number(e.target.value))} className="h-8" />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Children</Label>
-                <Input type="number" min={0} value={children} onChange={(e) => setChildren(Number(e.target.value))} className="h-8" />
+                <Label htmlFor="passengers-children" className="text-xs">Children</Label>
+                <Input id="passengers-children" type="number" min={0} value={children} onChange={(e) => setChildren(Number(e.target.value))} className="h-8" />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Infants</Label>
-                <Input type="number" min={0} value={infants} onChange={(e) => setInfants(Number(e.target.value))} className="h-8" />
+                <Label htmlFor="passengers-infants" className="text-xs">Infants</Label>
+                <Input id="passengers-infants" type="number" min={0} value={infants} onChange={(e) => setInfants(Number(e.target.value))} className="h-8" />
               </div>
             </div>
 

@@ -27,7 +27,7 @@ function CampaignPreviewFrame({ html, empty }: { html: string | null; empty: boo
   const body = html === null ? '<p style="color:#6b7280">Loading preview…</p>' : empty || !html.trim() ? '<p style="color:#6b7280">Nothing to preview yet.</p>' : html;
   const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><base target="_blank"><style>body{margin:16px;font:14px/1.6 system-ui,sans-serif;color:#111827;word-wrap:break-word}img{max-width:100%;height:auto}table{max-width:100%}</style></head><body>${body}</body></html>`;
   // sandbox="" = every restriction on: no scripts, no same-origin access to the CRM, no forms, no popups, no top-level navigation.
-  return <iframe title="Campaign preview" sandbox="" referrerPolicy="no-referrer" srcDoc={doc} className="w-full min-h-[320px] h-[480px] rounded-md border bg-white" />;
+  return <iframe title="Campaign preview" tabIndex={-1} sandbox="" referrerPolicy="no-referrer" srcDoc={doc} className="w-full min-h-[320px] h-[480px] rounded-md border bg-white" />;
 }
 
 export function CampaignForm({

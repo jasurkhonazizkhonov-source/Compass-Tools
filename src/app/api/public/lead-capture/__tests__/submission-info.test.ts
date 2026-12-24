@@ -7,8 +7,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 let leads: Array<Record<string, unknown>>;
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma: Record<string, unknown> = {
     company: { findUnique: vi.fn(async () => ({ id: "company-1" })) },
     contact: { findUnique: vi.fn(async () => ({ ownerId: null })) },
     lead: {
@@ -16,9 +16,14 @@ vi.mock("@/lib/prisma", () => ({
         leads.push(data);
         return { id: `lead-${leads.length}` };
       }),
+      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => null),
     },
-  },
-}));
+    $executeRaw: vi.fn(async () => 0),
+  };
+  prisma.$transaction = async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma); // intake runs in one transaction; the fake passes itself as the transaction client
+  return { prisma };
+});
 vi.mock("@/server/contact-resolution", () => ({ resolveContactForNewLead: vi.fn(async () => ({ contactId: "contact-1", isNewContact: true })) }));
 vi.mock("@/server/actions/lead-queue", () => ({ distributeNewWebsiteLead: vi.fn(async () => ({ ok: true })) }));
 vi.mock("@/server/activity-log", () => ({ logActivity: vi.fn(async () => {}) }));

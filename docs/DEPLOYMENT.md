@@ -391,6 +391,8 @@ messages stopping nothing, role / ownership / company boundaries) plus the exist
 * HTML is cleaned **on the server** (the campaign allow-list) when saved and again when sent; customer values are escaped before cleaning; styles are written inline and the button is a table so email clients render it; the unsubscribe footer is always added around the step. Images must be public https addresses (a picture on someone's computer or inside the CRM cannot be shown to recipients). Reordering is refused while anyone is part-way through (their position is a step number).
 * **Not verified:** rendering in Gmail, Outlook, Apple Mail and mobile apps. Send yourself a test of each important template before using it widely.
 
+> **Release of 24 Dec 2026 (prerequisites):** add `LEAD_IDENTITY_KEY` (`openssl rand -base64 32`) to `.env` before deploying, or possible-duplicate detection stays off; one additive migration (`20261224000100_lead_possible_duplicate`) is pending. See `docs/OWNER_ACTIONS_AND_DECISIONS.md` section 23.
+
 ## 3. Run database migrations
 
 ```bash

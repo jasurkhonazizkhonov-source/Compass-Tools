@@ -21,6 +21,7 @@ import { safeActionMessage } from "@/lib/safe-action-message";
 import { AirlineConfirmationDialog } from "@/components/bookings/airline-confirmation-dialog";
 import { computeTotalSellingPriceUsd, computeBookingProfitUsd, formatMoney } from "@/lib/currency";
 import type { BookingStatus, QuoteStatus } from "@/generated/prisma/client";
+import { EXCHANGE_COST_LABEL, exchangeCostHelp } from "@/lib/exchange-cost-guidance";
 import { AirlineSearchField } from "@/components/crm/airline-search";
 import type { AirlineOption } from "@/server/queries/reference-data";
 
@@ -82,6 +83,7 @@ export function BookingTicketingForm({
   quoteCancellationStatus,
   canEdit,
   hasSentConfirmationBefore,
+  isExchange = false,
 }: {
   bookingId: string;
   pnr: string | null;
@@ -120,6 +122,8 @@ export function BookingTicketingForm({
    * Promise.all-safe race guard), while a later, deliberate resend uses a
    * separate, non-blocking action. */
   hasSentConfirmationBefore: boolean;
+  /** This booking is on an EXCHANGE quote: its Ticket Nett Cost is the additional cost of the exchange only (src/lib/exchange-cost-guidance.ts). */
+  isExchange?: boolean;
 }) {
   const [pnrValue, setPnrValue] = useState(pnr ?? "");
   const [confirmations, setConfirmations] = useState<ConfirmationRow[]>(() => toEditableRows(airlineConfirmations));
@@ -342,7 +346,8 @@ export function BookingTicketingForm({
             )}
           </div>
           <ReadOnlyField label="Ticket Status" value={STATUSES.find((s) => s.value === saved.status)?.label ?? saved.status} />
-          <ReadOnlyField label="Ticket Nett Cost" value={saved.fare ? `$${saved.fare}` : "—"} />
+          <ReadOnlyField label={isExchange ? EXCHANGE_COST_LABEL : "Ticket Nett Cost"} value={saved.fare ? `$${saved.fare}` : "—"} />
+          {isExchange && <p className="col-span-2 text-xs text-muted-foreground" data-testid="exchange-cost-help">{exchangeCostHelp(totalSellingPrice)}</p>}
           <ReadOnlyField label="Taxes" value={saved.tax ? `$${saved.tax}` : "—"} />
           <ReadOnlyField label="Issuing Fee" value={saved.issuingFee ? `$${saved.issuingFee}` : "—"} />
           <ReadOnlyField
@@ -471,9 +476,10 @@ export function BookingTicketingForm({
 
       <div className="grid grid-cols-2 gap-3 pt-2 border-t">
         <div className="space-y-1.5">
-          <Label className="text-xs">Ticket Nett Cost <span className="text-muted-foreground font-normal">(actual cost paid — required to confirm)</span></Label>
-          <Input aria-label="Ticket nett cost" type="number" value={fare} onChange={(e) => setFare(e.target.value)} className="h-8" />
+          <Label className="text-xs">{isExchange ? EXCHANGE_COST_LABEL : "Ticket Nett Cost"} <span className="text-muted-foreground font-normal">(actual cost paid — required to confirm)</span></Label>
+          <Input aria-label={isExchange ? "Ticket nett cost (exchange: additional cost only)" : "Ticket nett cost"} aria-describedby={isExchange ? "exchange-cost-help" : undefined} type="number" value={fare} onChange={(e) => setFare(e.target.value)} className="h-8" />
         </div>
+        {isExchange && <p id="exchange-cost-help" className="col-span-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950" data-testid="exchange-cost-help">{exchangeCostHelp(totalSellingPrice)}</p>}
         <div className="space-y-1.5">
           <Label className="text-xs">Taxes</Label>
           <Input aria-label="Taxes" type="number" value={tax} onChange={(e) => setTax(e.target.value)} className="h-8" />

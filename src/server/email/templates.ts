@@ -35,8 +35,6 @@ import {
   cBadge,
   cBox,
   cButton,
-  cFooterLink,
-  cFooterNotice,
   cHeadline,
   cGreeting,
   cKicker,
@@ -1089,18 +1087,17 @@ export function buildSequenceEmail(params: {
     .map((para) => `<p style="margin:0 0 18px; font-size:15px; color:${EMAIL_TOKENS.bodyText}; line-height:1.75;">${linkify(escapeHtml(para), params.company.brandColor).replace(/\n/g, "<br/>")}</p>`)
     .join("");
 
-  // A sequence step is automated correspondence: the same page plus the notice and one-click unsubscribe an unattended send must carry (a one-to-one message has neither).
-  const footerNoticeHtml =
-    variant === "sequence" && params.unsubscribeUrl
-      ? cFooterNotice(`You are receiving this message following your travel enquiry with ${escapeHtml(params.company.name)}. Don't want these updates? ${cFooterLink(params.unsubscribeUrl, "Unsubscribe")}`)
-      : undefined;
+  // A sequence step is automated MARKETING correspondence: it ends with the company footer (address, website, phone, Privacy Policy, Terms of Use, why it was sent and a working
+  // unsubscribe link, the fares disclaimer) and carries NO personal signature. A one-to-one message (Lead/Contact composer, Get in Touch reply) is a person writing to a person: it
+  // keeps the agent's signature and has no unsubscribe line.
+  const marketing = variant === "sequence" && params.unsubscribeUrl ? { audience: "enquiry" as const, unsubscribeUrl: params.unsubscribeUrl } : undefined;
 
   const html = renderCorporateEmail({
     company: params.company,
     bodyHtml: paragraphs,
     prose: { fontSize: 15, lineHeight: "1.75" },
-    signatureHtml: corporateSignature(params.company, params.agent),
-    footerNoticeHtml,
+    signatureHtml: marketing ? undefined : corporateSignature(params.company, params.agent),
+    marketingFooter: marketing,
     extraHead: PREMIUM_STYLE,
   });
   return { subject: params.subject, html };
@@ -1865,8 +1862,8 @@ export function buildMarketingCampaignEmail(params: {
     company: params.company,
     bodyHtml: `${cHeadline(escapeHtml(headline))}${promoteLoneLinksToButtons(safeContent, params.company.brandColor)}`,
     prose: { fontSize: 15, lineHeight: "1.7" },
-    // a campaign has no sending agent, so no signature section; the company and the unsubscribe notice are in the footer
-    footerNoticeHtml: cFooterNotice(`You're receiving this because you subscribed to updates from ${escapeHtml(params.company.name)}. ${cFooterLink(params.unsubscribeUrl, "Unsubscribe")}`),
+    // a campaign has no sending agent, so no signature section; the company-only marketing footer carries the unsubscribe link
+    marketingFooter: { audience: "subscriber", unsubscribeUrl: params.unsubscribeUrl },
     preheader: params.preheader ?? (summarizeForPreheader(safeContent) || undefined),
     extraHead: PREMIUM_STYLE,
   });

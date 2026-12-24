@@ -13,6 +13,8 @@ import { LeadFilters } from "@/components/leads/lead-filters";
 import { NewLeadDialog } from "@/components/leads/new-lead-dialog";
 import { LeadStatusSelect } from "@/components/leads/lead-status-select";
 import { LeadRowActions } from "@/components/leads/lead-row-actions";
+import { DuplicateMark } from "@/components/leads/duplicate-mark";
+import { visibleOriginalIds } from "@/server/queries/lead-duplicates";
 import { StatusBadge } from "@/components/crm/status-badge";
 import { EmptyState } from "@/components/crm/empty-state";
 import { PRIORITY_META } from "@/lib/status-meta";
@@ -66,6 +68,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
     canBulkEnroll && viewer ? getApplicableSequences(viewer) : Promise.resolve([]),
   ]);
   redirectToValidPageIfNeeded(sp, "/leads", page, pageCount);
+  // The originals of this page's possible duplicates that the viewer may open (the mark is shown to everyone; the link only where it leads somewhere).
+  const openableOriginals = await visibleOriginalIds(leads.flatMap((lead) => (lead.possibleDuplicateOfId ? [lead.possibleDuplicateOfId] : [])), viewer);
 
   return (
     <div className="space-y-4">
@@ -130,6 +134,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                         <Link href={`/leads/${lead.id}`} className="block w-fit max-w-full truncate font-medium hover:underline hover:text-primary" title={customerName}>
                           {customerName}
                         </Link>
+                        <DuplicateMark originalId={lead.possibleDuplicateOfId} openable={openableOriginals} />
                         <p className="truncate text-xs text-muted-foreground">
                           {lead.contact.primaryEmail || (lead.contact.primaryPhone ? formatPhoneInternational(lead.contact.primaryPhone) : null)}
                         </p>
@@ -196,6 +201,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
                           {customerName}
                         </Link>
                       </div>
+                      <DuplicateMark originalId={lead.possibleDuplicateOfId} openable={openableOriginals} />
                       <p className="break-all text-xs text-muted-foreground">
                         {lead.contact.primaryEmail || (lead.contact.primaryPhone ? formatPhoneInternational(lead.contact.primaryPhone) : null)}
                       </p>

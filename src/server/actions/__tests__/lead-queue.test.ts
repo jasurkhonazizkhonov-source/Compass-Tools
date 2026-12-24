@@ -24,6 +24,8 @@ type FakeLead = {
   offeredToId: string | null;
   offeredAt: Date | null;
   offerExpiresAt: Date | null;
+  /** Set on a lead marked as a possible duplicate of an earlier one (never offered on its own). None of these fakes is marked. */
+  possibleDuplicateOfId?: string | null;
   // Pass 22 fix regression coverage — companyId is resolved through the
   // lead's own Contact in production (Lead has no direct companyId
   // column); the fake simplifies this to a direct field for test
@@ -288,7 +290,7 @@ function seedWebsiteLead(id: string, createdAt: Date = new Date(2026, 0, 1, 0, 0
   // overwritten" case via `contactOverrides`.
   const contactId = `contact-for-${id}`;
   contacts.set(contactId, { id: contactId, ownerId: null, ...contactOverrides });
-  leads.set(id, { id, assignedAgentId: null, source: "WEBSITE", status: "ATTEMPTING_TO_CONTACT", queueDistributedAt: null, createdAt, offeredToId: null, offeredAt: null, offerExpiresAt: null, contactId });
+  leads.set(id, { id, assignedAgentId: null, source: "WEBSITE", status: "ATTEMPTING_TO_CONTACT", queueDistributedAt: null, createdAt, offeredToId: null, offeredAt: null, offerExpiresAt: null, possibleDuplicateOfId: null, contactId });
 }
 
 // Distributes (offers) a lead and immediately accepts it as whoever it was
@@ -1018,8 +1020,8 @@ describe("Pass 30 — acceptLeadOffer assigns Contact ownership for a first-time
     // seedWebsiteLead's own auto-seed would give them different contacts,
     // so wire this one up by hand to share "shared-contact".
     contacts.set("shared-contact", { id: "shared-contact", ownerId: null });
-    leads.set("lead-1", { id: "lead-1", assignedAgentId: null, source: "WEBSITE", status: "ATTEMPTING_TO_CONTACT", queueDistributedAt: null, createdAt: new Date(2026, 0, 1, 0, 0, nextId++), offeredToId: null, offeredAt: null, offerExpiresAt: null, contactId: "shared-contact" });
-    leads.set("lead-2", { id: "lead-2", assignedAgentId: null, source: "WEBSITE", status: "ATTEMPTING_TO_CONTACT", queueDistributedAt: null, createdAt: new Date(2026, 0, 1, 0, 0, nextId++), offeredToId: null, offeredAt: null, offerExpiresAt: null, contactId: "shared-contact" });
+    leads.set("lead-1", { id: "lead-1", assignedAgentId: null, source: "WEBSITE", status: "ATTEMPTING_TO_CONTACT", queueDistributedAt: null, createdAt: new Date(2026, 0, 1, 0, 0, nextId++), offeredToId: null, offeredAt: null, offerExpiresAt: null, possibleDuplicateOfId: null, contactId: "shared-contact" });
+    leads.set("lead-2", { id: "lead-2", assignedAgentId: null, source: "WEBSITE", status: "ATTEMPTING_TO_CONTACT", queueDistributedAt: null, createdAt: new Date(2026, 0, 1, 0, 0, nextId++), offeredToId: null, offeredAt: null, offerExpiresAt: null, possibleDuplicateOfId: null, contactId: "shared-contact" });
 
     const { distributeNewWebsiteLead, acceptLeadOffer } = await import("../lead-queue");
     // Offer lead-1 to Sarah (next up) and accept it first.

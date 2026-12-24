@@ -287,6 +287,7 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
                 serviceFeeAmount={booking.serviceFeeAmount ? Number(booking.serviceFeeAmount) : null}
                 bookingNotes={booking.internalNotes}
                 quoteCancellationStatus={booking.quote.status}
+                isExchange={booking.quote.originalQuoteId != null}
                 canEdit={canEnterTicketingInfo(currentAccount?.role)}
                 quotePassengerPricing={{
                   adults: booking.quote.adults,

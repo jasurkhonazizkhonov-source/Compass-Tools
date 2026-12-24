@@ -463,15 +463,20 @@ describe("what each ordinary message keeps", () => {
     expect(html).not.toContain("mailto:");
   });
 
-  it("sequence e-mail: the editor's HTML inside the message area, the signature, and the notice with the working one-click unsubscribe in the footer", () => {
+  it("sequence e-mail: the editor's HTML inside the message area, NO personal signature, and the company footer with the working one-click unsubscribe", () => {
     const html = sequenceStep().html;
     const t = text(html);
-    for (const needle of ["Three things to check", "Hi Alexandra,", "Passport valid for six months", "Review my itinerary (https://www.example.test/itinerary)", "Best regards, Tom Agent"]) expect(t).toContain(needle);
+    for (const needle of ["Three things to check", "Hi Alexandra,", "Passport valid for six months", "Review my itinerary (https://www.example.test/itinerary)"]) expect(t).toContain(needle);
+    // an automated marketing message is from the company: no agent name, sign-off, direct line or address
+    for (const personal of ["Best regards", "Tom Agent", agent.email, agent.phone]) expect(html, personal).not.toContain(personal);
     expect(html).toContain(`href="${MSG_UNSUB}"`);
-    expect(t).toContain("You are receiving this message following your travel enquiry with Test Travel Co. Don't want these updates? Unsubscribe (" + MSG_UNSUB + ")");
-    expect(html.indexOf("You are receiving this message")).toBeGreaterThan(html.indexOf("Best regards,")); // the notice is in the footer, after the signature
-    // a manual e-mail with the same body carries neither the notice nor the link
-    expect(buildSequenceEmail({ subject: "s", bodyText: "x", agent, company }).html).not.toContain("Unsubscribe");
+    expect(t).toContain("You are receiving this message following your travel enquiry with Test Travel Co. Don't want these updates? Unsubscribe (" + MSG_UNSUB + ").");
+    expect(t).toContain("Fares vary by route, travel dates, and availability.");
+    // a one-to-one e-mail with the same body is the opposite: the agent's signature, no unsubscribe line and no fares disclaimer
+    const personal = buildSequenceEmail({ subject: "s", bodyText: "x", agent, company }).html;
+    expect(personal).not.toContain("Unsubscribe");
+    expect(personal).not.toContain("Fares vary");
+    expect(text(personal)).toContain("Tom Agent");
     // an explicit variant still overrides the inference
     expect(buildSequenceEmail({ subject: "s", bodyText: "x", agent, company, unsubscribeUrl: MSG_UNSUB, variant: "personal" }).html).not.toContain("Unsubscribe");
   });
@@ -486,7 +491,8 @@ describe("what each ordinary message keeps", () => {
     expect(m.html).not.toContain("Best regards");
     expect(m.html).not.toContain("mailto:");
     expect(m.html).not.toMatch(/border-top:1px solid #d9e0ea; text-align:left/); // no signature section
-    expect(t).toContain("You're receiving this because you subscribed to updates from Test Travel Co. Unsubscribe (" + MKT_UNSUB + ")");
+    expect(t).toContain("You are receiving this message because you subscribed to updates from Test Travel Co. Don't want these updates? Unsubscribe (" + MKT_UNSUB + ").");
+    expect(t).toContain("Fares vary by route, travel dates, and availability.");
     expect(m.html).toContain(`href="${MKT_UNSUB}"`);
     const hostile = buildMarketingCampaignEmail({ subject: '<script>alert(1)</script> "Offer"', htmlContent: "<p>x</p>", unsubscribeUrl: MKT_UNSUB, company }).html;
     expect(hostile).not.toContain("<script>alert(1)</script>");
@@ -617,10 +623,12 @@ describe("the Privacy Policy sentence", () => {
   const original = { name: company.name, website: company.website };
   const asBusinessFlights = () => Object.assign(company, { name: "Business Flights Travel", website: "https://www.businessflights.travel" });
   const restore = () => Object.assign(company, original);
-  const ALL: Array<[string, () => { html: string }]> = [...CUSTOMER.map(([name, build]): [string, () => { html: string }] => [name, build]), ["short manual e-mail", manualShort], ["long manual e-mail", manualLong], ["sequence e-mail", sequenceStep], ["marketing e-mail", marketingMail]];
+  const MARKETING: Array<[string, () => { html: string }]> = [["sequence e-mail", sequenceStep], ["marketing e-mail", marketingMail]];
+  const ORDINARY: Array<[string, () => { html: string }]> = [...CUSTOMER.map(([name, build]): [string, () => { html: string }] => [name, build]), ["short manual e-mail", manualShort], ["long manual e-mail", manualLong]];
+  const ALL = [...ORDINARY, ...MARKETING];
   const count = (s: string, needle: string) => s.split(needle).length - 1;
 
-  it.each(ALL)("is in the %s: one working link in the HTML, the sentence and the address once in the plain text", (_name, build) => {
+  it.each(ORDINARY)("is in the %s: one working link in the HTML, the sentence and the address once in the plain text", (_name, build) => {
     asBusinessFlights();
     try {
       const html = build().html;
@@ -631,6 +639,19 @@ describe("the Privacy Policy sentence", () => {
       expect(count(plain, POLICY)).toBe(1);
       // the existing footer facts and, where it belongs, the unsubscribe link are still there
       expect(plain).toContain("Business Flights Travel");
+    } finally {
+      restore();
+    }
+  });
+
+  it.each(MARKETING)("the %s has the policy in its footer's legal line (link once, address once in the plain text) instead of the sentence", (_name, build) => {
+    asBusinessFlights();
+    try {
+      const html = build().html;
+      expect(count(html, `href="${POLICY}"`)).toBe(1);
+      expect(html).not.toContain(SENTENCE);
+      const plain = htmlToPlainText(html).replace(/\s+/g, " ");
+      expect(count(plain, POLICY)).toBe(1);
     } finally {
       restore();
     }
@@ -653,6 +674,15 @@ describe("the Privacy Policy sentence", () => {
     const html = build().html; // the fixture's own "Test Travel Co"
     expect(html).not.toContain(POLICY);
     expect(html).not.toContain(SENTENCE);
+  });
+
+  it.each(ORDINARY)("the %s is not a marketing e-mail: no fares disclaimer, no unsubscribe line, no 'following your travel enquiry' notice", (_name, build) => {
+    asBusinessFlights();
+    try {
+      expect(build().html).not.toMatch(/Fares vary by route|Don't want these updates|>Unsubscribe<|following your travel enquiry/);
+    } finally {
+      restore();
+    }
   });
 
   it("is not added twice when the message already links the policy", () => {

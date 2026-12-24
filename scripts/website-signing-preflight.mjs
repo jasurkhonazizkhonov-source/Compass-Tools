@@ -12,7 +12,7 @@ export const MIN_SECRET_LENGTH = 32;
 /** A random 32+ character secret uses many different characters; fewer than this means a placeholder such as "xxxx..." or "0000...". */
 const MIN_DISTINCT_CHARACTERS = 10;
 /** Credentials that must not be reused as the signing secret: leaking or rotating one must never affect another. */
-const OTHER_SECRETS = ["WEBSITE_API_KEY", "WEBSITE_API_KEY_NEXT", "CRON_SECRET", "GOOGLE_CLIENT_SECRET", "CARD_ENCRYPTION_KEY", "IP_ENCRYPTION_KEY", "IP_HASH_KEY", "GMAIL_TOKEN_ENCRYPTION_KEY"];
+const OTHER_SECRETS = ["WEBSITE_API_KEY", "WEBSITE_API_KEY_NEXT", "CRON_SECRET", "GOOGLE_CLIENT_SECRET", "CARD_ENCRYPTION_KEY", "IP_ENCRYPTION_KEY", "IP_HASH_KEY", "LEAD_IDENTITY_KEY", "GMAIL_TOKEN_ENCRYPTION_KEY"];
 
 function secretProblems(name, value) {
   const problems = [];

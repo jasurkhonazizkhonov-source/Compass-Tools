@@ -102,7 +102,7 @@ const DEVICES = [
   { key: "mobile", label: "Mobile", width: 375, icon: Smartphone },
 ] as const;
 
-/** The email exactly as the server renders it for a customer (sample data, the signature and the unsubscribe footer included), in a sandboxed frame, or as its source. */
+/** The email exactly as the server renders it for a customer (sample data, the company footer and unsubscribe link included, no personal signature), in a sandboxed frame, or as its source. */
 function RenderedEmail({ values, view }: { values: Values; view: "preview" | "source" }) {
   const [device, setDevice] = useState<(typeof DEVICES)[number]["key"]>("email");
   const [result, setResult] = useState<StepPreview | null>(null);
@@ -161,7 +161,7 @@ function RenderedEmail({ values, view }: { values: Values; view: "preview" | "so
       </div>
       <div className="overflow-x-auto rounded-md border bg-muted/30 p-2">
         {/* Sandboxed with no permissions: nothing in the email can run, navigate the page or reach the CRM. */}
-        <iframe title="Email preview" sandbox="" srcDoc={result.html} data-testid="email-preview" data-device={device} style={{ width, maxWidth: "100%", height: 480, border: 0, background: "#fff", display: "block", margin: "0 auto" }} />
+        <iframe title="Email preview" tabIndex={-1} sandbox="" srcDoc={result.html} data-testid="email-preview" data-device={device} style={{ width, maxWidth: "100%", height: 480, border: 0, background: "#fff", display: "block", margin: "0 auto" }} />
       </div>
     </div>
   );

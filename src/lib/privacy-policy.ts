@@ -19,3 +19,22 @@ export function companyPrivacyPolicyUrl(company: { name?: string | null; website
   if (!hostOf(company.website) && company.name?.trim().toLowerCase() === "business flights travel") return BUSINESS_FLIGHTS_TRAVEL_POLICY;
   return null;
 }
+
+// The other facts of the company footer that marketing e-mails carry (21-24 Dec 2026). Same rule as above: chosen from the company's own record, never assumed. The Terms page
+// and the street address were read from the website itself (its `/terms-of-service` page answers 200, `COMPANY_ADDRESS` in its constants); nothing here is guessed.
+const BUSINESS_FLIGHTS_TRAVEL_TERMS = "https://www.businessflights.travel/terms-of-service";
+const BUSINESS_FLIGHTS_TRAVEL_ADDRESS = "350 Sansome St, San Francisco, CA 94104, United States";
+
+function isBusinessFlightsTravel(company: { name?: string | null; website?: string | null }): boolean {
+  return companyPrivacyPolicyUrl(company) !== null;
+}
+
+/** The company's Terms page (shown as "Terms of Use"), or null when its record has no known one. */
+export function companyTermsUrl(company: { name?: string | null; website?: string | null }): string | null {
+  return isBusinessFlightsTravel(company) ? BUSINESS_FLIGHTS_TRAVEL_TERMS : null;
+}
+
+/** The company's postal address for the footer, or null when its record has no known one. */
+export function companyAddress(company: { name?: string | null; website?: string | null }): string | null {
+  return isBusinessFlightsTravel(company) ? BUSINESS_FLIGHTS_TRAVEL_ADDRESS : null;
+}

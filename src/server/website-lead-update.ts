@@ -3,6 +3,8 @@ import { Prisma } from "@/generated/prisma/client";
 import { duplicateContactWhere } from "@/lib/contact-matching";
 import { normalizePhoneNumberWithRecovery } from "@/lib/phone";
 import { websiteLeadTravelFields, websiteFlightInquirySchema, type FlightInquiry } from "@/server/lead-intake";
+import { canonicalCoreIdentity, coreRequestHash } from "@/server/lead-identity";
+import { distributeNewWebsiteLead } from "@/server/actions/lead-queue";
 
 // A customer CHANGES a flight request they already sent (PUT /api/v1/website/flight-inquiries/{key}; contract: docs/WEBSITE_LEAD_API.md, "Changing a request").
 // The usual case: the website never received the answer to the first attempt, the customer corrected something and pressed Send again.
@@ -16,6 +18,11 @@ import { websiteLeadTravelFields, websiteFlightInquirySchema, type FlightInquiry
 //   * Contact details change only when the original request created that contact, nothing else hangs on it, staff have not altered it, and the new phone or e-mail
 //     belongs to nobody else.
 // Every accepted version is kept (LeadSubmissionRevision). All of it happens in one transaction holding the lead's row lock.
+//
+// Possible duplicates (src/server/lead-identity.ts): when an accepted change alters the request's core identity, the lead's fingerprint is recomputed from the accepted
+// request, so later requests are compared with what the customer now wants. A lead that was marked as a possible duplicate and no longer has its original's identity is
+// unmarked (the mark claims "same trip and customer"), and, being unassigned, goes to the queue as an independent lead. A change never marks a lead that was not marked,
+// never touches the original or any other lead, and a lead somebody has worked on is never changed at all (it only gets a note).
 
 export type WebsiteLeadUpdateResult =
   | { status: "not_found" }
@@ -79,9 +86,15 @@ export async function applyWebsiteLeadUpdate(input: { leadId: string; companyId:
   const before = await prisma.leadSubmissionRevision.findFirst({ where: { leadId, outcome: { in: ["created", "updated"] } }, orderBy: { revision: "desc" } });
   const beforeData = before ? readData(before.data) : null;
   const beforeFields = beforeData ? await websiteLeadTravelFields(beforeData) : null;
+  const nextHash = coreRequestHash(data, companyId);
+  const identityChanged = !!beforeData && canonicalCoreIdentity(beforeData, companyId) !== canonicalCoreIdentity(data, companyId);
+  let unmarked = false;
 
-  return prisma.$transaction(
+  const result = await prisma.$transaction(
     async (tx) => {
+      // The identity lock comes BEFORE the lead's row lock, the order a request creating a duplicate of this lead uses too (identity lock, then the row it links to), so the
+      // two can never wait on each other.
+      if (nextHash && identityChanged) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`lead-identity:${nextHash}`}, 0))`;
       // Staff edits and a second update wait here until this one has decided.
       const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Lead" WHERE "id" = ${leadId} FOR UPDATE`;
       if (locked.length === 0) return { status: "not_found" as const };
@@ -119,10 +132,20 @@ export async function applyWebsiteLeadUpdate(input: { leadId: string; companyId:
 
       if (!worked) {
         await tx.leadSegment.deleteMany({ where: { leadId } });
+        const stopsBeingDuplicate = identityChanged && lead.possibleDuplicateOfId !== null;
         await tx.lead.update({
           where: { id: leadId },
-          data: { ...next.lead, ...(next.segments.length ? { segments: { create: next.segments } } : {}) },
+          data: {
+            ...next.lead,
+            ...(next.segments.length ? { segments: { create: next.segments } } : {}),
+            ...(identityChanged ? { coreRequestHash: nextHash } : {}),
+            ...(stopsBeingDuplicate ? { possibleDuplicateOfId: null } : {}),
+          },
         });
+        if (stopsBeingDuplicate) {
+          unmarked = true;
+          await tx.activity.create({ data: { leadId, contactId: lead.contactId, type: "LEAD_POSSIBLE_DUPLICATE", description: "No longer a possible duplicate: the customer changed the request, so it is no longer the same trip and customer as the earlier lead." } });
+        }
         await tx.leadSubmissionInfo.updateMany({ where: { leadId }, data: { budgetCurrency: data.approximateBudget !== undefined ? (data.budgetCurrency ?? null) : null } });
         const contactNote = await updateOwnContact(tx, { lead, createdContact: revisions[0].createdContact, before: beforeData, after: data, companyId });
         if (contactNote) await tx.note.create({ data: { leadId, contactId: lead.contactId, body: contactNote } });
@@ -146,6 +169,9 @@ export async function applyWebsiteLeadUpdate(input: { leadId: string; companyId:
     },
     { timeout: 20_000 }
   );
+  // A lead that stopped being a possible duplicate is an independent new lead now: offer it like any other (best effort; the cron sweep also finds it).
+  if (unmarked) await distributeNewWebsiteLead(leadId).catch(() => undefined);
+  return result;
 }
 
 type Tx = Prisma.TransactionClient;

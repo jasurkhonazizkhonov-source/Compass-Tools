@@ -127,6 +127,9 @@ services:
       LEAD_INGEST_SECRET: ${LEAD_INGEST_SECRET:-}
       # Rotation: the secret being retired, accepted alongside LEAD_INGEST_SECRET until the website has moved. Empty = none.
       LEAD_INGEST_SECRET_PREVIOUS: ${LEAD_INGEST_SECRET_PREVIOUS:-}
+      # Possible-duplicate detection for website flight requests (src/server/lead-identity.ts): the key of the HMAC that fingerprints a request's core identity.
+      # Empty = detection is OFF (leads are saved as always, none is marked, System Health shows a warning). Generate with: openssl rand -base64 32
+      LEAD_IDENTITY_KEY: ${LEAD_IDENTITY_KEY:-}
       # Website signing is mandatory in production (docs/WEBSITE_SIGNING_STRICT_MODE.md): the app refuses unsigned website requests whatever this says, and
       # deploy/deploy.sh refuses to deploy unless it says "true" and LEAD_INGEST_SECRET is set (scripts/website-signing-preflight.mjs).
       # Forwarded here because a variable that is not named in this block never reaches the container, whatever .env says.

@@ -219,6 +219,7 @@ describe("staff notifications", () => {
     Object.assign(company, { name: "Business Flights Travel", website: "https://www.businessflights.travel" });
     try {
       expect(signed()).not.toContain("privacy-policy");
+      expect(signed()).not.toMatch(/Fares vary by route|Don't want these updates|>Unsubscribe<|Terms of Use/); // and none of the marketing footer
       expect(quote()).toContain("https://www.businessflights.travel/privacy-policy");
     } finally {
       Object.assign(company, original);

@@ -159,6 +159,12 @@ async function handle(req: Request) {
 
   if (result.status === "created") {
     await auditWebsiteApi({ action: "WEBSITE_API_LEAD_CREATED", leadId: result.id, companyId });
+    // A new lead for a NEW key that repeats an earlier request's core identity (docs/WEBSITE_LEAD_API.md, "Possible duplicates"). It is still a created lead, answered
+    // exactly like any other (201, duplicate:false, its own id): never as a repeat of the key. `possibleDuplicate` is additive and only present when true.
+    if (result.possibleDuplicateOfId) {
+      await auditWebsiteApi({ action: "WEBSITE_API_LEAD_POSSIBLE_DUPLICATE", leadId: result.id, companyId });
+      return NextResponse.json({ ok: true, leadId: result.id, duplicate: false, possibleDuplicate: true }, { status: 201, headers: NO_STORE });
+    }
     return NextResponse.json({ ok: true, leadId: result.id, duplicate: false }, { status: 201, headers: NO_STORE });
   }
 

@@ -826,6 +826,8 @@ export async function reassignLead(leadId: string, newOwnerId: string, reason?: 
       data: { assignedAgentId: newOwnerId, status: "ACCEPTED", offeredToId: null, offeredAt: null, offerExpiresAt: null },
     });
     if (claim.count === 0) return false;
+    // Requests marked as possible duplicates of this lead that sit with the same previous owner move with it, so one customer is not called by two agents.
+    await tx.lead.updateMany({ where: { possibleDuplicateOfId: leadId, assignedAgentId: previousOwner?.id ?? null }, data: { assignedAgentId: newOwnerId } });
     await tx.quote.updateMany({ where: { leadId }, data: { agentId: newOwnerId } });
     await tx.leadStatusHistory.create({
       data: { leadId, fromStatus: lead.status, toStatus: "ACCEPTED", changedById: actor.id },

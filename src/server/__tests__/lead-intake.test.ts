@@ -8,9 +8,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { leadCreate, leadFindUnique, logActivity } = vi.hoisted(() => ({ leadCreate: vi.fn(), leadFindUnique: vi.fn(), logActivity: vi.fn(async () => {}) }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: { lead: { create: leadCreate, findUnique: leadFindUnique }, contact: { findUnique: vi.fn() } },
-}));
+vi.mock("@/lib/prisma", () => {
+  const prisma: Record<string, unknown> = {
+    lead: { create: leadCreate, findUnique: leadFindUnique, findFirst: vi.fn(async () => null) },
+    contact: { findUnique: vi.fn() },
+    $executeRaw: vi.fn(async () => 0),
+  };
+  prisma.$transaction = async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma); // intake runs in one transaction; the fake passes itself as the transaction client
+  return { prisma };
+});
 vi.mock("@/server/contact-resolution", () => ({ resolveContactForNewLead: vi.fn(async () => ({ contactId: "contact-1", isNewContact: true })) }));
 vi.mock("@/server/actions/lead-queue", () => ({ distributeNewWebsiteLead: vi.fn(async () => ({ ok: true })) }));
 vi.mock("@/server/activity-log", () => ({ logActivity }));
@@ -101,24 +107,29 @@ describe("createWebsiteFlightLead", () => {
     expect(data.activities).toEqual({ create: [{ contactId: "contact-1", type: "LEAD_CREATED", description: "Lead created from website" }] });
     // CONTACT_CREATED is unchanged and still separate; no LEAD_CREATED goes through logActivity any more.
     expect(logActivity).toHaveBeenCalledTimes(1);
-    expect(logActivity).toHaveBeenCalledWith(expect.objectContaining({ type: "CONTACT_CREATED" }));
+    expect(logActivity).toHaveBeenCalledWith(expect.objectContaining({ type: "CONTACT_CREATED" }), expect.anything()); // written inside the intake transaction
   });
 
   it("a lost race on the Lead primary key is a duplicate of the existing lead", async () => {
-    leadFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "lead-won" });
+    leadFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "lead-won" }); // before the transaction, inside it (after the lock), after the failed insert
     leadCreate.mockRejectedValue(p2002("Lead", ["id"]));
     expect(await createWebsiteFlightLead(params)).toEqual({ status: "duplicate", id: "lead-won" });
   });
 
+  it("a request with the same key that was saved while this one waited for the lock is a duplicate, and nothing is inserted", async () => {
+    leadFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "lead-saved-meanwhile" });
+    expect(await createWebsiteFlightLead(params)).toEqual({ status: "duplicate", id: "lead-saved-meanwhile" });
+    expect(leadCreate).not.toHaveBeenCalled();
+  });
+
   it("any other failure is 'failed' even when a lead with the derived id exists", async () => {
-    leadFindUnique.mockResolvedValue(null); // the early pre-check sees nothing...
-    leadCreate.mockRejectedValue(new Error("connection terminated")); // ...then something unrelated breaks
-    leadFindUnique.mockResolvedValueOnce(null).mockResolvedValue({ id: "lead-exists" }); // a row exists by now, but did not cause this failure
+    leadCreate.mockRejectedValue(new Error("connection terminated")); // the early pre-check and the check inside the transaction see nothing...
+    leadFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({ id: "lead-exists" }); // ...then something unrelated breaks; a row exists by now, but did not cause this failure
     expect(await createWebsiteFlightLead(params)).toEqual({ status: "failed" });
   });
 
   it("a unique violation on another table is 'failed', not a duplicate", async () => {
-    leadFindUnique.mockResolvedValueOnce(null).mockResolvedValue({ id: "lead-exists" });
+    leadFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({ id: "lead-exists" });
     leadCreate.mockRejectedValue(p2002("LeadIngestFingerprint", ['"leadId"']));
     expect(await createWebsiteFlightLead(params)).toEqual({ status: "failed" });
   });

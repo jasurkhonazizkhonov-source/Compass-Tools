@@ -235,6 +235,7 @@ async function offerLeadToNextWorker(leadId: string): Promise<DistributionResult
       where: {
         id: leadId,
         assignedAgentId: null,
+        possibleDuplicateOfId: null, // a possible duplicate is never offered on its own, whatever path got here
         OR: [{ offeredToId: null }, { offerExpiresAt: { lte: now } }],
       },
       data: { offeredToId: worker.accountId, offeredAt: now, offerExpiresAt: new Date(now.getTime() + OFFER_WINDOW_MS) },
@@ -314,6 +315,10 @@ export async function acceptLeadOffer(leadId: string) {
     where: { id: before.contactId, ownerId: null },
     data: { ownerId: account.id },
   });
+
+  // Requests marked as possible duplicates of this lead were waiting for it: they go to the same agent (no separate offer, no separate notification), so one
+  // customer is never called by two agents. Best effort and idempotent: the original is already accepted, and a retry changes nothing.
+  await assignMarkedDuplicates(leadId, account.id, now).catch(() => console.error("[lead-queue] possible duplicates were not assigned with their original"));
 
   await Promise.all([
     prisma.leadQueueEntry.updateMany({
@@ -502,10 +507,30 @@ export async function getMyLeadOffer() {
   };
 }
 
+/**
+ * Hands the unassigned leads that are marked as possible duplicates of `originalId` to `agentId`, with the status the original just got. One conditional update per lead
+ * (assignedAgentId must still be empty), its own status-history row and activity. Never creates a notification or an offer: they are not separate work.
+ */
+export async function assignMarkedDuplicates(originalId: string, agentId: string, now: Date = new Date()): Promise<number> {
+  const waiting = await prisma.lead.findMany({ where: { possibleDuplicateOfId: originalId, assignedAgentId: null }, select: { id: true, status: true, contactId: true } });
+  let assigned = 0;
+  for (const dup of waiting) {
+    const claimed = await prisma.lead.updateMany({
+      where: { id: dup.id, assignedAgentId: null, possibleDuplicateOfId: originalId },
+      data: { assignedAgentId: agentId, queueDistributedAt: now, offeredToId: null, offeredAt: null, offerExpiresAt: null, status: "NEW" },
+    });
+    if (claimed.count === 0) continue;
+    assigned++;
+    await prisma.leadStatusHistory.create({ data: { leadId: dup.id, fromStatus: dup.status, toStatus: "NEW", changedById: agentId } });
+    await logActivity({ leadId: dup.id, contactId: dup.contactId, actorId: agentId, type: "LEAD_POSSIBLE_DUPLICATE", description: "Assigned together with the original lead, which was accepted from the queue" });
+  }
+  return assigned;
+}
+
 export async function distributeNewWebsiteLead(leadId: string): Promise<DistributionResult> {
   await sweepExpiredOffers();
 
-  const lead = await prisma.lead.findUnique({ where: { id: leadId }, select: { source: true, assignedAgentId: true, queueDistributedAt: true } });
+  const lead = await prisma.lead.findUnique({ where: { id: leadId }, select: { source: true, assignedAgentId: true, queueDistributedAt: true, possibleDuplicateOfId: true } });
   if (!lead || !isEligibleForAutoDistribution(lead)) {
     return { offered: false, reason: lead?.assignedAgentId ? "already_assigned" : "not_a_website_lead" };
   }
@@ -534,7 +559,7 @@ const MAX_LEADS_PER_RUN = 50;
  */
 export async function distributePendingWebsiteLeads() {
   const pending = await prisma.lead.findMany({
-    where: { source: "WEBSITE", assignedAgentId: null, queueDistributedAt: null, offeredToId: null },
+    where: { source: "WEBSITE", assignedAgentId: null, queueDistributedAt: null, offeredToId: null, possibleDuplicateOfId: null },
     orderBy: { createdAt: "asc" },
     take: MAX_LEADS_PER_RUN,
     select: { id: true, contact: { select: { companyId: true } } },

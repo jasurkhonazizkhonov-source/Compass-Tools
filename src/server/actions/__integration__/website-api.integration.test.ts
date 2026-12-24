@@ -18,6 +18,20 @@ if (enabled) {
   process.env.IP_HASH_KEY ??= randomBytes(32).toString("base64");
 }
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// The database client is a proxy whose `$transaction` cannot be spied on, so this wrapper (around the REAL client) lets one test replace it (see injectOnNextLeadCreate).
+const txHook = vi.hoisted(() => ({ wrap: null as null | ((real: (fn: unknown, options?: unknown) => Promise<unknown>) => (fn: unknown, options?: unknown) => Promise<unknown>) }));
+vi.mock("@/lib/prisma", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/prisma")>();
+  const real = original.prisma;
+  const wrapped = new Proxy(real, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if (prop === "$transaction" && txHook.wrap) return txHook.wrap((value as (...a: unknown[]) => Promise<unknown>).bind(target));
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { ...original, prisma: wrapped };
+});
 vi.mock("@/server/actions/lead-queue", () => ({ distributeNewWebsiteLead: vi.fn(async () => ({ ok: true })) }));
 // The real rate limiter (real database), wrapped so one test can make it fail.
 vi.mock("@/server/security/rate-limit", async (importOriginal) => {
@@ -103,6 +117,45 @@ describe.skipIf(!enabled)("website API — real PostgreSQL", () => {
     await prisma.company.deleteMany({ where: { id: `other-${TAG}` } });
     await prisma.$disconnect();
   });
+
+  /**
+   * Lead creation now happens inside the intake transaction (so it can also look for a possible duplicate and create the contact atomically with it), so a fault is injected
+   * on the TRANSACTION's own client, not on the global one. `inject` replaces the next `lead.create` of a transaction; it receives the real create (bound to that
+   * transaction) and the arguments the intake passed. Everything else in the transaction is real.
+   */
+  function injectOnNextLeadCreate(inject: (realCreate: (args: unknown) => Promise<unknown>, args: any) => Promise<unknown>) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    let armed = true;
+    let used = 0;
+    txHook.wrap = (realTransaction) => (fn, options) => {
+      if (typeof fn !== "function") return realTransaction(fn, options);
+      return realTransaction((tx: any) => // eslint-disable-line @typescript-eslint/no-explicit-any
+        (fn as (t: unknown) => Promise<unknown>)(
+          new Proxy(tx, {
+            get(target, prop) {
+              const value = Reflect.get(target, prop, target);
+              if (prop === "lead" && armed) {
+                return new Proxy(value, {
+                  get(lead, name) {
+                    const member = Reflect.get(lead, name, lead);
+                    if (name === "create") {
+                      return (args: unknown) => {
+                        if (!armed) return member.call(lead, args);
+                        armed = false;
+                        used++;
+                        return inject(member.bind(lead), args);
+                      };
+                    }
+                    return typeof member === "function" ? member.bind(lead) : member;
+                  },
+                });
+              }
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          })
+        ), options);
+    };
+    return { used: () => used, restore: () => { txHook.wrap = null; } };
+  }
 
   // ── contract: success ────────────────────────────────────────────────────────────────────────────────────────────────────────
   it("creates the lead: 201, the documented response, and every CRM default (source, status, company, contact, history, activity, fingerprint, audit)", async () => {
@@ -568,22 +621,23 @@ describe.skipIf(!enabled)("website API — real PostgreSQL", () => {
       vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void errors.push(a.map(String).join(" ")));
       const key = newKey();
       const body = payload();
-      const spy = vi.spyOn(prisma.lead, "create").mockRejectedValueOnce(new Error(`connection to server at "10.0.0.5" failed for ${body.email}`));
+      const fault = injectOnNextLeadCreate(() => Promise.reject(new Error(`connection to server at "10.0.0.5" failed for ${body.email}`)));
       const failed = await call(body, { key });
+      expect(fault.used()).toBe(1);
       expect(failed.status).toBe(500);
       const text = JSON.stringify(await json(failed));
       expect(text).toContain("internal_error");
       expect(text).not.toMatch(/10\.0\.0\.5|connection|prisma|postgres/i);
       expect(text).not.toContain(body.email as string);
       expect(await prisma.lead.count({ where: { id: deriveId(key) } })).toBe(0); // nothing half-saved under that key
-      spy.mockRestore();
+      fault.restore();
 
       const retry = await call(body, { key });
       expect(retry.status).toBe(201);
       const j = await json(retry);
       track(j.leadId);
       expect(await prisma.lead.count({ where: { id: deriveId(key) } })).toBe(1);
-      expect(await prisma.contact.count({ where: { primaryEmail: body.email } })).toBe(1); // the contact from the failed attempt is reused, not duplicated
+      expect(await prisma.contact.count({ where: { primaryEmail: body.email } })).toBe(1); // the failed attempt's contact was rolled back with it, so the retry creates the one contact
 
       const logged = errors.join("\n");
       expect(logged).not.toContain(body.email as string);
@@ -615,16 +669,15 @@ describe.skipIf(!enabled)("website API — real PostgreSQL", () => {
       const body = payload();
       // A REAL database failure inside the single nested insert: the activity points at a contact that does not exist, so PostgreSQL
       // rejects the activity row (foreign key) only after the lead row itself has been written within the same statement set.
-      const realCreate = prisma.lead.create.bind(prisma.lead) as (args: unknown) => Promise<unknown>;
       let nestedTypes: unknown[] = [];
-      const spy = vi.spyOn(prisma.lead, "create").mockImplementationOnce(((args: { data: { activities?: { create: Array<Record<string, unknown>> } } }) => {
+      const fault = injectOnNextLeadCreate((realCreate, args: { data: { activities?: { create: Array<Record<string, unknown>> } } }) => {
         const nested = args.data.activities?.create ?? [];
         nestedTypes = nested.map((a) => a.type); // asserted below, OUTSIDE this callback: an assertion thrown in here would be swallowed as an ordinary failure
         // No nested activity (the old two-step code) means nothing to corrupt: the insert then simply succeeds and the test fails below.
         return realCreate({ ...args, data: { ...args.data, activities: { create: nested.map((a) => ({ ...a, contactId: `missing-contact-${TAG}` })) } } });
-      }) as never);
+      });
       const failed = await call(body, { key });
-      expect(spy).toHaveBeenCalledTimes(1);
+      expect(fault.used()).toBe(1);
       expect(nestedTypes).toEqual(["LEAD_CREATED"]); // the creation activity really is part of the lead's own insert
       expect(failed.status).toBe(500);
       const j = await json(failed);
@@ -636,7 +689,7 @@ describe.skipIf(!enabled)("website API — real PostgreSQL", () => {
       expect(await prisma.activity.count({ where: { leadId } })).toBe(0);
       expect(await prisma.leadSubmissionInfo.count({ where: { leadId } })).toBe(0);
       expect(errors.join("\n")).not.toContain(body.email as string);
-      spy.mockRestore();
+      fault.restore();
 
       const retry = await call(body, { key });
       expect(retry.status).toBe(201);
@@ -645,7 +698,7 @@ describe.skipIf(!enabled)("website API — real PostgreSQL", () => {
       track(r.leadId);
       expect(await counts(leadId)).toEqual({ leads: 1, fingerprints: 1, history: 1, created: 1, audits: 1 });
       expect(await prisma.activity.count({ where: { leadId } })).toBe(1);
-      expect(await prisma.contact.count({ where: { primaryEmail: body.email } })).toBe(1); // the failed attempt's contact is reused
+      expect(await prisma.contact.count({ where: { primaryEmail: body.email } })).toBe(1); // the failed attempt's contact was rolled back with it; the retry made the one
 
       // and the same key again is now a plain duplicate: still one lead, one activity
       const again = await call(body, { key });
@@ -656,30 +709,42 @@ describe.skipIf(!enabled)("website API — real PostgreSQL", () => {
     });
 
     it("a failure that is NOT a collision on the Lead primary key is never reported as a duplicate, even though a lead with the derived id exists by then: generic 500, and the retry is then the real duplicate", async () => {
-      // The insert succeeds (so the derived-id lead really exists) and the call then fails with a unique violation on ANOTHER table.
-      // The old catch-all would have found that lead and answered "already saved"; the exact classification must answer "failed".
+      // The lead for this key exists by the time the call fails - a concurrent request with the same key saved it (committed, from another connection) - and the call then fails with a
+      // unique violation on ANOTHER table. The old catch-all would have found that lead and answered "already saved"; the exact classification must answer "failed".
       const { Prisma } = await import("@/generated/prisma/client");
       const key = newKey();
       const leadId = deriveId(key);
       const body = payload();
-      const realCreate = prisma.lead.create.bind(prisma.lead) as (args: unknown) => Promise<unknown>;
-      const spy = vi.spyOn(prisma.lead, "create").mockImplementationOnce(((args: unknown) =>
-        realCreate(args).then(() => {
-          throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
-            code: "P2002",
-            clientVersion: "test",
-            meta: { modelName: "Contact", driverAdapterError: { cause: { constraint: { fields: ["primaryPhone"] } } } },
-          });
-        })) as never);
+      const fault = injectOnNextLeadCreate(async (_realCreate, args: { data: Record<string, any> }) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+        const email = `concurrent-${TAG}-${++seq}@example.test`;
+        emails.add(email);
+        const contact = await prisma.contact.create({ data: { firstName: "Con", lastName: "Current", primaryEmail: email, companyId: "default-company" } });
+        await prisma.lead.create({
+          data: {
+            id: leadId,
+            contactId: contact.id,
+            source: "WEBSITE",
+            status: "ATTEMPTING_TO_CONTACT",
+            statusHistory: args.data.statusHistory,
+            ingestFingerprint: args.data.ingestFingerprint,
+            activities: { create: [{ contactId: contact.id, type: "LEAD_CREATED", description: "Lead created from website" }] },
+          },
+        });
+        throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+          code: "P2002",
+          clientVersion: "test",
+          meta: { modelName: "Contact", driverAdapterError: { cause: { constraint: { fields: ["primaryPhone"] } } } },
+        });
+      });
       const failed = await call(body, { key });
-      expect(spy).toHaveBeenCalledTimes(1);
+      expect(fault.used()).toBe(1);
       expect(await prisma.lead.count({ where: { id: leadId } })).toBe(1); // the precondition of this test
       track(leadId);
       expect(failed.status).toBe(500);
       const j = await json(failed);
       expect(j).toEqual({ ok: false, error: { code: "internal_error", message: "The request could not be saved. Retry with the same Idempotency-Key." } });
       expect(JSON.stringify(j)).not.toMatch(/unique|constraint|Contact|primaryPhone|prisma|P20\d\d/i);
-      spy.mockRestore();
+      fault.restore();
       // retrying is safe: the lead that did get saved is returned as the duplicate it now truly is, with nothing written twice
       const retry = await call(body, { key });
       expect(retry.status).toBe(200);

@@ -8,6 +8,7 @@ import { normalizePhoneNumberWithRecovery } from "@/lib/phone";
 import { MAX_LEAD_SEGMENTS } from "@/lib/lead-itinerary";
 import { deriveWebsiteLeadId } from "@/server/website-lead-id";
 import { safeErrorTag } from "@/lib/safe-error-log";
+import { coreRequestHash, DUPLICATE_WINDOW_MS } from "@/server/lead-identity";
 import { Prisma, type LeadStatus } from "@/generated/prisma/client";
 
 // The ONE implementation of "a customer's flight request arrives from the company website and becomes a CRM Lead". It is shared by
@@ -181,13 +182,28 @@ export async function websiteLeadTravelFields(data: FlightInquiry) {
 /** Drops the empty values of a mapping, except the flexibility choice, whose "not stated" is itself stored. */
 const leaveUnset = <T extends object>(values: T) => Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== null || key === "dateFlexibilityDays")) as T;
 
-export type CreateWebsiteLeadResult = { status: "created"; id: string } | { status: "duplicate"; id: string } | { status: "failed" };
+export type CreateWebsiteLeadResult = { status: "created"; id: string; possibleDuplicateOfId?: string } | { status: "duplicate"; id: string } | { status: "failed" };
+
+/**
+ * Serialises everything that must not interleave: the same core identity (so ten simultaneous copies see each other's original) and the same phone number or e-mail
+ * address (so two requests cannot each create the contact). Transaction-scoped advisory locks, taken in sorted order so two requests that share some keys can never
+ * wait on each other in a circle, and released by the commit or rollback.
+ */
+async function lockForIntake(tx: Prisma.TransactionClient, keys: string[]): Promise<void> {
+  for (const key of [...new Set(keys)].sort()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  }
+}
 
 /**
  * Creates the Lead (and its Contact, status history, submission information and every multi-city leg) for one website flight request.
  *
  * `idempotency` is optional extra bookkeeping for the authenticated API: when given, a fingerprint row is written in the SAME insert as
  * the Lead, so a later retry can tell "same request again" from "same key, different request".
+ *
+ * Possible duplicates: a request whose core identity (src/server/lead-identity.ts) equals that of an ORIGINAL lead created less than 30 minutes ago is still saved as
+ * its own lead (the website needs a lead for the new key), but is linked to that original and is neither offered through the queue nor assigned independently. Look-up,
+ * contact resolution and creation happen in ONE transaction behind advisory locks. A repeat of the same Idempotency-Key is answered first and is never "a duplicate".
  */
 export async function createWebsiteFlightLead(params: {
   data: FlightInquiry;
@@ -200,6 +216,7 @@ export async function createWebsiteFlightLead(params: {
   const { data, companyId, submissionInfo, idempotency, firstVersion } = params;
 
   const travel = await websiteLeadTravelFields(data);
+  const identityHash = coreRequestHash(data, companyId);
 
   // Idempotency: a submission key fixes the Lead's primary key. An already-saved submission returns that lead before anything else is
   // written (no second contact, lead, segments, submission row, activity or queue entry).
@@ -210,48 +227,88 @@ export async function createWebsiteFlightLead(params: {
   }
 
   try {
-    // Same dedup-by-phone/email logic createLead uses for an agent-entered lead — never a second, parallel implementation.
-    const { contactId, isNewContact } = await resolveContactForNewLead(data.phone, data.email, { firstName: data.firstName, lastName: data.lastName }, companyId);
+    const phoneKey = normalizePhoneNumberWithRecovery(data.phone) ?? data.phone.trim();
+    const outcome = await prisma.$transaction(
+      async (tx) => {
+        await lockForIntake(tx, [
+          ...(identityHash ? [`lead-identity:${identityHash}`] : []),
+          `contact-phone:${companyId}:${phoneKey}`,
+          ...(data.email?.trim() ? [`contact-email:${companyId}:${data.email.trim().toLowerCase()}`] : []),
+        ]);
 
-    if (isNewContact) {
-      await logActivity({ contactId, type: "CONTACT_CREATED", description: "Contact created from website lead capture" });
-    }
+        // A concurrent request with the same key may have saved the lead while this one waited for the lock.
+        if (derivedLeadId) {
+          const saved = await tx.lead.findUnique({ where: { id: derivedLeadId }, select: { id: true } });
+          if (saved) return { status: "duplicate" as const, id: saved.id };
+        }
 
-    // Same ownership rule createLead applies: a lead against an EXISTING Contact always belongs to that Contact's current owner — a
-    // repeat website submission from the same customer must never be treated as an unowned new lead for the queue to hand out.
-    const matchedContact = isNewContact ? null : await prisma.contact.findUnique({ where: { id: contactId }, select: { ownerId: true } });
-    const assignedAgentId = matchedContact?.ownerId ?? undefined;
-    const initialStatus: LeadStatus = assignedAgentId ? "ACCEPTED" : "ATTEMPTING_TO_CONTACT";
+        // The ORIGINAL this request repeats, if any: not itself marked, same company and identity, created less than 30 minutes ago (the oldest such lead).
+        const original = identityHash
+          ? await tx.lead.findFirst({
+              where: { coreRequestHash: identityHash, possibleDuplicateOfId: null, createdAt: { gt: new Date(Date.now() - DUPLICATE_WINDOW_MS) }, contact: { companyId } },
+              orderBy: { createdAt: "asc" },
+              select: { id: true, contactId: true, assignedAgentId: true },
+            })
+          : null;
 
-    const lead = await prisma.lead.create({
-      data: {
-        ...(derivedLeadId ? { id: derivedLeadId } : {}),
-        contactId,
-        // A new row leaves what was not given unset (a change by the customer writes it as empty instead: it has to clear what was there before).
-        ...leaveUnset(travel.lead),
-        ...(travel.segments.length ? { segments: { create: travel.segments.map(leaveUnset) } } : {}),
-        source: "WEBSITE",
-        priority: "MEDIUM",
-        assignedAgentId,
-        status: initialStatus,
-        statusHistory: { create: [{ toStatus: initialStatus }] },
-        // The creation activity is part of the SAME insert: the Lead exists if and only if its LEAD_CREATED activity does, so a retry
-        // after a failed attempt can never leave a lead with no activity (or, the other way round, an activity for a lead that was not saved).
-        activities: { create: [{ contactId, type: "LEAD_CREATED", description: "Lead created from website" }] },
-        ...(submissionInfo ? { submissionInfo: { create: submissionInfo } } : {}),
-        ...(idempotency ? { ingestFingerprint: { create: { requestHash: idempotency.requestHash, source: idempotency.source } } } : {}),
-        ...(firstVersion ? { submissionRevisions: { create: [{ revision: 1, bodySha256: firstVersion.bodySha256, data: firstVersion.data, outcome: "created", createdContact: isNewContact }] } } : {}),
+        // Same dedup-by-phone/email logic createLead uses for an agent-entered lead — never a second, parallel implementation.
+        const { contactId, isNewContact } = await resolveContactForNewLead(data.phone, data.email, { firstName: data.firstName, lastName: data.lastName }, companyId, tx);
+        if (isNewContact) {
+          await logActivity({ contactId, type: "CONTACT_CREATED", description: "Contact created from website lead capture" }, tx);
+        }
+
+        // Same ownership rule createLead applies: a lead against an EXISTING Contact always belongs to that Contact's current owner — a
+        // repeat website submission from the same customer must never be treated as an unowned new lead for the queue to hand out.
+        // A possible duplicate follows its original's agent instead, so two agents never call one customer.
+        const matchedContact = isNewContact ? null : await tx.contact.findUnique({ where: { id: contactId }, select: { ownerId: true } });
+        const assignedAgentId = original?.assignedAgentId ?? matchedContact?.ownerId ?? undefined;
+        const initialStatus: LeadStatus = assignedAgentId ? "ACCEPTED" : "ATTEMPTING_TO_CONTACT";
+
+        const lead = await tx.lead.create({
+          data: {
+            ...(derivedLeadId ? { id: derivedLeadId } : {}),
+            contactId,
+            // A new row leaves what was not given unset (a change by the customer writes it as empty instead: it has to clear what was there before).
+            ...leaveUnset(travel.lead),
+            ...(travel.segments.length ? { segments: { create: travel.segments.map(leaveUnset) } } : {}),
+            source: "WEBSITE",
+            priority: "MEDIUM",
+            assignedAgentId,
+            status: initialStatus,
+            statusHistory: { create: [{ toStatus: initialStatus }] },
+            ...(identityHash ? { coreRequestHash: identityHash } : {}),
+            ...(original ? { possibleDuplicateOfId: original.id } : {}),
+            // The creation activity is part of the SAME insert: the Lead exists if and only if its LEAD_CREATED activity does, so a retry
+            // after a failed attempt can never leave a lead with no activity (or, the other way round, an activity for a lead that was not saved).
+            activities: {
+              create: [
+                { contactId, type: "LEAD_CREATED", description: "Lead created from website" },
+                ...(original ? [{ contactId, type: "LEAD_POSSIBLE_DUPLICATE", description: "Possible duplicate: the same trip and customer as an earlier request received less than 30 minutes before. See the original lead." }] : []),
+              ],
+            },
+            ...(submissionInfo ? { submissionInfo: { create: submissionInfo } } : {}),
+            ...(idempotency ? { ingestFingerprint: { create: { requestHash: idempotency.requestHash, source: idempotency.source } } } : {}),
+            ...(firstVersion ? { submissionRevisions: { create: [{ revision: 1, bodySha256: firstVersion.bodySha256, data: firstVersion.data, outcome: "created", createdContact: isNewContact }] } } : {}),
+          },
+          select: { id: true },
+        });
+        if (original) {
+          await logActivity({ leadId: original.id, contactId: original.contactId, type: "LEAD_POSSIBLE_DUPLICATE", description: "Possible duplicate: a new request with the same trip and customer was received. It is recorded as a separate lead linked to this one." }, tx);
+        }
+        return { status: "created" as const, id: lead.id, possibleDuplicateOfId: original?.id, assigned: assignedAgentId !== undefined };
       },
-      select: { id: true },
-    });
+      { timeout: 20_000, maxWait: 15_000 }
+    );
 
+    if (outcome.status === "duplicate") return { status: "duplicate", id: outcome.id };
     // Best-effort — a cron sweep (/api/cron/leads) also picks up any WEBSITE-sourced, unassigned, never-queued lead, so a failure here
     // never loses the lead, only delays its distribution. A first-time Contact's ownership is never decided here; the REAL "assign the
     // Contact once its Lead is actually accepted" logic lives in acceptLeadOffer (src/server/actions/lead-queue.ts).
-    if (!assignedAgentId) {
-      await distributeNewWebsiteLead(lead.id).catch(() => undefined);
+    // A possible duplicate is never offered: it waits for its original (acceptLeadOffer hands it to the same agent).
+    if (!outcome.assigned && !outcome.possibleDuplicateOfId) {
+      await distributeNewWebsiteLead(outcome.id).catch(() => undefined);
     }
-    return { status: "created", id: lead.id };
+    return { status: "created", id: outcome.id, ...(outcome.possibleDuplicateOfId ? { possibleDuplicateOfId: outcome.possibleDuplicateOfId } : {}) };
   } catch (err) {
     // A concurrent duplicate of the same submission loses on the Lead primary key: that is success, not an error. ONLY that exact
     // violation counts (confirmed again by reading the row); any other failure - even if a lead with this id happens to exist - is a

@@ -1,5 +1,6 @@
 "use server";
 
+import { ExpectedActionError } from "@/lib/expected-action-error";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
@@ -106,6 +107,8 @@ const ticketingSchema = z.object({
 });
 
 const TICKETING_UPDATE_DENIAL = "You are not authorized to update this booking";
+/** Shown when someone tries to set a ticketed or confirmed booking to Canceled directly. */
+const CONFIRMED_BOOKING_CANCEL_DENIAL = "A ticketed or confirmed booking cannot be set to Canceled here. Cancel it through the cancellation process on its quote (Request Cancellation), which needs the customer's signed cancellation form.";
 
 export async function updateBookingTicketing(input: z.infer<typeof ticketingSchema>) {
   const data = ticketingSchema.parse(input);
@@ -290,6 +293,13 @@ export async function updateBookingTicketing(input: z.infer<typeof ticketingSche
       SELECT "fareAmount", "taxAmount", "serviceFeeAmount", "profitAmount", "status" FROM "Booking" WHERE "id" = ${bookingId} FOR UPDATE
     `;
     const lockedRow = locked[0];
+    // A booking that has been ticketed or confirmed is cancelled through the formal cancellation process (a request, an approval, the customer's signed form), never by editing
+    // its status: a direct "Canceled" would drop a confirmed sale off the Salesboard with no customer sign-off and no trail beyond one status line. Checked here, on the row
+    // this transaction holds locked, so neither a stale page nor a hand-built call can get around it. Un-ticketed bookings are unaffected (cancelling the quote does that).
+    // Moving a ticketed or confirmed booking BACK (for example fixing a premature "Confirmed") stays allowed: it is recorded in the booking's status history as before.
+    if (patch.status === "CANCELED" && (lockedRow?.status === "CONFIRMED" || lockedRow?.status === "TICKETED")) {
+      throw new ExpectedActionError(CONFIRMED_BOOKING_CANCEL_DENIAL);
+    }
     const lockedFare = patch.fareAmount ?? (lockedRow?.fareAmount != null ? Number(lockedRow.fareAmount) : undefined);
     const lockedTax = patch.taxAmount ?? (lockedRow?.taxAmount != null ? Number(lockedRow.taxAmount) : undefined);
     const lockedServiceFee = patch.serviceFeeAmount ?? (lockedRow?.serviceFeeAmount != null ? Number(lockedRow.serviceFeeAmount) : undefined);

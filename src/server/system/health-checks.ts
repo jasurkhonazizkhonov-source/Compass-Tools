@@ -643,11 +643,13 @@ async function checkEncryptionKeys(): Promise<HealthCheckResult> {
     const ipEnc = base64KeyStatus(process.env.IP_ENCRYPTION_KEY, 32);
     const ipHash = base64KeyStatus(process.env.IP_HASH_KEY, { min: 16 });
     const gmail = base64KeyStatus(process.env.GMAIL_TOKEN_ENCRYPTION_KEY, 32);
+    const leadIdentity = base64KeyStatus(process.env.LEAD_IDENTITY_KEY, { min: 32 });
     const cardRing = getKeyringStatus();
     const facts = [
       { label: "IP vault encryption key", value: ipEnc },
       { label: "IP vault search key", value: ipHash },
       { label: "Gmail token key", value: gmail },
+      { label: "Lead duplicate-detection key", value: leadIdentity },
       { label: "Card vault key ring", value: cardRing.state === "configured" ? "Configured" : cardRing.state === "missing" ? "Missing" : "Invalid" },
     ];
     if (ipEnc === "Invalid" || ipHash === "Invalid" || gmail === "Invalid" || cardRing.state === "invalid") {
@@ -655,6 +657,9 @@ async function checkEncryptionKeys(): Promise<HealthCheckResult> {
     }
     if (ipEnc !== "Configured" || ipHash !== "Configured") {
       return { state: "WARNING", summary: "The IP vault keys are not configured, so the encrypted cross-booking IP history is not being written.", facts, action: "Set IP_ENCRYPTION_KEY and IP_HASH_KEY (each a base64-encoded 32-byte key)." };
+    }
+    if (leadIdentity !== "Configured") {
+      return { state: "WARNING", summary: "Possible-duplicate detection for website flight requests is OFF: LEAD_IDENTITY_KEY is " + (leadIdentity === "Missing" ? "not set" : "not a valid key (base64, at least 32 bytes)") + ". Leads are still saved; none is marked as a possible duplicate.", facts, action: "Set LEAD_IDENTITY_KEY (openssl rand -base64 32) and recreate the app container (docker compose up -d app)." };
     }
     return { state: "HEALTHY", summary: "Encryption keys are present and well-formed.", facts };
   });

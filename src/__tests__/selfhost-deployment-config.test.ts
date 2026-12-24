@@ -113,7 +113,7 @@ describe("secrets stay out of the repository, the image and the build", () => {
 
   it(".env.example holds placeholders only and the git ignore rules protect real files", () => {
     // every secret-bearing variable is empty or an obvious "replace-with-…" placeholder - never a real-looking value
-    for (const m of envExample.matchAll(/^(POSTGRES_PASSWORD|TUNNEL_TOKEN|CLOUDFLARE_TUNNEL_TOKEN|CARD_ENCRYPTION_KEY|IP_ENCRYPTION_KEY|IP_HASH_KEY|GMAIL_TOKEN_ENCRYPTION_KEY|CRON_SECRET|GOOGLE_CLIENT_SECRET)="([^"]*)"/gm)) {
+    for (const m of envExample.matchAll(/^(POSTGRES_PASSWORD|TUNNEL_TOKEN|CLOUDFLARE_TUNNEL_TOKEN|CARD_ENCRYPTION_KEY|IP_ENCRYPTION_KEY|IP_HASH_KEY|LEAD_IDENTITY_KEY|GMAIL_TOKEN_ENCRYPTION_KEY|CRON_SECRET|GOOGLE_CLIENT_SECRET)="([^"]*)"/gm)) {
       expect(m[2] === "" || /^(replace-with|your-)/.test(m[2]), `${m[1]} must be empty or a placeholder`).toBe(true);
     }
     const ignore = read(".gitignore");

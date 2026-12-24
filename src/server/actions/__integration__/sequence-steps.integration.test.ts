@@ -174,7 +174,7 @@ describe.skipIf(!enabled)("sequence step content - real PostgreSQL", () => {
   });
 
   describe("preview and checks", () => {
-    it("the preview is the whole email with SAMPLE data, the signature and the unsubscribe footer - and nothing hostile in it", async () => {
+    it("the preview is the whole email with SAMPLE data and the company footer with its unsubscribe link (no personal signature) - and nothing hostile in it", async () => {
       const p = await content.previewSequenceStepEmail({ subject: "Hi {{contact_first_name}}", bodyFormat: "HTML", body: '<h2>Trip to {{arrival_city}}</h2><p>x</p><script>alert(1)</script><a href="javascript:alert(2)">bad</a>' });
       expect(p.ok).toBe(true);
       if (!p.ok) return;
@@ -232,6 +232,19 @@ describe.skipIf(!enabled)("sequence step content - real PostgreSQL", () => {
       expect(email.html).toContain("padding:12px 28px");
       expect(email.html).toMatch(/Unsubscribe/); // the mandatory footer is added around every step
       expect(email.html).toContain("/api/public/sequence-unsubscribe?enrollment=");
+    });
+
+    it("a sequence e-mail that is really sent ends with the company footer: this enrollment's own unsubscribe link (never a placeholder), the fares disclaimer and no personal signature", async () => {
+      const { email, enrollmentId } = await enrollAndSend({ subject: "Check-in", bodyFormat: "TEXT", body: "Hi {{contact_first_name}},\n\nA reminder to check your passport." });
+      const link = new RegExp(`href="https?://[^"/]+/api/public/sequence-unsubscribe\\?enrollment=${enrollmentId}"`);
+      expect(email.html).toMatch(link);
+      expect(email.html).not.toMatch(/enrollment=(preview|\{|%7B|undefined|null)/i);
+      expect(email.html.split("sequence-unsubscribe?enrollment=").length - 1).toBe(1);
+      expect(email.html).toContain("Fares vary by route, travel dates, and availability.");
+      expect(email.html).toContain("You are receiving this message following your travel enquiry with");
+      expect(email.html).not.toMatch(/Best regards|mailto:/);
+      const { htmlToPlainText } = await import("@/server/email/design-system");
+      expect(htmlToPlainText(email.html)).toContain(`enrollment=${enrollmentId}`); // the plain-text part (made from the HTML) carries the full address too
     });
 
     it("an older plain-text step goes out exactly as it always did: paragraphs from blank lines, variables filled, HTML in the text escaped", async () => {

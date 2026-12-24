@@ -101,6 +101,7 @@ All responses are JSON with `Cache-Control: no-store`.
 | Status | Body | Meaning |
 | --- | --- | --- |
 | `201` | `{ "ok": true, "leadId": "c…", "duplicate": false }` | Lead created. `leadId` is stable and is the CRM's lead id. |
+| `201` | `{ "ok": true, "leadId": "c…", "duplicate": false, "possibleDuplicate": true }` | A **new** key whose request repeats the core identity of a lead created less than 30 minutes ago (see *Possible duplicates*). It is saved as its own lead with its own `leadId`, exactly like any other new request; the extra field is present only when true. |
 | `200` | `{ "ok": true, "leadId": "c…", "duplicate": true }` | This `Idempotency-Key` was already used for the **same** request: the existing lead is returned and **nothing else is written**. |
 
 **Errors** — always `{ "ok": false, "error": { "code": "…", "message": "…", "fields"?: [{ "path": "…", "message": "…" }] } }`. Messages are written
@@ -336,6 +337,7 @@ export async function sendInquiry(inquiry: Inquiry, idempotencyKey: string) {
 | `WEBSITE_API_ALLOW_PUBLIC_ROUTE` | CRM `.env` | unset (refuse tunnel traffic) | `true` to accept calls that arrived via the public hostname |
 | `LEAD_INGEST_SECRET` | both | unset | **required in production**: signs every website request (≥ 32 characters, identical on both sides) |
 | `WEBSITE_SIGNATURE_REQUIRED` | CRM `.env` | unset | must be `true` in production (`deploy.sh` insists; the app requires signatures there regardless) |
+| `LEAD_IDENTITY_KEY` | CRM `.env` only | unset = possible-duplicate detection **off** | base64 of ≥ 32 random bytes (`openssl rand -base64 32`): the key of the HMAC that fingerprints a request's identity. Never shared with the website. System Health warns while it is missing or invalid |
 
 `/api/health` reports `readiness.websiteApi` (`configured` / `not_configured`) — a category only; `bash deploy/verify.sh` shows it and warns when unset.
 The values live in `.env` (mode 600, never in Git). `compose.yaml` passes them to the `app` container only.
@@ -396,3 +398,42 @@ For a customer who corrects a request already sent under `{key}` (usually after 
 "Worked" means accepted by an agent, any staff action, note, task, attachment, quote, booking or sequence, or travel details that no longer match the last version the
 customer sent. Contact name, phone and e-mail change only when the first request created the contact, it has not been altered, it has no other request and the new
 details belong to nobody else; otherwise they are written into a note. Versions are stored in `LeadSubmissionRevision` and removed with the lead.
+
+## Possible duplicates (24 Dec 2026)
+
+The Idempotency-Key recognises a *retry*. It cannot recognise the same person sending the same trip again under a **new** key (a different note, a different budget, a second tab).
+The CRM does, because it owns the leads. Code: `src/server/lead-identity.ts` (identity and fingerprint), `src/server/lead-intake.ts` (matching and creation, shared by this API and
+`/api/public/lead-capture`), `src/server/website-lead-update.ts` (a later change), `src/server/actions/lead-queue.ts` (the queue).
+
+**Core identity** (any difference means a different request): company; trip type (after the multi-city rule); every leg in order (departure IATA, arrival IATA, date); the return date
+(round trip only); cabin; adults, children and infants; first name; last name; e-mail; phone. **Not part of it:** notes, budget and currency, preferred airline, date flexibility, the
+visitor's IP, location and timestamps.
+
+**Normalisation (for comparison only; the lead keeps what was sent):** IATA codes upper-case, taken from the request (never the resolved airport, so two unknown codes never collide);
+dates as `YYYY-MM-DD`; names Unicode NFC, trimmed, inner white space collapsed, lower-cased, accents kept; e-mail trimmed and lower-cased with no dot or `+tag` rewriting; phone
+as E.164 (`normalizePhoneNumberWithRecovery`); counts as numbers; missing optional values as null.
+
+**Fingerprint:** `"v1:" + HMAC-SHA-256(LEAD_IDENTITY_KEY, canonical JSON)`, stored in `Lead.coreRequestHash`. Without a valid key nothing is computed and nothing is marked (no unkeyed
+fallback; one value-free line is logged per process and System Health shows a warning). Changing the key only means requests older than the 30-minute window are not compared.
+
+**Matching (one transaction, advisory locks on the identity, the phone and the e-mail):**
+1. the same `Idempotency-Key` is answered first, as before (`200 duplicate:true`, or `409` for a different body): it is never "a duplicate of itself";
+2. otherwise, an **original** lead (one that is not itself marked) in the same company with the same fingerprint and `createdAt` less than 30 minutes ago makes this request a
+   **possible duplicate**: it is saved as a separate lead with `possibleDuplicateOfId` pointing at the original, a "Possible duplicate" activity is written on both, and the original is not changed;
+3. the window is measured from the **original's** `createdAt`; a marked lead never starts or extends one, so after 30 minutes the next request is a new original (29:59 is marked, 30:01 is not);
+4. ten simultaneous requests under ten keys give one original and nine marked leads and one contact.
+
+**Queue and assignment.** A marked lead is never offered on its own (`distributeNewWebsiteLead`, `distributePendingWebsiteLeads` and the offer claim all exclude it). If the original already
+has an agent, the marked lead is created with that agent; otherwise it waits and is given to the agent who accepts the original (no separate notification, status `NEW` as the original).
+Manually reassigning the original also moves marked leads that sit with the same previous owner.
+
+**A later change (`PUT`).** The fingerprint is recomputed only when an accepted change alters the core identity. A marked lead whose identity changes is **unmarked** (the mark claims "same
+trip and customer"), is unassigned by construction (an assigned lead is "worked" and only receives a note) and goes to the queue as an independent lead. A change never marks a lead that was
+not marked, never touches the original or any other lead, and the marks of other leads that point at a changed original stay (they were true when made).
+
+**Contacts are matched exactly as before** (by phone or e-mail within the company). A different name with the same phone is a separate, unmarked lead on the same contact.
+
+**Not backfilled:** leads created before this release have no fingerprint and are never matched. The public `/api/public/lead-capture` route marks duplicates the same way but never reveals it in its answer.
+
+**Deploying:** one additive migration, `20261224000100_lead_possible_duplicate` (two nullable columns, a self-reference, two indexes). Rolling back the code leaves them unused and harmless; dropping them needs
+a new migration. Set `LEAD_IDENTITY_KEY` in `.env` and recreate the app container (`docker compose up -d app`) or detection stays off.

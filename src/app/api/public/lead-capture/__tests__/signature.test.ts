@@ -25,7 +25,10 @@ vi.mock("@/lib/prisma", () => {
         leads.push(data);
         return { id: `lead-${leads.length}` };
       }),
+      findFirst: vi.fn(async () => null),
+      findUnique: vi.fn(async () => null),
     },
+    $executeRaw: vi.fn(async () => 0),
     $queryRaw: vi.fn(async (_s: unknown, _id: unknown, key: string) => (nonces.has(key) ? [] : (nonces.add(key), [{ id: "n" }]))),
   };
   prisma.$transaction = async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma);

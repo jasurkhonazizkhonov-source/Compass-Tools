@@ -76,7 +76,7 @@ export default function CrmSegmentError({
             <Link href="/dashboard">Return to Dashboard</Link>
           </Button>
         )}
-        {error.digest && <p className="text-[11px] text-muted-foreground/70">Error ref: {error.digest}</p>}
+        {error.digest && <p className="text-[11px] text-muted-foreground">Error ref: {error.digest}</p>}
       </div>
     </div>
   );

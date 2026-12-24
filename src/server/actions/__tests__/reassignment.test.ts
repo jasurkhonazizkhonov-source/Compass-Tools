@@ -93,10 +93,12 @@ vi.mock("@/lib/prisma", () => {
         }
         return { id: lead.id, assignedAgentId: lead.assignedAgentId };
       }),
-      updateMany: vi.fn(async ({ where, data }: { where: { id: string | { in: string[] }; assignedAgentId?: string | null }; data: Partial<FakeLead> }) => {
+      updateMany: vi.fn(async ({ where, data }: { where: { id?: string | { in: string[] }; possibleDuplicateOfId?: string; assignedAgentId?: string | null }; data: Partial<FakeLead> }) => {
         let count = 0;
         for (const l of leadsMap.values()) {
-          const idMatches = typeof where.id === "string" ? where.id === l.id : where.id.in.includes(l.id);
+          // A lead's marked possible duplicates (moved along with it); none of the fake leads is marked.
+          if (where.possibleDuplicateOfId !== undefined) continue;
+          const idMatches = typeof where.id === "string" ? where.id === l.id : where.id!.in.includes(l.id);
           // reassignLead's owner change is a compare-and-set on assignedAgentId.
           const ownerMatches = where.assignedAgentId === undefined || l.assignedAgentId === where.assignedAgentId;
           if (idMatches && ownerMatches) {

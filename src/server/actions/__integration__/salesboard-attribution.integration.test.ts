@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 // the owner's to decide and were deliberately not changed (see docs/OWNER_ACTIONS_AND_DECISIONS.md section 22):
 //   * a sale is a booking saved as Confirmed; the "Notify team of new sale" e-mail writes nothing that the board reads;
 //   * it is attributed to the agent who SENT the quote, not to whoever owns the lead today;
-//   * a formal (customer-signed) cancellation keeps the original profit; setting the booking to Canceled by hand removes it.
+//   * a formal (customer-signed) cancellation keeps the original profit; a ticketed or confirmed booking can NOT be set to Canceled by editing it (22-24 Dec 2026).
 // Runs only when INTEGRATION_DATABASE_URL points at a DISPOSABLE PostgreSQL with this repo's migrations applied.
 
 const URL_UNDER_TEST = process.env.INTEGRATION_DATABASE_URL;
@@ -18,11 +18,12 @@ if (enabled) {
 type Actor = { id: string; role: string; companyId: string; status: string; fullName: string; email: string };
 let currentActor: Actor | null = null;
 const sent: unknown[] = [];
+let failSend = false;
 vi.mock("@/lib/dev-session", () => ({ getCurrentAccount: vi.fn(async () => currentActor), DEV_ACCOUNT_COOKIE: "compass_dev_account" }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }));
 vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: (fn: () => unknown) => void fn() }));
-vi.mock("@/server/email/service", () => ({ sendEmail: vi.fn(async (args: unknown) => (sent.push(args), { ok: true, messageId: "test" })) }));
+vi.mock("@/server/email/service", () => ({ sendEmail: vi.fn(async (args: unknown) => (sent.push(args), failSend ? { ok: false, error: "mailbox unavailable" } : { ok: true, messageId: "test" })) }));
 vi.mock("@/server/email/gmail-send", () => ({ checkGmailSendReadiness: vi.fn(async () => ({ ready: true, verified: true })), sendViaGmail: vi.fn(async () => ({ ok: true, messageId: "test" })) }));
 
 const TAG = `sb${Date.now()}`;
@@ -125,6 +126,26 @@ describe.skipIf(!enabled)("what the Salesboard counts", () => {
     expect(await prisma.booking.count({ where: { quoteId: first.quote.id } })).toBe(1);
   });
 
+  it("a notification that FAILS to send, and then a retry, change neither the sale, its profit nor who is credited", async () => {
+    const { sendNewSaleNotification } = await import("@/server/actions/bookings");
+    const snapshot = async () => ({
+      board: await board(),
+      sender: (await prisma.quote.findUniqueOrThrow({ where: { id: first.quote.id }, select: { sentByAgentId: true } })).sentByAgentId,
+      booking: await prisma.booking.findUniqueOrThrow({ where: { id: first.booking.id }, select: { status: true, profitAmount: true, updatedAt: false } }),
+    });
+    const before = await snapshot();
+    currentActor = admin;
+    failSend = true;
+    const failed = await sendNewSaleNotification(first.booking.id).then((v) => v, (e: Error) => ({ ok: false, thrown: e.message }));
+    expect(JSON.stringify(failed)).not.toContain("\"ok\":true,\"alreadySent\"");
+    expect(await snapshot()).toEqual(before);
+    failSend = false;
+    await sendNewSaleNotification(first.booking.id).catch(() => undefined);
+    await sendNewSaleNotification(first.booking.id).catch(() => undefined);
+    expect(await snapshot()).toEqual(before);
+    expect(before.sender).toBe(agentA.id);
+  });
+
   it("a second booking for one quote is impossible (the database refuses it)", async () => {
     await expect(
       prisma.booking.create({ data: { quoteId: first.quote.id, leadId: first.lead.id, contactId: first.booking.contactId, bookingReference: `DUP-${TAG}`, contactPhone: "1", contactEmail: "d@example.test", billingAddress: "a", billingCity: "b", billingState: "c", billingZip: "d", billingCountry: "US" } })
@@ -163,16 +184,57 @@ describe.skipIf(!enabled)("what the Salesboard counts", () => {
     expect((await board()).by).toEqual({ "Agent A": [280, 2] });
   });
 
-  it("E. setting a confirmed booking to Canceled by hand removes it from the board (and the history records it)", async () => {
+  it("E. a confirmed or ticketed booking cannot be set to Canceled by editing it: it stays a sale, and nothing is written", async () => {
+    const { updateBookingTicketing } = await import("@/server/actions/bookings");
     const second = await sale({ sender: agentB, price: 400 });
     await confirm(second.booking.id, 100);
     expect((await board()).by["Agent B"]).toEqual([300, 1]);
-    const { updateBookingTicketing } = await import("@/server/actions/bookings");
     currentActor = admin;
-    await updateBookingTicketing({ bookingId: second.booking.id, status: "CANCELED" } as never);
+    await expect(updateBookingTicketing({ bookingId: second.booking.id, status: "CANCELED" } as never)).rejects.toThrow("cancellation process");
+    const row = await prisma.booking.findUniqueOrThrow({ where: { id: second.booking.id } });
+    expect(row.status).toBe("CONFIRMED");
+    expect(Number(row.profitAmount)).toBe(300);
+    expect((await prisma.bookingStatusHistory.findMany({ where: { bookingId: second.booking.id }, select: { toStatus: true } })).map((h) => h.toStatus)).toEqual(["CONFIRMED"]);
+    expect((await board()).by["Agent B"]).toEqual([300, 1]);
+
+    // Moving it BACK is a correction, still allowed and recorded; but it cannot then be cancelled by editing either (the two-step route is closed).
+    await updateBookingTicketing({ bookingId: second.booking.id, status: "TICKETED" } as never);
     expect((await board()).by["Agent B"]).toBeUndefined();
-    const history = await prisma.bookingStatusHistory.findMany({ where: { bookingId: second.booking.id }, orderBy: { changedAt: "asc" }, select: { toStatus: true } });
-    expect(history.map((h) => h.toStatus)).toEqual(["CONFIRMED", "CANCELED"]);
+    await expect(updateBookingTicketing({ bookingId: second.booking.id, status: "CANCELED" } as never)).rejects.toThrow("cancellation process");
+    expect((await prisma.bookingStatusHistory.findMany({ where: { bookingId: second.booking.id }, orderBy: { changedAt: "asc" }, select: { toStatus: true } })).map((h) => h.toStatus)).toEqual(["CONFIRMED", "TICKETED"]);
+  });
+
+  it("a booking that is not yet ticketed can still be cancelled by editing it; nobody without the ticketing role can change a booking at all", async () => {
+    const { updateBookingTicketing } = await import("@/server/actions/bookings");
+    const pending = await sale({ sender: agentA, price: 300 });
+    currentActor = admin;
+    await updateBookingTicketing({ bookingId: pending.booking.id, status: "CANCELED" } as never);
+    expect((await prisma.booking.findUniqueOrThrow({ where: { id: pending.booking.id } })).status).toBe("CANCELED");
+
+    const another = await sale({ sender: agentA, price: 300 });
+    currentActor = agentA; // a travel agent may not enter ticketing information
+    await expect(updateBookingTicketing({ bookingId: another.booking.id, status: "CANCELED" } as never)).rejects.toThrow("You are not authorized to update this booking");
+    currentActor = null;
+    await expect(updateBookingTicketing({ bookingId: another.booking.id, status: "CANCELED" } as never)).rejects.toThrow("You are not authorized to update this booking");
+    expect((await prisma.booking.findUniqueOrThrow({ where: { id: another.booking.id } })).status).toBe("PENDING_TICKETING");
+  });
+
+  it("an exchange booking's profit is only the increment of its own price over its own cost, and a repeated confirmation never adds it twice", async () => {
+    const original = await sale({ sender: agentB, price: 1000 });
+    await confirm(original.booking.id, 700);
+    const before = (await board()).by["Agent B"] ?? [0, 0];
+    expect(before).toEqual([300, 1]); // the original alone
+    const exchange = await sale({ sender: agentB, price: 200, originalQuoteId: original.quote.id, exchange: { fee: 75, difference: 125 } });
+    await confirm(exchange.booking.id, 80); // an ADDITIONAL cost of 80 (not the full ticket)
+    await confirm(exchange.booking.id, 80);
+    const after = (await board()).by["Agent B"];
+    expect(after).toEqual([420, 2]); // 300 (the original, unchanged) + 120 (200 charged - 80 additional cost)
+    expect(Number((await prisma.booking.findUniqueOrThrow({ where: { id: original.booking.id } })).profitAmount)).toBe(300); // the original sale keeps its own profit
+    // Taken out of the board again so the totals asserted below stay as they were.
+    const { updateBookingTicketing } = await import("@/server/actions/bookings");
+    await updateBookingTicketing({ bookingId: exchange.booking.id, status: "TICKETED" } as never);
+    await updateBookingTicketing({ bookingId: original.booking.id, status: "TICKETED" } as never);
+    expect((await board()).by["Agent B"]).toBeUndefined();
   });
 
   it("several users: each has their own total, and the board total is their sum", async () => {

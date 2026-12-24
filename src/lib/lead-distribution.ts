@@ -10,8 +10,10 @@ export function isEligibleForAutoDistribution(lead: {
   source: string;
   assignedAgentId: string | null;
   queueDistributedAt: Date | null;
+  /** A lead marked as a possible duplicate of an earlier one is never offered on its own: it follows its original (see assignMarkedDuplicates in lead-queue.ts). */
+  possibleDuplicateOfId?: string | null;
 }): boolean {
-  return lead.source === "WEBSITE" && lead.assignedAgentId === null && lead.queueDistributedAt === null;
+  return lead.source === "WEBSITE" && lead.assignedAgentId === null && lead.queueDistributedAt === null && !lead.possibleDuplicateOfId;
 }
 
 /**

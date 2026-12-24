@@ -118,6 +118,7 @@
   "overrides": {
     "effect": "3.22.5",
     "terser": "5.51.4",
+    "mysql2": "3.27.0",
     "@opennextjs/cloudflare": {
       "glob": "14.0.6"
     },

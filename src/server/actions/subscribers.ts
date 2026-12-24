@@ -241,6 +241,29 @@ export async function createBulkSubscribers(rawText: string, attestedConsent: bo
     qualified = done.count;
   }
 
+  // The Administrator's statement that these people agreed is evidence, so it is also written to the append-only audit log: who, when, how many were added and how many existing
+  // records were completed - counts only, never an address. Best effort: it can never undo the list that has just been saved.
+  if (toCreate.length > 0 || qualified > 0) {
+    await prisma.auditLog
+      .create({
+        data: {
+          actorId: admin.id,
+          action: "SUBSCRIBERS_ADDED_BY_ADMIN",
+          entityType: "Company",
+          entityId: admin.companyId,
+          metadata: {
+            source: "bulk_import",
+            consentBasis: "STAFF_ATTESTED",
+            added: toCreate.length,
+            qualified,
+            alreadySubscribed: results.filter((r) => r.outcome === "already_subscribed").length,
+            notAdded: results.filter((r) => r.outcome === "previously_unsubscribed").length,
+          },
+        },
+      })
+      .catch(() => undefined);
+  }
+
   revalidatePath("/subscriptions");
   return { created: toCreate.length, qualified, results };
 }

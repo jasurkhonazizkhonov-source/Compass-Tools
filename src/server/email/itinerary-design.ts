@@ -10,7 +10,7 @@
 // is already a complete, working design in clients that ignore it). No JavaScript, no web fonts, no background images. Anything inside a template literal below is literal text in every outbound
 // e-mail, so engineering commentary stays up here.
 import type { ResolvedCompanyBranding } from "@/lib/company-config";
-import { companyPrivacyPolicyUrl } from "@/lib/privacy-policy";
+import { companyAddress, companyPrivacyPolicyUrl, companyTermsUrl } from "@/lib/privacy-policy";
 import { formatAirportDate, formatAirportTime } from "@/lib/airport-datetime";
 import { CURRENCY_SYMBOLS } from "@/lib/currency";
 import { calculateJourneyDuration } from "@/lib/flight-duration";
@@ -391,6 +391,38 @@ function privacySentence(company: ResolvedCompanyBranding, alreadyInMessage: str
   return `<p style="margin:8px 0 0; font-size:11.5px; line-height:17px; color:${C.onNavyMuted};">For more information about how we handle your personal information, please see our ${cFooterLink(url, "Privacy Policy")}.</p>`;
 }
 
+/** What a marketing e-mail is for the person reading it, which decides the first sentence of its footer. */
+export type MarketingFooter = { audience: "enquiry" | "subscriber"; unsubscribeUrl: string };
+
+/** The fixed fares disclaimer every marketing e-mail ends with. */
+export const FARES_DISCLAIMER = "Fares vary by route, travel dates, and availability.";
+
+/**
+ * The footer of a MARKETING e-mail (an automated sequence step or a newsletter campaign): the company only - no person's signature, name or direct line - its address,
+ * website and phone, links to its Privacy Policy and Terms of Use where it has them, why the person is receiving it with a working unsubscribe link, and the fares disclaimer.
+ * Written in the same table-and-inline-style vocabulary as the rest of the page (no flex, float or positioning).
+ */
+function marketingFooterHtml(company: ResolvedCompanyBranding, contact: string, footer: MarketingFooter): string {
+  const address = companyAddress(company);
+  const privacy = companyPrivacyPolicyUrl(company);
+  const terms = companyTermsUrl(company);
+  const legal = [privacy ? cFooterLink(privacy, "Privacy Policy") : null, terms ? cFooterLink(terms, "Terms of Use") : null].filter(Boolean).join(`<span style="color:${C.onNavyMuted};"> &middot; </span>`);
+  const reason =
+    footer.audience === "enquiry"
+      ? `You are receiving this message following your travel enquiry with ${escapeHtml(company.name)}.`
+      : `You are receiving this message because you subscribed to updates from ${escapeHtml(company.name)}.`;
+  return [
+    `<p style="margin:0; font-size:12px; line-height:18px; font-weight:700; color:#ffffff;">${escapeHtml(company.name)}</p>`,
+    address ? `<p style="margin:0; font-size:12px; line-height:18px; color:${C.onNavyMuted};">${escapeHtml(address)}</p>` : "",
+    contact ? `<p style="margin:0; font-size:12px; line-height:18px;">${contact}</p>` : "",
+    legal ? `<p style="margin:8px 0 0; font-size:12px; line-height:18px;">${legal}</p>` : "",
+    cFooterNotice(`${reason} Don't want these updates? ${cFooterLink(footer.unsubscribeUrl, "Unsubscribe")}.`),
+    `<p style="margin:8px 0 0; font-size:11.5px; line-height:17px; color:${C.onNavyMuted};">${FARES_DISCLAIMER}</p>`,
+  ]
+    .filter(Boolean)
+    .join("\n            ");
+}
+
 export function renderCorporateEmail(params: {
   company: ResolvedCompanyBranding;
   bodyHtml: string;
@@ -400,9 +432,11 @@ export function renderCorporateEmail(params: {
   maxWidth?: number;
   prose?: { fontSize: number; lineHeight: string };
   footerNoticeHtml?: string;
+  /** A marketing e-mail: replaces the whole footer with the company-only marketing footer (see marketingFooterHtml). Such an e-mail never carries a signature. */
+  marketingFooter?: MarketingFooter;
   extraHead?: string;
 }): string {
-  const { company, bodyHtml, signatureHtml, preheader, headerLabel, maxWidth = 640, prose, footerNoticeHtml, extraHead } = params;
+  const { company, bodyHtml, signatureHtml, preheader, headerLabel, maxWidth = 640, prose, footerNoticeHtml, extraHead, marketingFooter } = params;
   const content = prose
     ? `<div class="ct-prose" style="font-family:${C.font}; font-size:${prose.fontSize}px; line-height:${prose.lineHeight}; color:${C.body}; word-wrap:break-word; overflow-wrap:anywhere;">${bodyHtml}</div>`
     : bodyHtml;
@@ -442,13 +476,15 @@ ${preheader ? renderPreheader(preheader).replace(EMAIL_TOKENS.pageBackground, C.
           </td>
         </tr>
         <tr><td class="ct-px" bgcolor="${C.band}" style="background:${C.band}; padding:${prose ? "28px 32px 12px" : "26px 32px 24px"}; text-align:left;">${content}</td></tr>
-        ${signatureHtml ? `<tr><td class="ct-px" bgcolor="${C.panel}" style="background:${C.panel}; padding:22px 32px; border-top:1px solid ${C.line}; text-align:left; font-family:${C.font};">${signatureHtml}</td></tr>` : ""}
+        ${signatureHtml && !marketingFooter ? `<tr><td class="ct-px" bgcolor="${C.panel}" style="background:${C.panel}; padding:22px 32px; border-top:1px solid ${C.line}; text-align:left; font-family:${C.font};">${signatureHtml}</td></tr>` : ""}
         <tr>
           <td class="ct-px" bgcolor="${C.navy}" style="background:${C.navy}; padding:18px 32px; font-family:${C.font};">
-            <p style="margin:0; font-size:12px; line-height:18px; font-weight:700; color:#ffffff;">${escapeHtml(company.name)}</p>
+            ${marketingFooter
+              ? marketingFooterHtml(company, contact, marketingFooter)
+              : `<p style="margin:0; font-size:12px; line-height:18px; font-weight:700; color:#ffffff;">${escapeHtml(company.name)}</p>
             ${contact ? `<p style="margin:0; font-size:12px; line-height:18px;">${contact}</p>` : ""}
             ${privacySentence(company, `${bodyHtml}${signatureHtml ?? ""}${footerNoticeHtml ?? ""}`)}
-            ${footerNoticeHtml ?? ""}
+            ${footerNoticeHtml ?? ""}`}
           </td>
         </tr>
       </table>
